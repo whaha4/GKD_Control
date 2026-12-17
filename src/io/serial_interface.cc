@@ -158,6 +158,7 @@ namespace IO
 
     void Serial_interface::task() {
         static ImuParseStats stats;
+        const bool dm_imu = name.find("DM-IMU") != std::string::npos || name.find("DM-Tech") != std::string::npos;
         constexpr bool kCh10xRawDump = false;
         constexpr auto kRawDumpInterval = std::chrono::milliseconds(200);
         constexpr auto kReconnectSleep = std::chrono::milliseconds(200);
@@ -239,6 +240,49 @@ namespace IO
                     }
 
                     read(&head1, 1);
+                    if (dm_imu) {
+                        if (!(head0 == 0x55 && head1 == 0xAA)) {
+                            if (head1 == 0x55) {
+                                pending = head1;
+                                have_pending = true;
+                            }
+                            continue;
+                        }
+                        uint8_t id_byte = 0;
+                        uint8_t type_byte = 0;
+                        read(&id_byte, 1);
+                        read(&type_byte, 1);
+                        int float_count = 0;
+                        if (type_byte == 0x01 || type_byte == 0x02 || type_byte == 0x03) {
+                            float_count = 3;
+                        } else if (type_byte == 0x04) {
+                            float_count = 4;
+                        } else {
+                            continue;
+                        }
+                        // 数据 float_count*4 + CRC 2 + 帧尾 0x0A 1
+                        std::array<uint8_t, 16 + 3> tail{};
+                        const size_t tail_len = static_cast<size_t>(float_count * 4 + 3);
+                        const size_t got = read(tail.data(), tail_len);
+                        if (got != tail_len || tail[tail_len - 1] != 0x0A) {
+                            continue;
+                        }
+                        Types::ReceivePacket_DmImu pkt{};
+                        pkt.frame_type = type_byte;
+                        if (type_byte == 0x02) {
+                            for (int i = 0; i < 3; ++i) {
+                                std::memcpy(&pkt.gyro[i], tail.data() + i * 4, 4);
+                            }
+                        } else if (type_byte == 0x04) {
+                            for (int i = 0; i < 4; ++i) {
+                                std::memcpy(&pkt.quat[i], tail.data() + i * 4, 4);
+                            }
+                        } else {
+                            continue;
+                        }
+                        callback(pkt);
+                        continue;
+                    }
                     if (head0 == kLegacyHeader0 && head1 == kLegacyHeader1) {
                         read((uint8_t *)&header, 1);
                         unpack(header);

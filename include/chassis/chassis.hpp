@@ -60,6 +60,10 @@ namespace Chassis
         ControllerList wheels_pid[4];
         Power::PowerObj objs[4];
         std::shared_ptr<Robot::Robot_set> robot_set;
+#ifdef CONFIG_BUBIN
+        fp32 bubin_target[4] = {};
+        void bubin_task();
+#endif
     };
 }  // namespace Chassis
 

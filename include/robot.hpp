@@ -1,5 +1,8 @@
 #ifndef __ROBOT__
 #define __ROBOT__
+#include <mutex>
+#include <string>
+
 #include "types.hpp"
 
 namespace Robot
@@ -67,6 +70,35 @@ namespace Robot
         // 最近一次接收到电容/裁判数据的单调时钟时间戳（毫秒）
         uint64_t super_cap_last_rx_ms = 0;
         uint64_t referee_last_rx_ms = 0;
+
+        /** CONFIG_BUBIN 新步兵整机共享状态 **/
+        struct Bubin_rc_snapshot {
+            int ch0 = 0, ch1 = 0, ch2 = 0, ch3 = 0, ch4 = 0;
+            int s1 = 0, s2 = 0;
+            uint64_t rx_ms = 0;
+            bool valid = false;
+        };
+        Bubin_rc_snapshot bubin_rc{};
+        std::mutex bubin_mtx;
+        bool bubin_armed = false;
+        bool bubin_homing = false;
+        bool bubin_drive = false;         // 底盘允许输出
+        bool bubin_shoot_allowed = false; // 拨弹允许使能（武装且不在归位）
+        bool bubin_fire = false;          // S1 高位：摩擦轮+拨弹同时转
+        bool bubin_chassis_ok = false;    // 4 个底盘轮反馈正常
+        bool bubin_friction_ok = false;   // 2 个摩擦轮反馈正常
+        bool bubin_fault = false;
+        std::string bubin_fault_reason;
+        float bubin_chassis_tgt[4] = {};
+        float bubin_chassis_meas[4] = {};
+        int16_t bubin_chassis_cur[4] = {};
+        float bubin_fric_meas[2] = {};
+        int16_t bubin_fric_cur[2] = {};
+        int bubin_fric_temp[2] = {};
+        float bubin_trigger_target = 0.f;
+        float bubin_trigger_vel = 0.f;
+        float bubin_trigger_torque = 0.f;
+        int bubin_trigger_status = 0;
 
         void set_mode(Types::ROBOT_MODE set_mode) {
             this->last_mode = this->mode;

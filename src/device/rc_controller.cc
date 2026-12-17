@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <mutex>
 #include "io.hpp"
 #include "referee_runtime.hpp"
 #include "serial_interface.hpp"
@@ -27,6 +28,35 @@ namespace Device
     }
 
     void Rc_Controller::unpack(const Types::ReceivePacket_RC_CTRL &pkg) {
+#ifdef CONFIG_BUBIN
+        // 新步兵：只把原始通道快照和有效性写入 Robot_set；
+        // 武装/归位/模式/射击状态机由 GimbalT 的 CONFIG_BUBIN 分支统一处理。
+        // 保持和 Python 版 Remote 相同的有效范围检查。
+        const bool valid = pkg.ch0 >= -700 && pkg.ch0 <= 700 &&
+                           pkg.ch1 >= -700 && pkg.ch1 <= 700 &&
+                           pkg.ch2 >= -700 && pkg.ch2 <= 700 &&
+                           pkg.ch3 >= -700 && pkg.ch3 <= 700 &&
+                           pkg.ch4 >= -700 && pkg.ch4 <= 700 &&
+                           pkg.s1 >= 1 && pkg.s1 <= 3 &&
+                           pkg.s2 >= 1 && pkg.s2 <= 3;
+        const uint64_t now_ms = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count());
+        {
+            std::lock_guard lock(robot_set->bubin_mtx);
+            robot_set->bubin_rc.ch0 = pkg.ch0;
+            robot_set->bubin_rc.ch1 = pkg.ch1;
+            robot_set->bubin_rc.ch2 = pkg.ch2;
+            robot_set->bubin_rc.ch3 = pkg.ch3;
+            robot_set->bubin_rc.ch4 = pkg.ch4;
+            robot_set->bubin_rc.s1 = pkg.s1;
+            robot_set->bubin_rc.s2 = pkg.s2;
+            robot_set->bubin_rc.rx_ms = now_ms;
+            robot_set->bubin_rc.valid = valid;
+        }
+        update_time();
+        return;
+#else
         static constexpr float MAX_SPIN_SPEED = 1.8f;
         static constexpr float MIN_SPIN_SPEED = 1.2f;
         static constexpr float spin_acc = 6.f;
@@ -206,5 +236,6 @@ namespace Device
                 })
         }
         update_time();
+#endif
     }
 }  // namespace Device

@@ -3,6 +3,7 @@
 #define _DEVIECE_BASE_H
 
 #include "chrono"
+#include <cstdint>
 
 namespace Device
 {
@@ -12,6 +13,7 @@ namespace Device
         explicit DeviceBase(uint32_t offline_time_t);
         explicit DeviceBase();
         bool offline() const;
+        void set_offline_time(uint32_t offline_time_ms);
 
        protected:
         void update_time();

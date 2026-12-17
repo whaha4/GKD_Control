@@ -118,6 +118,10 @@ namespace IO {
             callback_map[key] = fun;
         }
 
+        void unregister_callback_key(const Key &key) {
+            callback_map.erase(key);
+        }
+
        private:
         std::map<Key, std::function<void(const Args &...)>> callback_map;
     };

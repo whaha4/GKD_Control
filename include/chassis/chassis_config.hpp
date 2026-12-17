@@ -16,5 +16,17 @@ namespace Chassis
         Pid::PidConfig wheel_speed_pid_config{};
         const int ControlTime{}; //控制周期
         int8_t follow_dir;
+
+        // ---- 新步兵 bubin 扩展（旧配置保持默认值，不影响旧车）----
+        fp32 lateral_sign = 1.0f;
+        fp32 max_wheel_mps = 2.5f;
+        fp32 accel_mps2 = 0.0f;          // <=0 时不启用加速度限制
+        fp32 turn_rate_deg_s = 120.0f;   // ch0 满杆底盘转向速度 (deg/s)
+        fp32 yaw_rate_per_mps = 7.2f;    // 自转混控项 w(m/s) -> 底盘角速度
+        fp32 follow_kp = 0.8f;           // follow 残差修正
+        fp32 follow_max_wz = 1.5f;
+        fp32 follow_wz_to_mps = 0.5f / 1.5f;
+        fp32 follow_deadband_deg = 0.5f;
+        bool bubin_mode = false;
     };
 }  // namespace Chassis

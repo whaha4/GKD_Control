@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <stdexcept>
+#include <unordered_map>
 
 #include "device/deviece_base.hpp"
 #include "actuator.hpp"
@@ -137,5 +138,8 @@ namespace Hardware {
         extern void register_motor(DJIMotor &motor);
 
         extern void start();
+
+        // 定义在 dji_motor.cc，供 DM 驱动做 CAN 冲突检查
+        extern std::unordered_map<std::string, CanBlock> motors_map;
     }
 }

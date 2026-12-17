@@ -1,7 +1,9 @@
 #pragma once
 #include <cstdint>
+#include <optional>
 
 #include "dji_motor.hpp"
+#include "dm_motor.hpp"
 #include "pid_controller.hpp"
 #include "shoot_config.hpp"
 
@@ -27,5 +29,10 @@ namespace Gimbal
         uint8_t header;
         std::string auto_aim_ip;
         int auto_aim_port;
+
+        // CONFIG_BUBIN：头部/颈部/yaw 达妙电机
+        std::optional<Hardware::DMMotorConfig> bubin_neck_motor_config;
+        std::optional<Hardware::DMMotorConfig> bubin_head_motor_config;
+        std::optional<Hardware::DMMotorConfig> bubin_yaw_motor_config;
     };
 }  // namespace Gimbal

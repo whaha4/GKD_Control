@@ -17,6 +17,12 @@ namespace Device
         return duration_cast<milliseconds>(system_clock::now() - last_time).count() >= offline_time;
     }
 
+    void DeviceBase::set_offline_time(uint32_t offline_time_ms) {
+        if (offline_time_ms > 0) {
+            offline_time = offline_time_ms;
+        }
+    }
+
     void DeviceBase::update_time() {
         last_time = system_clock::now();
     }

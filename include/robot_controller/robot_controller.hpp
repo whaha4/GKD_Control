@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <memory>
 #include <thread>
 
@@ -17,6 +18,7 @@
 
 namespace Robot
 {
+    extern std::atomic<bool> bubin_stop_requested;
 
     class Robot_ctrl
     {

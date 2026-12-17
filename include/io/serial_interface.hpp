@@ -11,7 +11,7 @@
 namespace IO
 {
 
-    class Serial_interface : serial::Serial, public Callback<Types::ReceivePacket_IMU, Types::ReceivePacket_RC_CTRL>
+    class Serial_interface : serial::Serial, public Callback<Types::ReceivePacket_IMU, Types::ReceivePacket_RC_CTRL, Types::ReceivePacket_DmImu>
     {
        public:
         Serial_interface(std::string port_name, int baudrate, int simple_timeout);
