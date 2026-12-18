@@ -27,6 +27,7 @@ namespace Config
         inline constexpr int rc_deadband = 35;
         inline constexpr float rc_timeout_s = 0.10f;
         inline constexpr float neutral_hold_s = 0.40f;
+        inline constexpr float gyro_calib_max_rad_s = 0.15f; // 零偏标定时跳过明显运动的采样
 
         // ---- 底盘 ----
         inline constexpr float chassis_rpm_to_mps =
@@ -42,10 +43,13 @@ namespace Config
         inline constexpr float yaw_rate_per_mps = 7.2f;
         inline constexpr float yaw_ch0_sign = -1.0f;
         inline constexpr float yaw_rc_speed_deg_s = 120.0f;
-        inline constexpr float follow_kp = 0.8f;
-        inline constexpr float follow_max_wz = 1.50f;
-        inline constexpr float follow_wz_to_mps = turn_mps / follow_max_wz;
-        inline constexpr float follow_deadband_deg = 0.5f;
+        // 旧库 follow-gimbal 参数（config_infantry.hpp / chassis.cc）：
+        // chassis_angle_pid: PidRad(kp=2.0, ki=0, kd=10, max_out=6, max_iout=0.2) >> Invert(follow_dir=-1)
+        inline constexpr float follow_kp = 1.6f;
+        inline constexpr float follow_ki = 0.0f;
+        inline constexpr float follow_kd = 10.0f;
+        inline constexpr float follow_max_out = 6.0f;
+        inline constexpr float follow_max_iout = 0.2f;
         inline constexpr uint32_t chassis_feedback_timeout_ms = 40;
 
         // ---- 颈部/头部/yaw（角度均为度）----
@@ -62,8 +66,14 @@ namespace Config
         inline constexpr float neck_accel_deg_s2 = 700.0f;
         inline constexpr float head_jog_speed_deg_s = 60.0f;
         inline constexpr float head_accel_deg_s2 = 800.0f;
+        inline constexpr float head_damp_nm_s_per_rad = 0.5f; // 软件速度阻尼 N·m·s/rad
         inline constexpr float head_imu_max_deg_s = 50.0f;
+        // 融合 pitch 已大幅抑制加速度干扰，外环增益保持 5 左右（阻尼比约 0.8~0.9），
+        // 过高（如 10）会在到位/回水平时欠阻尼、来回抖几下才停。
         inline constexpr float head_imu_kp = 5.0f;
+        // 头部 IMU pitch 互补滤波：陀螺积分快速跟随 + 四元数 pitch 慢速回正，
+        // 抑制行驶加减速时 DM IMU 四元数姿态估计的加速度干扰。
+        inline constexpr float pitch_comp_tau_s = 2.5f;
         inline constexpr float neck_head_ff = 1.0f;
         inline constexpr float pitch_sign = -1.0f;
         inline constexpr float key_hold_s = 0.15f;
@@ -83,13 +93,23 @@ namespace Config
         inline constexpr float head_max_torque_nm = 5.0f;
         inline constexpr float neck_pos_kp = 50.0f;   // N·m/rad
         inline constexpr float head_pos_kp = 35.0f;   // N·m/rad
+        inline constexpr float neck_hold_kp_nm_per_deg = 0.5f;   // Hold 位置修正系数
+        inline constexpr float neck_hold_trim_max_nm = 0.8f;     // Hold 位置修正上限（有界，不累积）
+        inline constexpr float neck_default_gravity_nm = 2.45f;  // 没有有效基准时的保守重力力矩
 
         inline constexpr float yaw_zero_deg = -93.16f;
-        inline constexpr float yaw_speed_deg_s = 140.0f;
-        inline constexpr float yaw_home_speed_deg_s = 45.0f;
-        inline constexpr float yaw_pos_kp = 40.0f;
-        inline constexpr float yaw_ki = 25.0f;
+        // can0 ID7 DM4310. B 模式世界角跟踪；松杆后立即停止推进世界目标。
+        inline constexpr float yaw_speed_deg_s = 100.0f;
+        inline constexpr float yaw_accel_deg_s2 = 500.0f;
+        inline constexpr float yaw_pos_kp = 20.0f;
+        inline constexpr float yaw_ki = 0.0f;
         inline constexpr float yaw_max_torque_nm = 5.0f;
+        inline constexpr float yaw_damp_nm_s_per_rad = 0.5f;
+        // A 模式和归位。编码器环不积分，默认只使用电机内部的 MIT 阻尼。
+        inline constexpr float yaw_home_speed_deg_s = 30.0f;
+        inline constexpr float yaw_rel_kp = 12.0f;
+        inline constexpr float yaw_rel_damp = 0.0f;
+        inline constexpr float yaw_rel_limit_nm = 1.2f;
         inline constexpr float yaw_motor_kd = 1.5f;
 
         // ---- 安全 ----
@@ -103,9 +123,14 @@ namespace Config
         inline constexpr float control_period_s = 0.005f;
         inline constexpr float show_period_s = 0.50f;
         inline constexpr float log_period_s = 0.10f;
+        inline constexpr uint16_t scope_port = 9001;
 
         // ---- 射击 ----
-        inline constexpr float friction_targets[2] = {25.0f, -25.0f}; // 输出轴 rad/s
+        inline constexpr float friction_targets[2] = {25.0f, -25.0f}; // 输出轴 rad/s（兼容保留）
+        inline constexpr float friction_speed_rad_s = 25.0f;
+        // 两侧摩擦轮都达到目标速度的该比例后，才启动拨弹；达标后本次开火期间锁存
+        inline constexpr float friction_ready_ratio = 0.95f;
+        inline constexpr float trigger_speed_rad_s = 10.0f;
         inline constexpr float friction_gear = 3591.0f / 187.0f;
         inline constexpr float friction_kp = 80.0f;
         inline constexpr float friction_ki = 0.6f;
@@ -145,11 +170,11 @@ namespace Config
             Hardware::DJIMotorConfig{3508, "can0", 3, 0.075},  // 左后
         },
         .chassis_follow_gimbal_pid_config = {
-            .kp =           0.8f,
-            .ki =           0.0f,
-            .kd =           0.0f,
-            .max_out =      8.0f,
-            .max_iout =     0.2f,
+            .kp =           Bubin::follow_kp,
+            .ki =           Bubin::follow_ki,
+            .kd =           Bubin::follow_kd,
+            .max_out =      Bubin::follow_max_out,
+            .max_iout =     Bubin::follow_max_iout,
         },
         .wheel_speed_pid_config = {
             .kp =           Bubin::chassis_kp,
@@ -166,9 +191,10 @@ namespace Config
         .turn_rate_deg_s = Bubin::yaw_rc_speed_deg_s,
         .yaw_rate_per_mps = Bubin::yaw_rate_per_mps,
         .follow_kp = Bubin::follow_kp,
-        .follow_max_wz = Bubin::follow_max_wz,
-        .follow_wz_to_mps = Bubin::follow_wz_to_mps,
-        .follow_deadband_deg = Bubin::follow_deadband_deg,
+        .follow_ki = Bubin::follow_ki,
+        .follow_kd = Bubin::follow_kd,
+        .follow_max_out = Bubin::follow_max_out,
+        .follow_max_iout = Bubin::follow_max_iout,
         .bubin_mode = true,
     };
 

@@ -3,7 +3,9 @@
 #include <linux/can.h>
 
 #include <array>
+#include <atomic>
 #include <cmath>
+#include <mutex>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -104,11 +106,12 @@ namespace Hardware {
         Can_info can_info;
         std::string motor_name_;
         Message motor_measure_{};
+        std::mutex feedback_mutex;
         Data data_{};
 
         int motor_id_ = 0;
         bool motor_enabled_ = false;
-        int16_t give_current = 0;
+        std::atomic<int16_t> give_current{0};
 
         explicit DJIMotor(const DJIMotorConfig &config);
 

@@ -253,11 +253,13 @@ namespace Gimbal
     void GimbalT::init_task() {
 #ifdef CONFIG_BUBIN
         const auto t0 = std::chrono::steady_clock::now();
-        while (!(!imu.offline() && imu.has_quat && !neck_motor.offline() &&
-                 !head_motor.offline() && !yaw_motor.offline())) {
+        while (true) {
+            sample = imu.snapshot(Config::Bubin::imu_timeout_s);
+            if (sample.has_gyro && sample.has_quat && !neck_motor.offline() &&
+                !head_motor.offline() && !yaw_motor.offline()) break;
             if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(3)) {
-                LOG_ERR("Gimbal bubin init timeout: imu=%d quat=%d neck=%d head=%d yaw=%d\n",
-                        imu.offline(), imu.has_quat, neck_motor.offline(), head_motor.offline(),
+                LOG_ERR("Gimbal bubin init timeout: gyro=%d quat=%d neck=%d head=%d yaw=%d\n",
+                        sample.has_gyro, sample.has_quat, neck_motor.offline(), head_motor.offline(),
                         yaw_motor.offline());
                 break;
             }
@@ -641,10 +643,11 @@ namespace
     }
 
     bool GimbalT::bubin_imu_pitch_deg(float &pitch_deg) const {
-        if (imu.offline() || !imu.has_quat) {
+        if (!sample.has_gyro || !sample.has_quat) {
             return false;
         }
-        pitch_deg = imu.pitch * kBubinRad2Deg;
+        // 控制用 pitch：优先使用陀螺互补滤波结果（抑制加减速对四元数 pitch 的干扰）
+        pitch_deg = (pitch_filt_valid ? pitch_filt_rad : sample.pitch) * kBubinRad2Deg;
         return true;
     }
 
@@ -665,14 +668,23 @@ namespace
     }
 
     void GimbalT::bubin_collect_bias() {
-        if (imu.offline() || !imu.has_gyro) {
+        if (!sample.has_gyro) {
+            return;
+        }
+        float mag2 = 0.0f;
+        for (int i = 0; i < 3; ++i) {
+            if (!std::isfinite(sample.gyro[i])) {
+                return;
+            }
+            mag2 += sample.gyro[i] * sample.gyro[i];
+        }
+        // 颈部/头部在失能后下落或有人晃动时，不把运动角速度算进零偏
+        const float limit = Config::Bubin::gyro_calib_max_rad_s;
+        if (mag2 > limit * limit) {
             return;
         }
         for (int i = 0; i < 3; ++i) {
-            if (!std::isfinite(imu.gyro[i])) {
-                return;
-            }
-            gyro_bias_sum[i] += imu.gyro[i];
+            gyro_bias_sum[i] += sample.gyro[i];
         }
         ++gyro_bias_n;
     }
@@ -682,14 +694,146 @@ namespace
             for (int i = 0; i < 3; ++i) {
                 gyro_bias[i] = gyro_bias_sum[i] / static_cast<float>(gyro_bias_n);
             }
+            bubin_log("陀螺零偏标定完成：x=%+.3f y=%+.3f z=%+.3f°/s (%d 样本)",
+                      gyro_bias[0] * kBubinRad2Deg, gyro_bias[1] * kBubinRad2Deg,
+                      gyro_bias[2] * kBubinRad2Deg, gyro_bias_n);
         } else {
-            gyro_bias[0] = gyro_bias[1] = gyro_bias[2] = 0.0f;
-            bubin_log("警告：陀螺零偏样本不足(%d)，按 0 处理", gyro_bias_n);
+            // 样本不足（一直在动）：保留上次零偏，避免把运动角速度写成零偏
+            bubin_log("警告：陀螺零偏有效样本不足(%d)，保持上次零偏 x=%+.3f y=%+.3f z=%+.3f°/s",
+                      gyro_bias_n, gyro_bias[0] * kBubinRad2Deg,
+                      gyro_bias[1] * kBubinRad2Deg, gyro_bias[2] * kBubinRad2Deg);
         }
         gyro_bias_ready = true;
-        bubin_log("陀螺零偏标定完成：x=%+.3f y=%+.3f z=%+.3f°/s (%d 样本)",
-                  gyro_bias[0] * kBubinRad2Deg, gyro_bias[1] * kBubinRad2Deg,
-                  gyro_bias[2] * kBubinRad2Deg, gyro_bias_n);
+    }
+
+    void GimbalT::bubin_update_world_yaw(float dt) {
+        if (!yaw_world_valid || !sample.has_gyro || !sample.has_quat) {
+            return;
+        }
+        const float wq = sample.quat[0];
+        const float xq = sample.quat[1];
+        const float yq = sample.quat[2];
+        const float zq = sample.quat[3];
+        const float gx = sample.gyro[0] - (gyro_bias_ready ? gyro_bias[0] : 0.0f);
+        const float gy = sample.gyro[1] - (gyro_bias_ready ? gyro_bias[1] : 0.0f);
+        const float gz = sample.gyro[2] - (gyro_bias_ready ? gyro_bias[2] : 0.0f);
+        // 用四元数把机体系角速度旋到世界系，取世界竖直轴角速度（与旧 Python 版一致）
+        const float r_zx = 2.0f * (xq * zq - wq * yq);
+        const float r_zy = 2.0f * (yq * zq + wq * xq);
+        const float r_zz = 1.0f - 2.0f * (xq * xq + yq * yq);
+        const float wz = r_zx * gx + r_zy * gy + r_zz * gz;
+        if (!gyro_wz_filt_valid) {
+            gyro_wz_filt = wz;
+            gyro_wz_filt_valid = true;
+        } else if (dt > 0.0f) {
+            const float alpha = dt / (0.05f + dt);
+            gyro_wz_filt += alpha * (wz - gyro_wz_filt);
+        }
+        yaw_world_deg = bubin_wrap180f(yaw_world_deg + gyro_wz_filt * kBubinRad2Deg * dt);
+    }
+
+    void GimbalT::bubin_update_pitch_filt(float dt) {
+        using namespace Config::Bubin;
+        if (!sample.has_gyro || !sample.has_quat) {
+            pitch_filt_valid = false;
+            pitch_rate_deg_s = 0.0f;
+            return;
+        }
+        if (!pitch_filt_valid) {
+            pitch_filt_rad = sample.pitch;
+            pitch_filt_valid = true;
+            pitch_rate_deg_s = 0.0f;
+            return;
+        }
+        if (!(dt > 0.0f)) {
+            return;
+        }
+        // 静止时（四轮/颈部/头部/yaw都不动且角速度很小）在线校准陀螺零偏并把 pitch
+        // 对齐到四元数。电机使能后的零偏和失能标定时可能差 1°/s 以上；零偏 * tau
+        // 会造成头部水平目标固定偏置。用低通后的速度/角速度判断“真静止”，避免把
+        // 头部慢速回平动作误当成静止，否则会反复对齐、来回抖。
+        const float head_vel = head_motor.feedback().data.velocity;
+        const float neck_vel = neck_motor.feedback().data.velocity;
+        const float yaw_vel = yaw_motor.feedback().data.velocity;
+        if (!static_lp_valid) {
+            head_vel_lp = std::isfinite(head_vel) ? head_vel : 0.0f;
+            neck_vel_lp = std::isfinite(neck_vel) ? neck_vel : 0.0f;
+            yaw_vel_lp = std::isfinite(yaw_vel) ? yaw_vel : 0.0f;
+            for (int i = 0; i < 3; ++i) gyro_lp[i] = sample.gyro[i];
+            static_lp_valid = true;
+        } else {
+            const float alpha_lp = dt / (0.08f + dt);
+            if (std::isfinite(head_vel)) head_vel_lp += alpha_lp * (head_vel - head_vel_lp);
+            if (std::isfinite(neck_vel)) neck_vel_lp += alpha_lp * (neck_vel - neck_vel_lp);
+            if (std::isfinite(yaw_vel)) yaw_vel_lp += alpha_lp * (yaw_vel - yaw_vel_lp);
+            for (int i = 0; i < 3; ++i) gyro_lp[i] += alpha_lp * (sample.gyro[i] - gyro_lp[i]);
+        }
+        if (static_cooldown_s > 0.0f) {
+            static_cooldown_s = std::max(0.0f, static_cooldown_s - dt);
+        }
+        bool wheels_still = true;
+        if (robot_set) {
+            std::lock_guard lock(robot_set->bubin_mtx);
+            for (int i = 0; i < 4; ++i) {
+                const float v = robot_set->bubin_chassis_meas[i];
+                if (!std::isfinite(v) || std::abs(v) > 0.02f) {
+                    wheels_still = false;
+                    break;
+                }
+            }
+        } else {
+            wheels_still = false;
+        }
+        const float gyro_lp_norm2 = gyro_lp[0] * gyro_lp[0] + gyro_lp[1] * gyro_lp[1] +
+                                    gyro_lp[2] * gyro_lp[2];
+        const bool still = wheels_still && std::isfinite(head_vel) &&
+                           std::isfinite(neck_vel) && std::isfinite(yaw_vel) &&
+                           std::abs(head_vel_lp) < 0.020f && std::abs(neck_vel_lp) < 0.020f &&
+                           std::abs(yaw_vel_lp) < 0.020f && std::abs(head_vel) < 0.08f &&
+                           std::abs(neck_vel) < 0.06f && std::abs(yaw_vel) < 0.04f &&
+                           gyro_lp_norm2 < 0.020f * 0.020f;
+        if (still && static_cooldown_s <= 0.0f) {
+            static_dwell_s += dt;
+            const float alpha_bias = dt / (0.08f + dt);
+            for (int i = 0; i < 3; ++i) {
+                // 运动开始的瞬间原始陀螺会突变，先排除掉，防止把真实转动学成零偏
+                if (std::abs(sample.gyro[i] - gyro_bias[i]) < 0.12f) {
+                    gyro_bias[i] += alpha_bias * (sample.gyro[i] - gyro_bias[i]);
+                }
+            }
+            gyro_bias_ready = true;
+            if (static_dwell_s >= 0.25f) {
+                const float err_target_deg =
+                    (pitch_filt_rad - pitch_target_rad) * kBubinRad2Deg;
+                // 只在头部已基本回到水平目标时对正，避免回平动作中途再次对正造成反向抖动
+                if (std::abs(err_target_deg) < 0.5f) {
+                    pitch_filt_rad = sample.pitch;
+                    pitch_rate_deg_s = 0.0f;
+                    static_dwell_s = 0.0f;
+                    static_cooldown_s = 0.5f;
+                    return;
+                }
+            }
+        } else {
+            static_dwell_s = 0.0f;
+        }
+        const float gy = sample.gyro[1] - (gyro_bias_ready ? gyro_bias[1] : 0.0f);
+        const float gz = sample.gyro[2] - (gyro_bias_ready ? gyro_bias[2] : 0.0f);
+        // ZYX 欧拉角：pitch_dot = gy*cos(roll) - gz*sin(roll)，机体系角速度。
+        const float roll = sample.roll;
+        const float pitch_rate = gy * std::cos(roll) - gz * std::sin(roll);
+        pitch_rate_deg_s = pitch_rate * kBubinRad2Deg;
+        float pred = pitch_filt_rad + pitch_rate * dt;
+        float err = sample.pitch - pred;
+        while (err > M_PIf) err -= 2.0f * M_PIf;
+        while (err < -M_PIf) err += 2.0f * M_PIf;
+        const float tau = std::max(0.1f, pitch_comp_tau_s);
+        const float alpha = dt / (tau + dt);
+        pitch_filt_rad = pred + alpha * err;
+        // 若误差长期异常大（例如陀螺轴符号/数据异常），重新对齐到四元数，避免滤波发散
+        if (!std::isfinite(pitch_filt_rad) || std::abs(err) > 0.7f) {
+            pitch_filt_rad = sample.pitch;
+        }
     }
 
     float GimbalT::bubin_guard_head_delta(float delta_deg) const {
@@ -707,7 +851,10 @@ namespace
         return delta_deg;
     }
 
-    void GimbalT::bubin_lock(const char *reason) {
+    void GimbalT::bubin_lock(const char *reason, float trip_yaw_deg_s) {
+        if (!std::isfinite(trip_yaw_deg_s))
+            trip_yaw_deg_s = yaw_motor.feedback().data.velocity * kBubinRad2Deg;
+        rearm.trip();
         neck_motor.disable();
         head_motor.disable();
         yaw_motor.disable();
@@ -723,14 +870,13 @@ namespace
         gyro_bias_ready = false;
         centered_since_s = -1.0;
         enable_deadline_s = -1.0;
-        yaw_freeze = false;
         yaw_freeze_deg = 0.0f;
-        yaw_external = true;
         yaw_target_deg = 0.0f;
         yaw_cmd_deg = 0.0f;
-        yaw_integral = 0.0f;
-        yaw_key_dir = 0;
-        yaw_vel_deg_s = 0.0f;
+        yaw_loop.reset();
+        gyro_wz_filt = 0;
+        yaw_world_target_deg = 0.0f;
+        yaw_world_control = false;
         head_key_dir = 0;
         head_vel_deg_s = 0.0f;
         head_integral = 0.0f;
@@ -741,13 +887,24 @@ namespace
         contact_since_s = -1.0;
         gravity_hold_nm = 0.0f;
         preload_nm = 0.0f;
+        neck_hold_trim_nm = 0.0f;
         level_paused = false;
         neck_frozen = false;
-        prev_hold = false;
         gyro_wz_filt_valid = false;
+        pitch_filt_valid = false;
+        pitch_rate_deg_s = 0.0f;
+        static_dwell_s = 0.0f;
+        static_cooldown_s = 0.0f;
+        static_lp_valid = false;
         yaw_world_valid = false;
         if (robot_set) {
             std::lock_guard lock(robot_set->bubin_mtx);
+            robot_set->rearm_blocked = true;
+            robot_set->yaw_sweep.locked();
+            ++robot_set->lock_count;
+            robot_set->last_lock_reason = reason && *reason ? reason : "保护停机";
+            robot_set->lock_yaw_velocity_deg_s = trip_yaw_deg_s;
+            robot_set->yaw_tff_nm = 0;
             robot_set->bubin_armed = false;
             robot_set->bubin_homing = false;
             robot_set->bubin_drive = false;
@@ -781,7 +938,7 @@ namespace
                       neck_motor.offline(), head_motor.offline(), yaw_motor.offline());
             return false;
         }
-        if (imu.offline() || !imu.has_quat) {
+        if (!sample.has_gyro || !sample.has_quat) {
             bubin_log("使能失败：IMU 无有效数据");
             return false;
         }
@@ -796,37 +953,42 @@ namespace
         neck_target_deg = neck_now;
         neck_lo_deg = std::min(neck_min_deg, neck_now);
         prev_neck_cmd_deg = neck_cmd_deg;
+        prev_neck_actual_deg = neck_now;
         head_cmd_deg = head_now;
         head_target_deg = head_now;
         pitch_target_rad = 0.0f;
+        pitch_filt_rad = sample.pitch;
+        pitch_filt_valid = true;
+        pitch_rate_deg_s = 0.0f;
+        static_dwell_s = 0.0f;
+        static_cooldown_s = 0.0f;
+        static_lp_valid = false;
         mode = 'A';
         neck_state = NeckState::Free;
         neck_baseline_valid = false;
         contact_since_s = -1.0;
         gravity_hold_nm = 0.0f;
         preload_nm = 0.0f;
+        neck_hold_trim_nm = 0.0f;
         level_paused = false;
         neck_integral = 0.0f;
         head_integral = 0.0f;
-        yaw_integral = 0.0f;
+        yaw_loop.reset();
         neck_key_dir = 0;
         neck_vel_deg_s = 0.0f;
         head_key_dir = 0;
         head_vel_deg_s = 0.0f;
-        yaw_key_dir = 0;
-        yaw_vel_deg_s = 0.0f;
-        yaw_external = true;
-        yaw_freeze = true;
         homing_step = HomingStep::Raise;
         homing = true;
-        prev_hold = false;
         neck_frozen = false;
         yaw_freeze_deg = yaw_rel_now;
         yaw_target_deg = yaw_rel_now;
         yaw_cmd_deg = yaw_rel_now;
         gyro_wz_filt_valid = false;
-        yaw_world_deg = imu.yaw * kBubinRad2Deg;
+        yaw_world_deg = sample.yaw * kBubinRad2Deg;
         yaw_world_valid = true;
+        yaw_world_target_deg = yaw_world_deg;
+        yaw_world_control = false;
 
         neck_motor.enable();
         head_motor.enable();
@@ -861,10 +1023,7 @@ namespace
         using namespace Config::Bubin;
         head_key_dir = 0;
         head_vel_deg_s = 0.0f;
-        yaw_external = true;
-        yaw_key_dir = 0;
-        yaw_vel_deg_s = 0.0f;
-        yaw_freeze = true;
+        yaw_world_control = false;
         if (homing_step == HomingStep::Raise) {
             if (neck_state == NeckState::Free) {
                 neck_key_dir = 1;
@@ -874,6 +1033,8 @@ namespace
             } else if (neck_state == NeckState::Hold) {
                 neck_key_dir = 0;
                 homing_step = HomingStep::YawZero;
+                yaw_home_start_s = now_s;
+                yaw_settled_s = -1;
                 bubin_log("归位①完成：颈部到顶并预紧保持，开始旋转 yaw 到零点");
             } else {
                 neck_key_dir = 0;
@@ -882,12 +1043,23 @@ namespace
             neck_key_dir = 0;
             yaw_target_deg = bubin_approach(yaw_target_deg, 0.0f, yaw_home_speed_deg_s * dt);
             const float rel = bubin_yaw_rel_deg();
-            if (std::abs(rel) < 0.5f && std::abs(yaw_target_deg) < 0.2f) {
+            const float velocity = yaw_motor.feedback().data.velocity * kBubinRad2Deg;
+            if (now_s - yaw_home_start_s > std::abs(yaw_freeze_deg) / yaw_home_speed_deg_s + 3.0) {
+                bubin_lock("ID7 yaw 归零超时，检查零点、机械阻力和编码器");
+                return;
+            }
+            if (std::abs(rel) >= 0.5f || std::abs(yaw_target_deg) >= 0.2f ||
+                std::abs(velocity) > 5.0f) {
+                yaw_settled_s = -1;
+            } else if (yaw_settled_s < 0) {
+                yaw_settled_s = now_s;
+            } else if (now_s - yaw_settled_s >= 0.10) {
                 homing_step = HomingStep::Idle;
                 homing = false;
-                yaw_freeze = false;
                 yaw_target_deg = 0.0f;
-                prev_hold = false;
+                yaw_world_target_deg = yaw_world_deg;
+                yaw_world_control = false;
+                yaw_loop.reset();
                 bubin_log("归位②完成：yaw 回到零点（相对 %+.2f°），归位结束", rel);
             }
         }
@@ -895,21 +1067,23 @@ namespace
 
     void GimbalT::bubin_apply_controls(float ch0, float ch1, float ch2, float ch3,
                                        int s1, int s2, float dt) {
-        (void)ch0;
         (void)ch2;
         (void)ch3;
         using namespace Config::Bubin;
         if (!armed) {
             return;
         }
-        yaw_external = true;
+        Robot::Robot_set::Bubin_tune tune{};
+        {
+            std::lock_guard lock(robot_set->bubin_mtx);
+            tune = robot_set->bubin_tune;
+        }
         if (homing) {
             bubin_homing_step(dt);
             return;
         }
         // S1 高=射击时脖子冻结；S2 高=暂不处理也冻结当前姿势
         if (s1 == S1_UP || s2 == S2_UP) {
-            yaw_freeze = false;
             if (neck_state == NeckState::Approach) {
                 neck_state = NeckState::Free;
                 contact_since_s = -1.0;
@@ -936,7 +1110,6 @@ namespace
             neck_frozen = false;
             const bool want_b = (s2 == S2_MIDDLE);
             if (want_b) {
-                yaw_freeze = false;
                 if (mode != 'B') {
                     if (neck_state == NeckState::Free) {
                         neck_key_dir = 1;
@@ -949,7 +1122,6 @@ namespace
                     neck_key_dir = 0;
                 }
             } else {
-                yaw_freeze = false;
                 if (mode == 'B' || neck_state == NeckState::Hold ||
                     neck_state == NeckState::Approach) {
                     if (neck_state == NeckState::Hold || mode == 'B') {
@@ -997,7 +1169,7 @@ namespace
                 // ch1>0 往上推 = 抬头（4310 角度减小）；head_demo dir: -1=抬头, +1=低头
                 head_key_dir = (a > 0.0f) ? -1 : 1;
                 head_key_time_s = now_s;
-                head_jog_speed_deg_s = Config::Bubin::head_jog_speed_deg_s * std::abs(a);
+                head_jog_speed_deg_s = tune.head_jog_speed_deg_s * std::abs(a);
             } else {
                 head_key_dir = 0;
             }
@@ -1005,22 +1177,31 @@ namespace
             head_key_dir = 0;
         }
 
-        // yaw 4310：模式B下用编码器锁相对 0（不做 IMU 世界 yaw 外环）
-        yaw_key_dir = 0;
-        yaw_vel_deg_s = 0.0f;
+        // yaw 4310：模式 B 且颈部 Hold 时，ch0 直接控制云台世界 yaw 目标（IMU 闭环）；
+        // 底盘用旧库 follow-gimbal（chassis_angle_pid 跟踪 gimbalT_1_yaw_reletive 到 0）自动跟随。
+        // 非模式 B 时 yaw 目标回相对 0；S2 上位时保持当前世界 yaw 目标不动。
         if (is_mode_b_ready) {
-            if (!prev_hold) {
-                prev_hold = true;
-                bubin_log("模式B到位：yaw 编码器锁 0，ch0 直接控制底盘转向");
+            if (!yaw_world_control) {
+                yaw_world_target_deg = yaw_world_deg;
+                yaw_loop.reset(true);
             }
-            yaw_target_deg = 0.0f;
+            yaw_world_control = true;
+            const float request = s2 == S2_UP ? 0.0f :
+                tune.yaw_ch0_sign * bubin_axis(ch0) * tune.yaw_speed_deg_s;
+            yaw_world_target_deg = yaw_loop.advance(yaw_world_target_deg, request,
+                                                    tune.yaw_accel_deg_s2, dt);
         } else {
-            prev_hold = false;
+            yaw_world_control = false;
         }
     }
 
     void GimbalT::bubin_demo_tick(float dt) {
         using namespace Config::Bubin;
+        Robot::Robot_set::Bubin_tune tune{};
+        {
+            std::lock_guard lock(robot_set->bubin_mtx);
+            tune = robot_set->bubin_tune;
+        }
         // 使能确认
         if (enable_deadline_s >= 0.0) {
             const bool all_ready = !neck_motor.offline() && neck_motor.status() == 1 &&
@@ -1059,7 +1240,7 @@ namespace
                 if (std::abs(fb.data.velocity) * kBubinRad2Deg > vel_limit_deg) {
                     std::snprintf(buf, sizeof(buf), "%s 速度 %.1f°/s 超限", name,
                                   fb.data.velocity * kBubinRad2Deg);
-                    bubin_lock(buf);
+                    bubin_lock(buf, &motor == &yaw_motor ? fb.data.velocity * kBubinRad2Deg : NAN);
                     return false;
                 }
                 if (std::max<int>(fb.raw.tmos, fb.raw.trot) > temp_limit_c) {
@@ -1075,10 +1256,6 @@ namespace
                 !check_motor(yaw_motor, yaw_vel_limit_deg_s, "云台yaw4310")) {
                 return;
             }
-            if (imu.offline() || !imu.has_quat) {
-                bubin_lock("IMU 数据超时（使能后头部限位和水平闭环都需要 IMU）");
-                return;
-            }
         }
 
         const auto neck_fb = neck_motor.feedback();
@@ -1086,7 +1263,8 @@ namespace
         const auto yaw_fb = yaw_motor.feedback();
         const float neck_actual = neck_fb.data.position * kBubinRad2Deg;
         const float neck_vel_deg = neck_fb.data.velocity * kBubinRad2Deg;
-        const float old_neck_cmd = neck_cmd_deg;
+        const float neck_actual_delta = neck_actual - prev_neck_actual_deg;
+        prev_neck_actual_deg = neck_actual;
         float neck_tff = 0.0f;
 
         // 模式 A：脖子抬到顶位前，IMU pitch 必须保持在目标（水平）附近
@@ -1102,7 +1280,7 @@ namespace
         if (neck_state == NeckState::Free) {
             const bool neck_key_active = (now_s - neck_key_time_s) <= key_hold_s && neck_key_dir != 0;
             const bool moving_up = neck_key_active && neck_key_dir > 0;
-            float desired_vel = neck_key_active ? neck_key_dir * neck_speed_deg_s : 0.0f;
+            float desired_vel = neck_key_active ? neck_key_dir * tune.neck_speed_deg_s : 0.0f;
             if (moving_up && !level_ok) {
                 if (!level_paused) {
                     bubin_log("IMU pitch 偏差 %+.2f° 超过 ±%.1f°，暂停抬脖子等待头部回平",
@@ -1115,7 +1293,7 @@ namespace
                 level_paused = false;
             }
             neck_vel_deg_s = bubin_approach(neck_vel_deg_s, desired_vel,
-                                            neck_accel_deg_s2 * dt);
+                                            tune.neck_accel_deg_s2 * dt);
             if (neck_vel_deg_s != 0.0f) {
                 const float new_cmd = std::clamp(neck_cmd_deg + neck_vel_deg_s * dt,
                                                  neck_lo_deg, neck_max_deg);
@@ -1135,7 +1313,7 @@ namespace
                 neck_baseline_valid = false;
                 contact_since_s = -1.0;
                 bubin_log("进入低速接近：目标顶位 %+.2f°，限速 %.1f°/s，力矩上限 %.1f N·m",
-                          neck_max_deg, neck_approach_deg_s, neck_max_torque_nm);
+                          neck_max_deg, neck_approach_deg_s, tune.neck_max_torque_nm);
             }
         }
         if (neck_state == NeckState::Approach) {
@@ -1162,9 +1340,24 @@ namespace
                 } else {
                     neck_baseline_torque += 0.1f * (fb_tau - neck_baseline_torque);
                 }
+                // 只把靠近顶位（距离顶位 12° 内、尚未进入接触窗口）的采样当作有效重力基准，
+                // 避免在颈部平躺位置采到很小的力矩。
+                if (neck_actual >= neck_max_deg - 12.0f) {
+                    neck_last_gravity_nm = neck_baseline_torque;
+                    neck_last_gravity_valid = true;
+                }
             } else if (!neck_baseline_valid) {
-                neck_baseline_torque = fb_tau;
+                // 起点已经在接触窗口内/上方（例如锁机后重新武装、从顶位附近再次接近）：
+                // 不能拿当前可能处于接触/预紧状态的力矩当重力基准，否则 Hold 力矩不足会下滑。
+                if (neck_last_gravity_valid && neck_last_gravity_nm > 0.8f) {
+                    neck_baseline_torque = neck_last_gravity_nm;
+                } else {
+                    neck_baseline_torque = tune.neck_default_gravity_nm;
+                }
                 neck_baseline_valid = true;
+                gravity_hold_nm = neck_baseline_torque;
+                bubin_log("接近起点已在接触窗口附近：使用重力基准 %+.2f N·m",
+                          neck_baseline_torque);
             }
             const float base = neck_baseline_torque;
             const bool in_window = neck_actual >= contact_window_low_deg &&
@@ -1179,8 +1372,14 @@ namespace
                 if (now_s - contact_since_s >= contact_confirm_s) {
                     neck_state = NeckState::Hold;
                     contact_angle_deg = neck_actual;
-                    gravity_hold_nm = base;
+                    gravity_hold_nm = std::clamp(
+                        base, 0.8f, std::max(0.8f, tune.neck_default_gravity_nm + 1.5f));
+                    if (base >= 0.8f) {
+                        neck_last_gravity_nm = base;
+                        neck_last_gravity_valid = true;
+                    }
                     preload_nm = preload_torque_nm;
+                    neck_hold_trim_nm = 0.0f;
                     neck_integral = 0.0f;
                     mode = 'B';
                     head_target_deg = head_cmd_deg;
@@ -1204,10 +1403,24 @@ namespace
                 return;
             }
             neck_cmd_deg = contact_angle_deg;
+            // 有界比例修正：只按相对接触角度的偏移补一点力矩（不积分，不随时间累积），
+            // 补偿重力基准的小偏差/头部动作带来的负载变化；最大 ±trim_max，总力矩仍受 5 N·m 限幅。
+            const float hold_err_deg = contact_angle_deg - neck_actual;
+            const float dead = 0.4f;
+            const float kp_hold = tune.neck_hold_kp_nm_per_deg;
+            const float trim_max = std::max(0.0f, tune.neck_hold_trim_max_nm);
+            if (hold_err_deg > dead) {
+                neck_hold_trim_nm = std::min(kp_hold * (hold_err_deg - dead), trim_max);
+            } else if (hold_err_deg < -dead) {
+                neck_hold_trim_nm = std::max(kp_hold * (hold_err_deg + dead), -trim_max);
+            } else {
+                neck_hold_trim_nm = 0.0f;
+            }
         } else if (neck_state == NeckState::Release) {
             const float elapsed = static_cast<float>(now_s - release_start_s);
             const float ratio = std::clamp(1.0f - elapsed / release_time_s, 0.0f, 1.0f);
             preload_nm = release_from_preload * ratio;
+            neck_hold_trim_nm = 0.0f;
             if (elapsed >= release_time_s) {
                 preload_nm = 0.0f;
                 neck_state = NeckState::Free;
@@ -1222,12 +1435,15 @@ namespace
 
         // 头部模式逻辑
         if (mode == 'A') {
-            float delta_head = neck_head_ff * (neck_cmd_deg - old_neck_cmd);
+            // 用颈部编码器实际角度变化（上一拍 -> 本拍）做前馈：接近限位时
+            // neck_cmd_deg 还会继续走，但实际脖子已经被机械限位顶住不转了；
+            // 用指令前馈会让头部继续上抬，导致到顶接触瞬间 pitch 被带偏约 -2°。
+            float delta_head = neck_head_ff * neck_actual_delta;
             if (pitch_valid) {
                 const float err_deg = pitch_target_rad * kBubinRad2Deg - pitch_now;
                 const float rate = std::clamp(
-                    pitch_sign * head_imu_kp * err_deg,
-                    -head_imu_max_deg_s, head_imu_max_deg_s);
+                    pitch_sign * tune.head_imu_kp * err_deg,
+                    -tune.head_imu_max_deg_s, tune.head_imu_max_deg_s);
                 delta_head += rate * dt;
             }
             head_cmd_deg += bubin_guard_head_delta(delta_head);
@@ -1238,7 +1454,7 @@ namespace
         } else {
             const bool key_active = (now_s - head_key_time_s) <= key_hold_s && head_key_dir != 0;
             const float desired_vel = key_active ? head_key_dir * head_jog_speed_deg_s : 0.0f;
-            head_vel_deg_s = bubin_approach(head_vel_deg_s, desired_vel, head_accel_deg_s2 * dt);
+            head_vel_deg_s = bubin_approach(head_vel_deg_s, desired_vel, tune.head_accel_deg_s2 * dt);
             const float step = head_vel_deg_s * dt;
             const float allowed = bubin_guard_head_delta(step);
             if (allowed != step) {
@@ -1263,54 +1479,148 @@ namespace
 
         // 软件力矩限幅：MIT 帧 kp=0、kd=1.5，t_ff = Kp*误差 (+ 重力/预紧)
         if (neck_state == NeckState::Hold || neck_state == NeckState::Release) {
-            neck_tff = std::clamp(gravity_hold_nm + preload_nm,
-                                  -neck_max_torque_nm, neck_max_torque_nm);
+            const float hold_trim = (neck_state == NeckState::Hold) ? neck_hold_trim_nm : 0.0f;
+            neck_tff = std::clamp(gravity_hold_nm + preload_nm + hold_trim,
+                                  -tune.neck_max_torque_nm, tune.neck_max_torque_nm);
         } else {
             const float neck_err_rad = neck_cmd_deg * kBubinDeg2Rad - neck_fb.data.position;
-            const float neck_p = neck_pos_kp * neck_err_rad;
+            const float neck_p = tune.neck_pos_kp * neck_err_rad;
             const float neck_raw = neck_p + neck_integral;
-            if (std::abs(neck_raw) <= neck_max_torque_nm || neck_raw * neck_err_rad <= 0.0f) {
-                neck_integral = std::clamp(neck_integral + neck_ki * neck_err_rad * dt,
-                                           -neck_max_torque_nm, neck_max_torque_nm);
+            if (std::abs(neck_raw) <= tune.neck_max_torque_nm || neck_raw * neck_err_rad <= 0.0f) {
+                neck_integral = std::clamp(neck_integral + tune.neck_ki * neck_err_rad * dt,
+                                           -tune.neck_max_torque_nm, tune.neck_max_torque_nm);
             }
             neck_tff = std::clamp(neck_p + neck_integral,
-                                  -neck_max_torque_nm, neck_max_torque_nm);
+                                  -tune.neck_max_torque_nm, tune.neck_max_torque_nm);
         }
         const float head_err_rad = head_cmd_deg * kBubinDeg2Rad - head_fb.data.position;
-        const float head_p = head_pos_kp * head_err_rad;
-        const float head_raw = head_p + head_integral;
-        if (std::abs(head_raw) <= head_max_torque_nm || head_raw * head_err_rad <= 0.0f) {
-            head_integral = std::clamp(head_integral + head_ki * head_err_rad * dt,
-                                       -head_max_torque_nm, head_max_torque_nm);
+        const float head_p = tune.head_pos_kp * head_err_rad;
+        const float head_damp_term = -tune.head_damp_nm_s_per_rad * head_fb.data.velocity;
+        const float head_raw = head_p + head_integral + head_damp_term;
+        if (std::abs(head_raw) <= tune.head_max_torque_nm || head_raw * head_err_rad <= 0.0f) {
+            head_integral = std::clamp(head_integral + tune.head_ki * head_err_rad * dt,
+                                       -tune.head_max_torque_nm, tune.head_max_torque_nm);
         }
-        const float head_tff = std::clamp(head_p + head_integral,
-                                          -head_max_torque_nm, head_max_torque_nm);
+        const float head_tff = std::clamp(head_p + head_integral + head_damp_term,
+                                          -tune.head_max_torque_nm, tune.head_max_torque_nm);
         neck_motor.set_pos_vel(0.0f, 0.0f, neck_tff);
         head_motor.set_pos_vel(0.0f, 0.0f, head_tff);
 
-        // 云台 yaw 控制：只有模式 B 允许转，其余时间目标保持 0
-        if (mode != 'B') {
-            yaw_target_deg = yaw_freeze ? yaw_freeze_deg : 0.0f;
-            yaw_vel_deg_s = 0.0f;
-            yaw_key_dir = 0;
-        } else if (!yaw_external) {
-            const bool key_active = (now_s - yaw_key_time_s) <= key_hold_s && yaw_key_dir != 0;
-            const float desired_vel = key_active ? yaw_key_dir * yaw_speed_deg_s : 0.0f;
-            yaw_vel_deg_s = bubin_approach(yaw_vel_deg_s, desired_vel, 300.0f * dt);
-            yaw_target_deg += yaw_vel_deg_s * dt;
+        // ID7, MIT Kp=0. 电机内部 Kd 只作用于编码器速度，软件分两套反馈。
+        const bool world = yaw_world_control && mode == 'B' && neck_state == NeckState::Hold &&
+                           !homing && yaw_world_valid;
+        yaw_world_control = world;
+        const float actual_rel = yaw_fb.data.position * kBubinRad2Deg - yaw_zero_deg;
+        if (robot_set->yaw_sweep.enabled) {
+            bool failed = false;
+            {
+                std::lock_guard lock(robot_set->bubin_mtx);
+                const auto &sweep = robot_set->yaw_sweep;
+                failed = sweep.active() && (!world || sweep.cancel || robot_set->bubin_fault);
+                if (sweep.phase == BubinYaw::Sweep::running) {
+                    sweep.override_gains(tune);
+                    yaw_world_target_deg = sweep.target;
+                    yaw_loop.rate = sweep.rate;
+                }
+            }
+            if (failed) {
+                bubin_lock("ID7 整定中止或世界环退出");
+                return;
+            }
         }
-        yaw_cmd_deg = bubin_approach(yaw_cmd_deg, yaw_target_deg, yaw_speed_deg_s * dt);
-        const float yaw_target_rad = (yaw_cmd_deg + yaw_zero_deg) * kBubinDeg2Rad;
-        const float yaw_err_rad = yaw_target_rad - yaw_fb.data.position;
-        const float yaw_p = yaw_pos_kp * yaw_err_rad;
-        const float yaw_raw = yaw_p + yaw_integral;
-        if (std::abs(yaw_raw) <= yaw_max_torque_nm || yaw_raw * yaw_err_rad <= 0.0f) {
-            yaw_integral = std::clamp(yaw_integral + yaw_ki * yaw_err_rad * dt,
-                                      -yaw_max_torque_nm, yaw_max_torque_nm);
+        if (!world) {
+            if (yaw_loop.world) {
+                // 退出世界环时从实测位置接管，避免跳回旧的相对角指令。
+                yaw_cmd_deg = actual_rel;
+                yaw_loop.reset();
+            }
+            if (!homing) yaw_target_deg = 0;
+            yaw_cmd_deg = bubin_approach(yaw_cmd_deg, yaw_target_deg,
+                                         yaw_home_speed_deg_s * std::min(dt, 0.010f));
         }
-        const float yaw_tff = std::clamp(yaw_p + yaw_integral,
-                                         -yaw_max_torque_nm, yaw_max_torque_nm);
+        const float yaw_tff = yaw_loop.step(tune, world,
+            world ? yaw_world_target_deg : yaw_cmd_deg,
+            world ? yaw_world_deg : actual_rel,
+            world ? gyro_wz_filt : yaw_fb.data.velocity, dt);
+        if (!std::isfinite(yaw_tff)) {
+            bubin_lock("ID7 yaw 控制值无效");
+            return;
+        }
         yaw_motor.set_pos_vel(0.0f, 0.0f, yaw_tff);
+    }
+
+    void GimbalT::bubin_publish_telemetry() {
+        Robot::Robot_set::Bubin_rc_snapshot rc{};
+        {
+            std::lock_guard lock(robot_set->bubin_mtx);
+            rc = robot_set->bubin_rc;
+        }
+        const uint64_t now_ms = bubin_steady_ms();
+        const bool rc_ok = rc.valid && rc.rx_ms > 0 && now_ms >= rc.rx_ms &&
+                           (now_ms - rc.rx_ms) <
+                               static_cast<uint64_t>(Config::Bubin::rc_timeout_s * 1000.0f);
+        const auto nfb = neck_motor.feedback();
+        const auto hfb = head_motor.feedback();
+        const bool iok = sample.has_gyro && sample.has_quat;
+        const auto yfb = yaw_motor.feedback();
+        const float pitch_deg = sample.pitch * kBubinRad2Deg;
+        const float pitch_filt_deg =
+            (pitch_filt_valid ? pitch_filt_rad : sample.pitch) * kBubinRad2Deg;
+        const float pitch_rate_deg = pitch_filt_valid ? pitch_rate_deg_s : 0.0f;
+        const float roll_deg = sample.roll * kBubinRad2Deg;
+        const float imu_yaw_deg = sample.yaw * kBubinRad2Deg;
+        {
+            std::lock_guard lock(robot_set->bubin_mtx);
+            robot_set->bubin_state = static_cast<int>(bubin_state);
+            robot_set->bubin_neck_state = static_cast<int>(neck_state);
+            robot_set->bubin_homing_step = static_cast<int>(homing_step);
+            robot_set->bubin_mode = mode;
+            robot_set->bubin_rc_ok = rc_ok;
+            robot_set->bubin_rc_ch[0] = static_cast<float>(rc.ch0);
+            robot_set->bubin_rc_ch[1] = static_cast<float>(rc.ch1);
+            robot_set->bubin_rc_ch[2] = static_cast<float>(rc.ch2);
+            robot_set->bubin_rc_ch[3] = static_cast<float>(rc.ch3);
+            robot_set->bubin_rc_ch[4] = static_cast<float>(rc.ch4);
+            robot_set->bubin_rc_s1 = rc.s1;
+            robot_set->bubin_rc_s2 = rc.s2;
+            robot_set->bubin_neck_actual_deg = nfb.data.position * kBubinRad2Deg;
+            robot_set->bubin_neck_target_deg = neck_target_deg;
+            robot_set->bubin_neck_cmd_deg = neck_cmd_deg;
+            robot_set->bubin_neck_torque = nfb.data.torque;
+            robot_set->bubin_neck_status = nfb.raw.status;
+            robot_set->bubin_head_actual_deg = hfb.data.position * kBubinRad2Deg;
+            robot_set->bubin_head_target_deg = head_target_deg;
+            robot_set->bubin_head_cmd_deg = head_cmd_deg;
+            robot_set->bubin_head_torque = hfb.data.torque;
+            robot_set->bubin_head_status = hfb.raw.status;
+            robot_set->bubin_yaw_actual_deg = yfb.data.position * kBubinRad2Deg;
+            robot_set->bubin_yaw_rel_deg = robot_set->bubin_yaw_actual_deg - Config::Bubin::yaw_zero_deg;
+            robot_set->bubin_yaw_target_deg = yaw_target_deg;
+            robot_set->bubin_yaw_cmd_deg = yaw_cmd_deg;
+            robot_set->bubin_yaw_torque = yfb.data.torque;
+            robot_set->bubin_yaw_status = yfb.raw.status;
+            robot_set->bubin_yaw_world_deg = yaw_world_deg;
+            robot_set->bubin_yaw_world_target_deg = yaw_world_target_deg;
+            robot_set->bubin_yaw_world_control = yaw_world_control;
+            robot_set->yaw_velocity_deg_s = yfb.data.velocity * kBubinRad2Deg;
+            robot_set->yaw_world_rate_deg_s = gyro_wz_filt * kBubinRad2Deg;
+            robot_set->yaw_target_rate_deg_s = yaw_loop.rate;
+            robot_set->yaw_error_deg = yaw_loop.error_deg;
+            robot_set->yaw_tff_nm = yaw_loop.tff;
+            robot_set->yaw_integral_nm = yaw_loop.integral;
+            robot_set->rearm_blocked = rearm.blocked;
+            robot_set->bubin_imu_ok = iok;
+            robot_set->bubin_imu_pitch_deg = iok ? pitch_deg : 0.0f;
+            robot_set->bubin_imu_pitch_filt_deg = iok ? pitch_filt_deg : 0.0f;
+            robot_set->bubin_imu_pitch_rate_deg_s = iok ? pitch_rate_deg : 0.0f;
+            robot_set->bubin_imu_roll_deg = iok ? roll_deg : 0.0f;
+            robot_set->bubin_imu_yaw_deg = iok ? imu_yaw_deg : 0.0f;
+            robot_set->bubin_gravity_hold_nm = gravity_hold_nm;
+            robot_set->bubin_preload_nm = preload_nm;
+            robot_set->bubin_neck_hold_trim_nm = neck_hold_trim_nm;
+            robot_set->bubin_neck_frozen = neck_frozen;
+            robot_set->bubin_level_paused = level_paused;
+        }
     }
 
     void GimbalT::bubin_publish_shared() {
@@ -1323,15 +1633,17 @@ namespace
         const bool rc_ok = rc.valid && rc.rx_ms > 0 && now_ms >= rc.rx_ms &&
                            (now_ms - rc.rx_ms) <
                                static_cast<uint64_t>(Config::Bubin::rc_timeout_s * 1000.0f);
-        const bool drive = (bubin_state == BubinState::Drive) && armed && !homing;
-        const bool shoot_allowed = armed && !homing && rc_ok;
+        const bool normal = !robot_set->yaw_sweep.enabled;
+        const bool drive = normal && (bubin_state == BubinState::Drive) && armed && !homing;
+        const bool shoot_allowed = normal && armed && !homing && rc_ok;
         const bool fire = shoot_allowed && rc.s1 == S1_UP;
         const float rel_rad = bubin_yaw_rel_deg() * kBubinDeg2Rad;
         {
             std::lock_guard lock(robot_set->bubin_mtx);
             robot_set->bubin_armed = armed;
             robot_set->bubin_homing = homing;
-            robot_set->bubin_drive = drive;
+            robot_set->bubin_drive = drive || (armed && !homing && yaw_world_control &&
+                robot_set->yaw_sweep.allow_follow(BubinYaw::Sweep::Clock::now()));
             robot_set->bubin_shoot_allowed = shoot_allowed;
             robot_set->bubin_fire = fire;
             robot_set->gimbalT_1_yaw_reletive = rel_rad;
@@ -1340,6 +1652,7 @@ namespace
 
     void GimbalT::bubin_tick(float dt) {
         using namespace Config::Bubin;
+        sample = imu.snapshot(imu_timeout_s);
         // 其他线程请求的故障保护
         bool fault = false;
         std::string fault_reason;
@@ -1356,11 +1669,60 @@ namespace
             bubin_lock(fault_reason.empty() ? "保护停机" : fault_reason.c_str());
             return;
         }
+        if (armed) {
+            if (!sample.has_gyro || !sample.has_quat) {
+                bubin_lock(!sample.has_gyro ? "IMU 角速度超时或无效" : "IMU 四元数超时或无效");
+                return;
+            }
+            bubin_update_world_yaw(dt);
+            bubin_update_pitch_filt(dt);
+        }
 
         float ch0 = 0, ch1 = 0, ch2 = 0, ch3 = 0;
         int s1 = 0, s2 = 0;
         bool rc_ok = false;
         bubin_update_rc(ch0, ch1, ch2, ch3, s1, s2, rc_ok);
+
+        const bool centered = std::abs(ch0) <= rc_deadband && std::abs(ch1) <= rc_deadband &&
+                              std::abs(ch2) <= rc_deadband && std::abs(ch3) <= rc_deadband;
+        if (robot_set->yaw_sweep.enabled) {
+            const auto fb = yaw_motor.feedback();
+            const bool safe = armed && !homing && !rearm.blocked && rc_ok && centered &&
+                s1 == S1_MIDDLE && mode == 'B' && neck_state == NeckState::Hold &&
+                yaw_world_control && yaw_world_valid && !yaw_motor.offline() && fb.raw.status == 1 &&
+                std::max<int>(fb.raw.tmos, fb.raw.trot) < 60;
+            const char *reason;
+            {
+                std::lock_guard lock(robot_set->bubin_mtx);
+                // A stop in this dedicated process cannot be undone by returning S2 to middle.
+                if (robot_set->yaw_sweep.phase == BubinYaw::Sweep::aborted) return;
+                float wheel_peak = 0;
+                for (float speed : robot_set->bubin_chassis_meas) {
+                    if (!std::isfinite(speed)) { wheel_peak = INFINITY; break; }
+                    wheel_peak = std::max(wheel_peak, std::abs(speed));
+                }
+                reason = robot_set->yaw_sweep.tick(BubinYaw::Sweep::Clock::now(), {
+                    safe && robot_set->bubin_chassis_ok && !robot_set->bubin_fault,
+                    s2 == S2_UP, s2 == S2_MIDDLE, yaw_world_deg,
+                    fb.data.position * kBubinRad2Deg - yaw_zero_deg,
+                    fb.data.velocity * kBubinRad2Deg, gyro_wz_filt * kBubinRad2Deg,
+                    fb.data.torque, yaw_world_target_deg, wheel_peak});
+            }
+            if (reason) {
+                bubin_lock(reason);
+                return;
+            }
+            // Never fall back to stick-driven yaw or pitch in this process.
+            ch0 = ch1 = 0;
+        }
+        if (rearm.blocked) {
+            if (!rearm.allow(now_s, rc_ok && centered && s1 == S1_MIDDLE,
+                             s2 == S2_UP, s2 == S2_MIDDLE)) {
+                centered_since_s = -1;
+                bubin_reset_bias_accum();
+                return;
+            }
+        }
 
         // 状态机（对应 Python Robot.update_state）
         BubinState requested = BubinState::Locked;
@@ -1369,10 +1731,6 @@ namespace
         } else if (s2 == S2_UP) {
             requested = armed ? BubinState::Hold : BubinState::Locked;
         } else if (!armed) {
-            const bool centered = std::abs(ch0) <= rc_deadband &&
-                                  std::abs(ch1) <= rc_deadband &&
-                                  std::abs(ch2) <= rc_deadband &&
-                                  std::abs(ch3) <= rc_deadband;
             if (!centered) {
                 centered_since_s = -1.0;
                 bubin_reset_bias_accum();
@@ -1402,9 +1760,11 @@ namespace
             if (bubin_state == BubinState::Locked &&
                 (requested == BubinState::Drive || requested == BubinState::Hold)) {
                 if (bubin_try_arm()) {
+                    rearm = {};
                     bubin_state = requested;
                     bubin_log("进入状态: %s", requested == BubinState::Drive ? "drive" : "hold");
                 } else {
+                    if (rearm.blocked) rearm.trip();
                     armed = false;
                     centered_since_s = -1.0;
                     bubin_reset_bias_accum();
@@ -1487,7 +1847,12 @@ namespace
         int16_t fcur[2];
         int ftmp[2];
         float ttgt, tvel, ttor;
-        int tstat;
+        int tstat, ttmos, ttrot;
+        bool friction_ready_snap;
+        std::string last_lock;
+        float lock_yaw_velocity = 0;
+        BubinYaw::Sweep sweep;
+        Robot::Robot_set::Bubin_tune tune{};
         {
             std::lock_guard lock(robot_set->bubin_mtx);
             rc = robot_set->bubin_rc;
@@ -1507,12 +1872,24 @@ namespace
             tvel = robot_set->bubin_trigger_vel;
             ttor = robot_set->bubin_trigger_torque;
             tstat = robot_set->bubin_trigger_status;
+            ttmos = robot_set->bubin_trigger_temp_mos;
+            ttrot = robot_set->bubin_trigger_temp_rot;
+            friction_ready_snap = robot_set->bubin_friction_ready;
+            last_lock = robot_set->last_lock_reason;
+            lock_yaw_velocity = robot_set->lock_yaw_velocity_deg_s;
+            tune = robot_set->bubin_tune;
+            sweep = robot_set->yaw_sweep;
+            sweep.override_gains(tune);
         }
         const auto nfb = neck_motor.feedback();
         const auto hfb = head_motor.feedback();
         const auto yfb = yaw_motor.feedback();
         float pitch_deg = 0.0f;
-        const bool pv = bubin_imu_pitch_deg(pitch_deg);
+        const bool pv = sample.has_gyro && sample.has_quat;
+        if (pv) pitch_deg = sample.pitch * kBubinRad2Deg;
+        const float pitch_filt_deg =
+            (pitch_filt_valid ? pitch_filt_rad : sample.pitch) * kBubinRad2Deg;
+        const float pitch_rate_deg = pitch_filt_valid ? pitch_rate_deg_s : 0.0f;
         const char *state_txt = bubin_state == BubinState::Locked ? "locked" :
                                 bubin_state == BubinState::Drive ? "drive" : "hold";
         bubin_csv << now_s << ",," << state_txt << "," << (armed_snap ? 1 : 0) << ","
@@ -1526,7 +1903,7 @@ namespace
         bubin_csv << std::setprecision(2) << "," << fmea[0] << "," << fcur[0] << "," << ftmp[0]
                   << "," << fmea[1] << "," << fcur[1] << "," << ftmp[1];
         bubin_csv << std::setprecision(3) << "," << ttgt << "," << tvel << "," << ttor
-                  << "," << tstat;
+                  << "," << tstat << "," << ttmos << "," << ttrot;
         bubin_csv << std::setprecision(3)
                   << "," << nfb.data.position * kBubinRad2Deg
                   << "," << neck_target_deg << "," << neck_cmd_deg
@@ -1538,11 +1915,26 @@ namespace
                   << "," << bubin_yaw_rel_deg()
                   << "," << yaw_target_deg << "," << yaw_cmd_deg << "," << yfb.data.torque
                   << "," << (pv ? pitch_deg : 0.0f)
-                  << "," << gravity_hold_nm << "," << preload_nm << "\n";
+                  << "," << gravity_hold_nm << "," << preload_nm << "," << neck_hold_trim_nm
+                  << "," << (friction_ready_snap ? 1 : 0)
+                  << "," << yaw_world_deg << "," << yaw_world_target_deg
+                  << "," << yaw_world_control << "," << yfb.data.velocity * kBubinRad2Deg
+                  << "," << gyro_wz_filt * kBubinRad2Deg << "," << yaw_loop.rate
+                  << "," << yaw_loop.error_deg << "," << yaw_loop.tff << "," << yaw_loop.integral
+                  << "," << tune.yaw_pos_kp << "," << tune.yaw_ki << "," << tune.yaw_damp_nm_s_per_rad
+                  << "," << tune.yaw_speed_deg_s << "," << tune.yaw_accel_deg_s2
+                  << "," << tune.yaw_rel_kp << "," << tune.yaw_rel_damp << "," << tune.yaw_rel_limit_nm
+                  << "," << tune.yaw_max_torque_nm << "," << rearm.blocked << "," << lock_yaw_velocity
+                  << "," << pitch_filt_deg << "," << pitch_rate_deg
+                  << "," << sweep.enabled << "," << sweep.follow << "," << sweep.phase << "," << sweep.completed
+                  << "," << sweep.last_score << "," << sweep.best_score
+                  << "," << sweep.best_kp << "," << sweep.best_damp
+                  << "," << std::quoted(last_lock, '"', '"') << "\n";
         bubin_csv.flush();
     }
 
     [[noreturn]] void GimbalT::bubin_task_run() {
+        if (robot_set->yaw_sweep.enabled) rearm.trip();
         std::jthread shoot_thread(&Shoot::Shoot::task, &shoot);
         const auto t0 = std::chrono::steady_clock::now();
         now_s = 0.0;
@@ -1567,10 +1959,17 @@ namespace
                              "friction_rotor0,friction_cur0,friction_temp0,"
                              "friction_rotor1,friction_cur1,friction_temp1,"
                              "trigger_target,trigger_vel,trigger_torque,trigger_status,"
+                             "trigger_temp_mos,trigger_temp_rot,"
                              "neck_actual_deg,neck_target_deg,neck_cmd_deg,neck_torque,neck_status,"
                              "head_actual_deg,head_target_deg,head_cmd_deg,head_torque,head_status,"
                              "yaw_actual_deg,yaw_rel_deg,yaw_target_deg,yaw_cmd_deg,yaw_torque,"
-                             "imu_pitch_deg,gravity_hold_nm,preload_nm\n";
+                             "imu_pitch_deg,gravity_hold_nm,preload_nm,neck_hold_trim_nm,friction_ready,"
+                             "yaw_world_deg,yaw_world_target_deg,yaw_world_control,yaw_velocity_deg_s,"
+                             "yaw_world_rate_deg_s,yaw_target_rate_deg_s,yaw_error_deg,yaw_tff_nm,yaw_integral_nm,"
+                             "yaw_pos_kp,yaw_ki,yaw_damp_nm_s_per_rad,yaw_speed_deg_s,yaw_accel_deg_s2,"
+                             "yaw_rel_kp,yaw_rel_damp,yaw_rel_limit_nm,yaw_max_torque_nm,rearm_blocked,"
+                             "lock_yaw_velocity_deg_s,imu_pitch_filt_deg,imu_pitch_rate_deg_s,"
+                             "ys_enabled,ys_follow,ys_phase,ys_completed,ys_score,ys_best,ys_kp,ys_damp,last_lock_reason\n";
                 bubin_csv.flush();
                 std::printf("日志 CSV: %s\n", fname);
             }
@@ -1581,6 +1980,7 @@ namespace
             const double dt_d = std::clamp(now - now_s, 0.0, 0.05);
             now_s = now;
             bubin_tick(static_cast<float>(dt_d > 0.0 ? dt_d : 0.005));
+            bubin_publish_telemetry();
             bubin_show();
             if (now_s - last_csv_s >= Config::Bubin::log_period_s) {
                 last_csv_s = now_s;

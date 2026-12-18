@@ -8,6 +8,10 @@
 #include <cstdlib>
 #include <mutex>
 
+#ifdef CONFIG_BUBIN
+namespace BubinCfg = Config::Bubin;
+#endif
+
 namespace Robot
 {
     std::atomic<bool> bubin_stop_requested{false};
@@ -20,6 +24,65 @@ namespace Robot
             ,
             gimbal_sentry(Config::gimbal_config)) {
         robot_set = std::make_shared<Robot_set>();
+#ifdef CONFIG_BUBIN
+        const char *bench = std::getenv("GKD_WHEEL_TEST");
+        robot_set->wheel_bench.enabled = bench && std::string(bench) == "1";
+        const char *yaw_test = std::getenv("GKD_YAW_TEST");
+        if (yaw_test && *yaw_test) {
+            if (std::string(yaw_test) != "1" && std::string(yaw_test) != "follow") {
+                LOG_ERR("Invalid GKD_YAW_TEST, expected 1 or follow. Refusing startup.\n");
+                std::exit(EXIT_FAILURE);
+            }
+            robot_set->yaw_sweep.enabled = true;
+            robot_set->yaw_sweep.follow = std::string(yaw_test) == "follow";
+            robot_set->wheel_bench.enabled = false;
+            LOG_INFO("GKD_YAW_TEST: follow=%d, translation and shooting inhibited, manual arming required\n",
+                     static_cast<int>(robot_set->yaw_sweep.follow));
+        }
+        if (robot_set->wheel_bench.enabled)
+            LOG_INFO("GKD_WHEEL_TEST: chassis RC mixing disabled, waiting for timed wheel tests\n");
+        auto &t = robot_set->bubin_tune;
+        t.chassis_kp = BubinCfg::chassis_kp;
+        t.chassis_ki = BubinCfg::chassis_ki;
+        t.chassis_max_out = BubinCfg::chassis_current_limit;
+        t.chassis_max_iout = BubinCfg::chassis_integral_limit;
+        t.chassis_accel_mps2 = BubinCfg::accel_mps2;
+        t.chassis_max_wheel_mps = BubinCfg::max_wheel_mps;
+        t.follow_kp = BubinCfg::follow_kp;
+        t.follow_ki = BubinCfg::follow_ki;
+        t.follow_kd = BubinCfg::follow_kd;
+        t.follow_max_out = BubinCfg::follow_max_out;
+        t.follow_max_iout = BubinCfg::follow_max_iout;
+        t.head_pos_kp = BubinCfg::head_pos_kp;
+        t.head_ki = BubinCfg::head_ki;
+        t.head_imu_kp = BubinCfg::head_imu_kp;
+        t.head_imu_max_deg_s = BubinCfg::head_imu_max_deg_s;
+        t.head_max_torque_nm = BubinCfg::head_max_torque_nm;
+        t.head_jog_speed_deg_s = BubinCfg::head_jog_speed_deg_s;
+        t.head_accel_deg_s2 = BubinCfg::head_accel_deg_s2;
+        t.head_damp_nm_s_per_rad = BubinCfg::head_damp_nm_s_per_rad;
+        t.neck_pos_kp = BubinCfg::neck_pos_kp;
+        t.neck_ki = BubinCfg::neck_ki;
+        t.neck_max_torque_nm = BubinCfg::neck_max_torque_nm;
+        t.neck_speed_deg_s = BubinCfg::neck_speed_deg_s;
+        t.neck_accel_deg_s2 = BubinCfg::neck_accel_deg_s2;
+        t.neck_hold_kp_nm_per_deg = BubinCfg::neck_hold_kp_nm_per_deg;
+        t.neck_hold_trim_max_nm = BubinCfg::neck_hold_trim_max_nm;
+        t.neck_default_gravity_nm = BubinCfg::neck_default_gravity_nm;
+        t.yaw_pos_kp = BubinCfg::yaw_pos_kp;
+        t.yaw_ki = BubinCfg::yaw_ki;
+        t.yaw_max_torque_nm = BubinCfg::yaw_max_torque_nm;
+        t.yaw_speed_deg_s = BubinCfg::yaw_speed_deg_s;
+        t.yaw_accel_deg_s2 = BubinCfg::yaw_accel_deg_s2;
+        t.yaw_rel_kp = BubinCfg::yaw_rel_kp;
+        t.yaw_rel_damp = BubinCfg::yaw_rel_damp;
+        t.yaw_rel_limit_nm = BubinCfg::yaw_rel_limit_nm;
+        t.yaw_damp_nm_s_per_rad = BubinCfg::yaw_damp_nm_s_per_rad;
+        t.yaw_ch0_sign = BubinCfg::yaw_ch0_sign;
+        t.friction_speed_rad_s = BubinCfg::friction_speed_rad_s;
+        t.friction_ready_ratio = BubinCfg::friction_ready_ratio;
+        t.trigger_speed_rad_s = BubinCfg::trigger_speed_rad_s;
+#endif
     }
 
     Robot_ctrl::~Robot_ctrl() = default;
@@ -57,6 +120,10 @@ namespace Robot
     void Robot_ctrl::start() {
         threads.emplace_back(&Config::GimbalType::task, &gimbal);
         threads.emplace_back(&Chassis::Chassis::task, &chassis);
+#ifdef CONFIG_BUBIN
+        // 在线调参/实时曲线 TCP 服务（默认 9001）
+        threads.emplace_back(&IO::ScopeServer::task, &scope_server, robot_set);
+#endif
 #ifndef CONFIG_BUBIN
         threads.emplace_back(&Device::Dji_referee::task, &referee);
         threads.emplace_back(&Device::Dji_referee::task_ui, &referee);

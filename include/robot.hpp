@@ -4,6 +4,8 @@
 #include <string>
 
 #include "types.hpp"
+#include "chassis/wheel_bench.hpp"
+#include "gimbal/yaw_sweep.hpp"
 
 namespace Robot
 {
@@ -85,6 +87,7 @@ namespace Robot
         bool bubin_drive = false;         // 底盘允许输出
         bool bubin_shoot_allowed = false; // 拨弹允许使能（武装且不在归位）
         bool bubin_fire = false;          // S1 高位：摩擦轮+拨弹同时转
+        bool bubin_friction_ready = false; // 本次射击摩擦轮已达到目标速度，拨弹允许启动
         bool bubin_chassis_ok = false;    // 4 个底盘轮反馈正常
         bool bubin_friction_ok = false;   // 2 个摩擦轮反馈正常
         bool bubin_fault = false;
@@ -92,6 +95,11 @@ namespace Robot
         float bubin_chassis_tgt[4] = {};
         float bubin_chassis_meas[4] = {};
         int16_t bubin_chassis_cur[4] = {};
+        Chassis::WheelBench wheel_bench{};
+        Gimbal::BubinYaw::Sweep yaw_sweep{};
+        int16_t wheel_feedback[4] = {}, wheel_rpm[4] = {};
+        int wheel_temp[4] = {};
+        float wheel_p[4] = {}, wheel_i[4] = {};
         float bubin_fric_meas[2] = {};
         int16_t bubin_fric_cur[2] = {};
         int bubin_fric_temp[2] = {};
@@ -99,6 +107,107 @@ namespace Robot
         float bubin_trigger_vel = 0.f;
         float bubin_trigger_torque = 0.f;
         int bubin_trigger_status = 0;
+        int bubin_trigger_temp_mos = 0;
+        int bubin_trigger_temp_rot = 0;
+
+        // GUI/实机在线调参参数（默认值在 Robot_ctrl 中按 config_bubin 初始化）
+        struct Bubin_tune {
+            float chassis_kp = 15000.0f;
+            float chassis_ki = 10.0f;
+            float chassis_max_out = 14000.0f;
+            float chassis_max_iout = 2000.0f;
+            float chassis_accel_mps2 = 2.5f;
+            float chassis_max_wheel_mps = 0.70f;
+            // 旧库 follow-gimbal：chassis_angle_pid (PidRad, 输入 gimbalT_1_yaw_reletive) >> Invert(follow_dir)
+            float follow_kp = 1.6f;
+            float follow_ki = 0.0f;
+            float follow_kd = 10.0f;
+            float follow_max_out = 6.0f;
+            float follow_max_iout = 0.2f;
+
+            float head_pos_kp = 35.0f;
+            float head_ki = 20.0f;
+            float head_imu_kp = 5.0f;
+            float head_imu_max_deg_s = 50.0f;
+            float head_max_torque_nm = 5.0f;
+            float head_jog_speed_deg_s = 60.0f;
+            float head_accel_deg_s2 = 800.0f;
+            float head_damp_nm_s_per_rad = 0.5f;
+
+            float neck_pos_kp = 50.0f;
+            float neck_ki = 80.0f;
+            float neck_max_torque_nm = 5.0f;
+            float neck_speed_deg_s = 60.0f;
+            float neck_accel_deg_s2 = 700.0f;
+            float neck_hold_kp_nm_per_deg = 0.5f;
+            float neck_hold_trim_max_nm = 0.8f;
+            float neck_default_gravity_nm = 2.45f;
+
+            float yaw_pos_kp = 20.0f;
+            float yaw_ki = 0.0f;
+            float yaw_max_torque_nm = 5.0f;
+            float yaw_speed_deg_s = 100.0f;
+            float yaw_accel_deg_s2 = 500.0f;
+            float yaw_rel_kp = 12.0f;
+            float yaw_rel_damp = 0.0f;
+            float yaw_rel_limit_nm = 1.2f;
+            float yaw_damp_nm_s_per_rad = 0.5f;
+            float yaw_ch0_sign = -1.0f;
+
+            float friction_speed_rad_s = 25.0f;
+            float friction_ready_ratio = 0.95f;
+            float trigger_speed_rad_s = 10.0f;
+        };
+        Bubin_tune bubin_tune{};
+
+        // 在线示波器/GUI 遥测快照
+        int bubin_state = 0;       // 0 locked, 1 drive, 2 hold
+        int bubin_neck_state = 0;  // 0 free,1 approach,2 hold,3 release
+        int bubin_homing_step = 0; // 0 idle,1 raise,2 yaw_zero
+        char bubin_mode = 'A';
+        bool bubin_rc_ok = false;
+        float bubin_rc_ch[5] = {};
+        int bubin_rc_s1 = 0;
+        int bubin_rc_s2 = 0;
+
+        float bubin_neck_actual_deg = 0.0f;
+        float bubin_neck_target_deg = 0.0f;
+        float bubin_neck_cmd_deg = 0.0f;
+        float bubin_neck_torque = 0.0f;
+        int bubin_neck_status = 0;
+        float bubin_head_actual_deg = 0.0f;
+        float bubin_head_target_deg = 0.0f;
+        float bubin_head_cmd_deg = 0.0f;
+        float bubin_head_torque = 0.0f;
+        int bubin_head_status = 0;
+        float bubin_yaw_actual_deg = 0.0f;
+        float bubin_yaw_rel_deg = 0.0f;
+        float bubin_yaw_target_deg = 0.0f;
+        float bubin_yaw_cmd_deg = 0.0f;
+        float bubin_yaw_torque = 0.0f;
+        int bubin_yaw_status = 0;
+        float bubin_yaw_world_deg = 0.0f;
+        float bubin_yaw_world_target_deg = 0.0f;
+        bool bubin_yaw_world_control = false;
+        float yaw_velocity_deg_s = 0, yaw_world_rate_deg_s = 0, yaw_target_rate_deg_s = 0;
+        float yaw_tff_nm = 0, yaw_error_deg = 0, yaw_integral_nm = 0;
+        bool rearm_blocked = false;
+        int lock_count = 0;
+        std::string last_lock_reason;
+        float lock_yaw_velocity_deg_s = 0;
+        bool bubin_imu_ok = false;
+        float bubin_imu_pitch_deg = 0.0f;
+        float bubin_imu_pitch_filt_deg = 0.0f;
+        float bubin_imu_pitch_rate_deg_s = 0.0f;
+        float bubin_imu_roll_deg = 0.0f;
+        float bubin_imu_yaw_deg = 0.0f;
+        float bubin_gravity_hold_nm = 0.0f;
+        float bubin_preload_nm = 0.0f;
+        float bubin_neck_hold_trim_nm = 0.0f;
+        bool bubin_neck_frozen = false;
+        bool bubin_level_paused = false;
+        float bubin_follow_rel_deg = 0.0f;
+        float bubin_follow_w_mps = 0.0f;
 
         void set_mode(Types::ROBOT_MODE set_mode) {
             this->last_mode = this->mode;

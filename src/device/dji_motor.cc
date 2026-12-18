@@ -64,6 +64,7 @@ namespace Hardware {
     }
 
     void DJIMotor::unpack(const can_frame &frame) {
+        std::lock_guard lock(feedback_mutex);
         motor_measure_.unpack(frame);
         data_.rotor_angle = ECD_8192_TO_RAD * static_cast<float>(motor_measure_.ecd);
         data_.rotor_angular_velocity = RPM_TO_RAD_S * static_cast<float>(motor_measure_.speed_rpm);
@@ -145,8 +146,9 @@ namespace Hardware {
                     for (const auto motor: can_block.motors_) {
                         valid[static_cast<int>(motor->can_info.can_id_)] = true;
                         auto data = frame[static_cast<int>(motor->can_info.can_id_)].data;
-                        data[motor->can_info.data_bias] = static_cast<uint16_t>(motor->give_current) >> 8;
-                        data[motor->can_info.data_bias | 1] = motor->give_current & 0xff;
+                        const auto cmd = static_cast<uint16_t>(motor->give_current.load());
+                        data[motor->can_info.data_bias] = cmd >> 8;
+                        data[motor->can_info.data_bias | 1] = cmd & 0xff;
                     }
                     if (valid[0]) {
                         can_block.can_->send(frame[0]);

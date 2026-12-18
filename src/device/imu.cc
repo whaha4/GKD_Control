@@ -27,13 +27,37 @@ namespace Device
     }
 
 #ifdef CONFIG_BUBIN
+    IMU::Sample IMU::snapshot(float max_age_s) const {
+        std::lock_guard lock(dm_mutex);
+        const auto now = Clock::now();
+        const auto timeout = std::chrono::duration<float>(max_age_s);
+        auto sample = dm_sample;
+        sample.has_gyro = last_gyro != Clock::time_point{} && now - last_gyro < timeout;
+        sample.has_quat = last_quat != Clock::time_point{} && now - last_quat < timeout;
+        return sample;
+    }
+
     void IMU::unpack_dm(const Types::ReceivePacket_DmImu &pkg) {
+        std::lock_guard lock(dm_mutex);
+        auto &gyro = dm_sample.gyro;
+        auto &quat = dm_sample.quat;
         if (pkg.frame_type == 0x02) {
+            if (!std::isfinite(pkg.gyro[0]) || !std::isfinite(pkg.gyro[1]) ||
+                !std::isfinite(pkg.gyro[2])) {
+                last_gyro = {};
+                return;
+            }
             gyro[0] = pkg.gyro[0];
             gyro[1] = pkg.gyro[1];
             gyro[2] = pkg.gyro[2];
-            has_gyro = true;
+            last_gyro = Clock::now();
         } else if (pkg.frame_type == 0x04) {
+            float norm2 = 0;
+            for (int i = 0; i < 4; ++i) norm2 += pkg.quat[i] * pkg.quat[i];
+            if (!std::isfinite(norm2) || norm2 < 0.8f || norm2 > 1.2f) {
+                last_quat = {};
+                return;
+            }
             quat[0] = pkg.quat[0];
             quat[1] = pkg.quat[1];
             quat[2] = pkg.quat[2];
@@ -44,7 +68,10 @@ namespace Device
             sinp = std::clamp(sinp, -1.0f, 1.0f);
             pitch = std::asin(sinp);
             yaw = std::atan2(2.0f * (w * z + x * y), 1.0f - 2.0f * (y * y + z * z));
-            has_quat = true;
+            dm_sample.roll = roll;
+            dm_sample.pitch = pitch;
+            dm_sample.yaw = yaw;
+            last_quat = Clock::now();
         }
         update_time();
     }
