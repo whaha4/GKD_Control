@@ -7,6 +7,7 @@
 #include "bubin_safety.hpp"
 #include "chassis/wheel_bench.hpp"
 #include "gimbal/yaw_sweep.hpp"
+#include "gimbal/yaw_mit.hpp"
 
 namespace Robot
 {
@@ -93,6 +94,7 @@ namespace Robot
         int16_t bubin_chassis_cur[4] = {};
         Chassis::WheelBench wheel_bench{};
         Gimbal::BubinYaw::Sweep yaw_sweep{};
+        Gimbal::BubinYaw::MitTrial yaw_mit{};
         int16_t wheel_feedback[4] = {}, wheel_rpm[4] = {};
         int wheel_temp[4] = {};
         float wheel_p[4] = {}, wheel_i[4] = {};

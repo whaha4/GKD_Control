@@ -895,6 +895,7 @@ namespace
                 robot_set->lock_yaw_velocity_deg_s = trip_yaw_deg_s;
             }
             robot_set->yaw_sweep.locked();
+            robot_set->yaw_mit.reset();
             robot_set->yaw_tff_nm = 0;
             robot_set->yaw_target_rate_deg_s = 0;
             robot_set->bubin_yaw_world_control = false;
@@ -1178,6 +1179,7 @@ namespace
                 yaw_loop.reset(true);
             }
             yaw_world_control = true;
+            if (robot_set->yaw_mit.enabled) return;  // raw encoder and IMU used together below
             const float request = s2 == S2_UP ? 0.0f :
                 tune.yaw_ch0_sign * bubin_axis(ch0) * tune.yaw_speed_deg_s;
             yaw_world_target_deg = yaw_loop.advance(yaw_world_target_deg, request,
@@ -1673,11 +1675,60 @@ namespace
         neck_motor.set_pos_vel(0.f, neck_mit_vel_rad_s, neck_tff_log);
         head_motor.set_pos_vel(0.f, head_mit_vel_rad_s, head_tff_log);
 
-        // ID7, MIT Kp=0. 电机内部 Kd 只作用于编码器速度，软件分两套反馈。
+        // Normal driving and homing use Kp=0. Only the supervised world-angle
+        // test replaces the torque command with a short-lived MIT position.
         const bool world = yaw_world_control && mode == 'B' && neck_state == NeckState::Hold &&
                            !homing && yaw_world_valid;
         yaw_world_control = world;
         const float actual_rel = yaw_fb.data.position * kBubinRad2Deg - yaw_zero_deg;
+        if (robot_set->yaw_mit.enabled) {
+            using Trial = BubinYaw::MitTrial;
+            const char *failed = nullptr;
+            Trial::Output output{};
+            {
+                std::lock_guard lock(robot_set->bubin_mtx);
+                auto &test = robot_set->yaw_mit;
+                const auto &rc = robot_set->bubin_rc;
+                if (!world) {
+                    if (test.active) failed = "ID7 MIT 世界角闭环退出";
+                } else if (robot_set->bubin_fault || !robot_set->bubin_chassis_ok) {
+                    failed = "ID7 MIT 整机故障或底盘反馈超时";
+                } else if (!rc.fresh(bubin_steady_ms(), rc_timeout_ms) || rc.s1 != S1_MIDDLE ||
+                           std::abs(rc.ch1) > rc_deadband || std::abs(rc.ch2) > rc_deadband ||
+                           std::abs(rc.ch3) > rc_deadband) {
+                    failed = "ID7 MIT 遥控中止或掉线";
+                } else if (!csv_log.healthy()) {
+                    failed = "ID7 MIT 日志未打开、写入失败或丢行";
+                } else if (yaw_fb.raw.status != 1 || yaw_motor.kd_ != Trial::kd || yaw_motor.kp_ != 0) {
+                    failed = "ID7 MIT 电机状态或增益配置不符";
+                } else if (std::max(yaw_fb.raw.tmos, yaw_fb.raw.trot) >= 60) {
+                    failed = "ID7 MIT 温度达到 60 度";
+                } else {
+                    float peak = 0;
+                    for (float v : robot_set->bubin_chassis_meas) {
+                        if (!std::isfinite(v)) { peak = INFINITY; break; }
+                        peak = std::max(peak, std::abs(v));
+                    }
+                    failed = test.tick(Trial::Clock::now(), {
+                        yaw_world_deg, yaw_fb.data.position, actual_rel, yaw_fb.data.velocity,
+                        yaw_rate_sensor.filtered * kBubinRad2Deg, yaw_fb.data.torque, peak,
+                        tune.yaw_ch0_sign * bubin_axis(rc.ch0), dt, yaw_motor.ranges_.pmax,
+                        rc.s2 == S2_UP, rc.s2 == S2_MIDDLE});
+                    output = test.out;
+                    yaw_world_target_deg = test.goal;
+                }
+            }
+            if (failed) { bubin_lock(failed); return; }
+            if (world) {
+                yaw_loop.reset(true);
+                yaw_loop.rate = output.rate;
+                yaw_loop.error_deg = output.error;
+                yaw_cmd_deg = output.position * kBubinRad2Deg - yaw_zero_deg;
+                if (!yaw_motor.set_mit_position(output.position, Trial::kp, yaw_fb.received))
+                    bubin_lock("ID7 MIT 指令失效或反馈超时");
+                return;
+            }
+        }
         if (robot_set->yaw_sweep.enabled) {
             const char *failed = nullptr;
             {
@@ -1800,7 +1851,7 @@ namespace
     void GimbalT::bubin_publish_shared() {
         const auto rc = bubin_read_rc();
         const bool rc_ok = rc.fresh(bubin_steady_ms(), Config::Bubin::rc_timeout_ms);
-        const bool normal = !robot_set->yaw_sweep.enabled;
+        const bool normal = !robot_set->yaw_sweep.enabled && !robot_set->yaw_mit.enabled;
         const bool drive = normal && rc_ok && rc.s2 != S2_UP &&
                            bubin_state == BubinState::Drive && armed && !homing;
         const bool shoot_allowed = normal && armed && !homing && rc_ok;
@@ -1813,7 +1864,10 @@ namespace
             robot_set->bubin_homing = homing;
             const bool sweep_drive = rc_ok && rc.s2 == S2_MIDDLE && armed && !homing &&
                 yaw_world_control && robot_set->yaw_sweep.allow_follow(BubinYaw::Sweep::Clock::now());
-            robot_set->bubin_drive = !robot_set->bubin_fault && (drive || sweep_drive);
+            const bool mit_drive = robot_set->yaw_mit.enabled &&
+                robot_set->yaw_mit.fresh(BubinYaw::MitTrial::Clock::now()) && rc_ok &&
+                rc.s1 == S1_MIDDLE && rc.s2 == S2_MIDDLE && armed && !homing && yaw_world_control;
+            robot_set->bubin_drive = !robot_set->bubin_fault && (drive || sweep_drive || mit_drive);
             robot_set->bubin_shoot_allowed = shoot_allowed;
             robot_set->bubin_fire = fire;
             // Publish one coherent follow sample with the drive flag.
@@ -1826,7 +1880,7 @@ namespace
 
     void GimbalT::bubin_tick(float dt) {
         using namespace Config::Bubin;
-        sample = imu.snapshot(imu_timeout_s);
+        sample = imu.snapshot(robot_set->yaw_mit.enabled ? .05f : imu_timeout_s);
         // 其他线程请求的故障保护
         bool fault = false;
         std::string fault_reason;
@@ -1854,6 +1908,15 @@ namespace
         const int s1 = rc.s1, s2 = rc.s2;
         const bool rc_ok = rc.fresh(bubin_steady_ms(), rc_timeout_ms);
         const bool centered = rc.centered(rc_deadband);
+        if (robot_set->yaw_mit.enabled) {
+            if (armed && (!rc_ok || s1 != S1_MIDDLE || (s2 != S2_UP && s2 != S2_MIDDLE) ||
+                std::abs(rc.ch1) > rc_deadband || std::abs(rc.ch2) > rc_deadband ||
+                std::abs(rc.ch3) > rc_deadband || (homing && !centered))) {
+                bubin_lock("ID7 MIT 遥控中止或掉线");
+                return;
+            }
+            ch0 = ch1 = 0;  // only the trial may read the yaw stick
+        }
         if (robot_set->yaw_sweep.enabled) {
             const auto fb = yaw_motor.feedback();
             if (robot_set->yaw_sweep.local && armed &&
@@ -2047,6 +2110,7 @@ namespace
         std::string last_lock;
         float lock_yaw_velocity = 0, follow_ff = 0;
         BubinYaw::Sweep sweep;
+        BubinYaw::MitTrial mit;
         Robot::Robot_set::Bubin_tune tune{};
         {
             std::lock_guard lock(robot_set->bubin_mtx);
@@ -2075,6 +2139,7 @@ namespace
             follow_ff = robot_set->follow_ff_mps;
             tune = robot_set->bubin_tune;
             sweep = robot_set->yaw_sweep;
+            mit = robot_set->yaw_mit;
             sweep.override_gains(tune);
         }
         const auto nfb = neck_motor.feedback();
@@ -2157,12 +2222,18 @@ namespace
                   << "," << tune.head_vel_ff << "," << tune.head_gravity_scale
                   << "," << tune.head_accel_ff << "," << tune.head_friction_ff << "," << tune.head_neck_accel_ff
                   << "," << tune.neck_speed_deg_s << "," << tune.neck_accel_deg_s2
-                  << "," << sweep.local << "," << std::quoted(last_lock, '"', '"') << "\n";
+                  << "," << sweep.local << "," << mit.enabled << "," << mit.active
+                  << "," << mit.ready << "," << mit.phase
+                  << "," << (mit.phase == mit.waiting ? mit.pending : mit.goal)
+                  << "," << mit.out.position * kBubinRad2Deg
+                  << "," << (mit.active ? mit.kp : 0.f) << "," << (mit.active ? mit.kd : 0.f)
+                  << "," << mit.out.estimate << "," << mit.out.limited
+                  << "," << std::quoted(last_lock, '"', '"') << "\n";
         csv_log.push(std::move(bubin_csv).str());
     }
 
     [[noreturn]] void GimbalT::bubin_task_run() {
-        if (robot_set->yaw_sweep.enabled) rearm.trip();
+        if (robot_set->yaw_sweep.enabled || robot_set->yaw_mit.enabled) rearm.trip();
         std::jthread shoot_thread(&Shoot::Shoot::task, &shoot);
         const auto t0 = std::chrono::steady_clock::now();
         now_s = 0.0;
@@ -2212,7 +2283,8 @@ namespace
                              "neck_mit_vel_deg_s,head_mit_vel_deg_s,neck_tau_est_nm,head_tau_est_nm,"
                              "neck_model_nm,head_model_nm,neck_vel_ff,neck_gravity_scale,neck_accel_ff,neck_friction_ff,"
                              "head_vel_ff,head_gravity_scale,head_accel_ff,head_friction_ff,head_neck_accel_ff,"
-                             "neck_speed_deg_s,neck_accel_deg_s2,ys_local,last_lock_reason\n";
+                             "neck_speed_deg_s,neck_accel_deg_s2,ys_local,ym_enabled,ym_active,ym_ready,ym_phase,"
+                             "ym_goal_deg,ym_position_deg,ym_kp,ym_kd,ym_est_nm,ym_limited,last_lock_reason\n";
                 csv_log.push(std::move(bubin_csv).str());
                 std::printf("日志 CSV: %s\n", fname);
             }

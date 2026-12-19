@@ -195,7 +195,8 @@ namespace Chassis
             fp32 rotor_rad_s = 0, target_deg_s = 0;
             const float follow_dt = std::chrono::duration<float>(tic - previous).count();
             previous = tic;
-            const bool yaw_test = robot_set->yaw_sweep.enabled;
+            const bool mit_test = robot_set->yaw_mit.enabled;
+            const bool yaw_test = robot_set->yaw_sweep.enabled || mit_test;
             {
                 std::lock_guard lock(robot_set->bubin_mtx);
                 rc = robot_set->bubin_rc;
@@ -220,7 +221,18 @@ namespace Chassis
                     std::min(max_wheel_mps, tune.chassis_max_wheel_mps));
                 bench = robot_set->wheel_bench;
                 if (bench.enabled) active = bench.wheel >= 0;
-                if (yaw_test) {
+                if (mit_test) {
+                    active = active && robot_set->yaw_mit.fresh(now) && !bench.enabled &&
+                             yaw_world_follow && rc.s1 == S1_MIDDLE && rc.s2 == S2_MIDDLE &&
+                             std::abs(rc.ch2) <= rc_deadband && std::abs(rc.ch3) <= rc_deadband;
+                    for (float speed : measured) {
+                        if (active && !(std::abs(speed) < .25f)) {
+                            robot_set->bubin_fault = true;
+                            robot_set->bubin_fault_reason = "ID7 MIT 底盘轮速越限或无效";
+                            active = false;
+                        }
+                    }
+                } else if (yaw_test) {
                     if (robot_set->yaw_sweep.fine) robot_set->yaw_sweep.override_gains(tune);
                     active = active && robot_set->yaw_sweep.allow_follow(now) && !bench.enabled &&
                              yaw_world_follow && neutral && rc.s1 == S1_MIDDLE && rc.s2 == S2_MIDDLE &&

@@ -149,6 +149,9 @@ DM_MODULES = {
         "traces": {
             "world": ("世界 yaw", "°", "#26dccc", "yaw_world_deg"),
             "world_tgt": ("世界目标", "°", "#ffbc62", "yaw_world_target_deg"),
+            "mit_pos": ("MIT 编码器目标", "°", "#ed8dfc", "ym_position_deg"),
+            "mit_tau": ("MIT 估算力矩", "N·m", "#ffc37f", "ym_est_nm"),
+            "mit_limit": ("MIT 限幅", "raw", "#fe9eb2", "ym_limited"),
             "rel": ("相对角", "°", "#72d6fb", "yaw_rel_deg"),
             "actual": ("编码器角", "°", "#95aaff", "yaw_actual_deg"),
             "cmd": ("指令角", "°", "#ed8dfc", "yaw_cmd_deg"),

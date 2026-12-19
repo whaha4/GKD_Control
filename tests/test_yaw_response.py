@@ -29,7 +29,7 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(result.relative_peak, 1.5)
 
     def test_mixed_input_and_ineligible_modes(self):
-        for key, value in (("ch1", 70), ("ch3", -50), ("ys_enabled", 1), ("drive", 0),
+        for key, value in (("ch1", 70), ("ch3", -50), ("ys_enabled", 1), ("ym_enabled", 1), ("drive", 0),
                            ("yaw_error_deg", float("nan")), ("yaw_pos_kp", 19), ("s2", 1)):
             m = ReleaseMonitor()
             for i, r in enumerate(self.series()):

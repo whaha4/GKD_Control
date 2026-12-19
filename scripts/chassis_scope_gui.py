@@ -75,6 +75,7 @@ class Scope:
         self.snapshot = None
         self.wire = Protocol()
         self.sock = self.pending = self.sim = None
+        self.mit_connected = False
         self.running = self.until = self.keep = self.last_rx = self.last_draw = 0
         self.started = False
         self.sweeping = self.sweep_ack = False
@@ -221,7 +222,8 @@ class Scope:
         title = box(inner)
         title.pack(fill="x", pady=(10, 6))
         label(title, "电机参数", 17, bold=True).pack(side="left")
-        label(title, "可在线调", 13, MUTED).pack(side="right")
+        self.dm_access = label(title, "可在线调", 13, MUTED)
+        self.dm_access.pack(side="right")
         self.dm_param_box = box(inner)
         self.dm_param_box.pack(fill="x")
         actions = box(inner)
@@ -253,11 +255,33 @@ class Scope:
             tabs = ttk.Notebook(parent)
             tabs.pack(fill="x")
             pages = []
-            for title in ("世界角", "归位 A", "跟随", "自动整定", "松杆分析"):
+            for title in ("世界角", "归位", "跟随", "自动整定", "松杆分析", "MIT"):
                 page = box(tabs)
                 tabs.add(page, text=title)
                 pages.append(page)
             panel = pages[3]
+            self.mit_tabs = tabs
+            mit = pages[5]
+            self.mit_status = label(mit, "等待车端", 13, TEAL, True, wraplength=245, justify="left")
+            self.mit_status.pack(anchor="w", pady=(6, 4))
+            self.mit_info = label(mit, "", 13, INK, justify="left")
+            self.mit_info.pack(anchor="w", pady=(0, 5))
+            line = box(mit)
+            line.pack(fill="x", pady=3)
+            label(line, "角度 (°)   单次 ≤ 3°", 13, MUTED).pack(side="left")
+            self.mit_angle = field(line, "", 10)
+            self.mit_angle.pack(side="right", ipady=3)
+            actions = box(mit)
+            actions.pack(fill="x", pady=3)
+            self.mit_buttons = []
+            for kind, title in (("REL", "相对转角"), ("ABS", "世界角")):
+                b = button(actions, title, lambda k=kind: self.request_mit(k), TEAL, WHITE, state="disabled")
+                b.pack(side="left", fill="x", expand=True, padx=2)
+                self.mit_buttons.append(b)
+            self.mit_hold = button(mit, "取消目标并保持   Esc", self.stop, PALE, TEAL, state="disabled")
+            self.mit_hold.pack(fill="x", pady=3)
+            label(mit, "四轮会跟随。S2 上位提交，回中位执行。\nS2 下位锁定整机，须备好物理急停。",
+                  12, RED, justify="left").pack(anchor="w", pady=(3, 0))
             label(pages[4], "普通 B 模式  ·  只读分析", 14, TEAL, True).pack(anchor="w", pady=6)
             self.release_hint = label(pages[4], "", 13, MUTED, wraplength=240, justify="left")
             self.release_hint.pack(anchor="w")
@@ -348,6 +372,8 @@ class Scope:
             self.build_dm_params(key)
         if hasattr(self, "legend"):
             self.build_legend()
+        if key == "yaw" and self.mit_connected:
+            self.show_mit()
         if hasattr(self, "timer"):
             self.draw(time.monotonic())
 
@@ -558,6 +584,7 @@ class Scope:
             self.fine.status = "连接中断，请检查实车停止状态"
         self.sweeping = self.sweep_ack = False
         self.sock = self.pending = None
+        self.mit_connected = False
         self.running = 0
         self.badge.configure(text="●  未连接", fg="#ffcd82")
         self.connect_btn.configure(text="连接实车")
@@ -604,12 +631,18 @@ class Scope:
             for received, batch in self.batches():
                 for line, d in batch:
                     if d:
+                        if d.get("ym_enabled") and not self.mit_connected:
+                            self.mit_connected = True
+                            if self.module == "yaw":
+                                self.show_mit()
                         if not self.rows:
                             self.badge.configure(text="●  实车在线", fg="#39e4c3")
-                            self.log("已接入车端。请确认整定模式并保持摇杆居中。" if d.get("ys_enabled")
+                            self.log("已接入 MIT 位置试验，打开 yaw → MIT。四轮会跟随，S2 下位锁定。" if d.get("ym_enabled")
+                                     else "已接入车端。请确认整定模式并保持摇杆居中。" if d.get("ys_enabled")
                                      else "已连接普通驾驶版 · 松杆分析只读取数据，不会自动试参。" if self.module == "yaw" and not d.get("bench")
                                      else "已接入车端。单轮测试前请架空四轮，保持遥控在线、摇杆居中。")
                         if (d.get("rearm_blocked") and not (d.get("ys_enabled") and d.get("ys_phase") == 0)
+                                and not (d.get("ym_enabled") and not d.get("lock_count"))
                                 and (not self.rows or not self.rows[-1].get("rearm_blocked"))):
                             self.log("保护锁定  ·  " + (d.get("last_lock_reason") or "请检查 NUC 日志"), True)
                         if d.get("ys_phase") == 1 and d.get("s2") == 1 and d.get("rc_ok"):
@@ -658,6 +691,10 @@ class Scope:
                     elif line in ("OK YSTART", "OK YFSTART", "OK YFINE") and self.sweeping:
                         self.sweep_ack = True
                         self.log("等待现场确认 · 10 秒内将 S2 从上位拨到中位，随后保持不动")
+                    elif line == "OK YPOS":
+                        self.log("目标已暂存。S2 保持上位至少 0.1 秒，确认场地后 10 秒内回中位。")
+                    elif line == "OK YHOLD":
+                        self.log("已请求取消目标，检查实测角速度。S2 下位可锁定。")
                     elif line == "OK YSTOP":
                         self.log("已收到中止请求回执，请核对锁定状态和实际转速", True)
                     elif line == "ERR yaw inactive" and self.sweeping and self.sweep_ack:
@@ -706,6 +743,9 @@ class Scope:
             self.send("GET")
 
     def apply(self):
+        if self.mit_connected:
+            self.log("MIT 试验参数只读", True)
+            return
         if self.sweeping or (self.sock and self.rows and self.rows[-1].get("ys_enabled")):
             self.log("自动整定台架禁用手动写参", True)
             return
@@ -821,7 +861,7 @@ class Scope:
             peer = self.sock.getpeername()
         except OSError:
             return False
-        return (peer == self.fine_source and d.get("ys_enabled") == 0 and
+        return (peer == self.fine_source and d.get("ys_enabled") == 0 and not d.get("ym_enabled") and
                 d.get("bench") == 0 and d.get("armed") == 0 and not d.get("drive") and
                 not d.get("fault") and all(k in self.wire.all_params for k in self.fine.recommendation))
 
@@ -942,6 +982,8 @@ class Scope:
             msg = "请先启动车端程序，再点「连接实车」。"
         elif not live:
             msg = "正在等待车端数据…"
+        elif live.get("ym_enabled"):
+            msg = "MIT 位置试验已启用。请打开 MIT 标签页。"
         elif not online:
             msg = "普通驾驶模式。精调需在 NUC 启动时指定 GKD_YAW_TEST=fine。"
         elif phase == 1:
@@ -986,7 +1028,58 @@ class Scope:
         self.sweep_state.configure(text=msg, bg="#fff1d9" if online and phase == 1 else WHITE,
                                    fg=RED if online and phase in (1, 4) else INK)
 
+    def show_mit(self):
+        self.mit_tabs.select(5)
+        for k, flag in self.toggles.items():
+            flag.set(k in ("world", "world_tgt", "rel", "error", "gyro"))
+
+    def request_mit(self, kind):
+        live = self.rows[-1] if self.rows else {}
+        if (not self.sock or self.sim or self.snapshot or not live.get("ym_enabled") or
+                not live.get("ym_ready") or time.monotonic() - self.last_rx > .12):
+            self.log("MIT 未就绪，请恢复实时绘图，确认 S2 上位并等待静止", True)
+            return
+        try:
+            limit = 3 if kind == "REL" else 180
+            angle = number(self.mit_angle.get(), -limit, limit, "角度")
+            if kind == "ABS" and abs((angle - live["yaw_world_deg"] + 180) % 360 - 180) > 3.001:
+                raise ValueError("指定世界角与当前朝向相差超过 3°")
+        except ValueError as exc:
+            self.log(str(exc), True)
+            return
+        if self.send(f"YPOS {kind} {angle:.7g} {live['t']:.4f}"):
+            self.log("等待 NUC 接收目标，请保持 S2 上位")
+
+    def mit_display(self, live, now):
+        online = bool(self.sock and live.get("ym_enabled") and now - self.last_rx <= .12)
+        active = online and live.get("ym_active")
+        ready = active and live.get("ym_ready") and not self.snapshot
+        for b in self.mit_buttons:
+            b.configure(state="normal" if ready else "disabled")
+        self.mit_hold.configure(state="normal" if active else "disabled")
+        status = "请连接 GKD_YAW_TEST=mit 专用程序"
+        info = ""
+        if online:
+            status = "等待归位并进入 B 模式"
+            if live.get("rearm_blocked"):
+                status = "已锁定，请检查原因" if live.get("lock_count") else "等待遥控确认归位"
+            if active:
+                phase = int(live.get("ym_phase", 0))
+                status = ("可提交目标 · 等待现场确认" if ready else
+                          "恢复实时绘图后可提交" if self.snapshot else
+                          {1: "目标已暂存 · 10 秒内 S2 回中位", 2: "正在转向", 3: "已到位 · S2 上位可再试",
+                           4: "遥控器接管", 5: "保持中 · S2 上位等待静止"}.get(phase, "保持中 · S2 上位等待静止"))
+                info = (f"世界角 {live['yaw_world_deg']:+.2f}°   目标 {live['ym_goal_deg']:+.2f}°\n"
+                        f"MIT Kp {live['ym_kp']:g}    Kd {live['ym_kd']:g}    "
+                        + ("位置限幅" if live.get("ym_limited") else ""))
+        self.mit_status.configure(text=status)
+        self.mit_info.configure(text=info)
+
     def stop(self, reason="BUTTON"):
+        # Esc must still target yaw immediately after the plot has been cleared.
+        if self.mit_connected:
+            self.send("YHOLD")
+            return
         if self.sweeping or (self.sock and self.rows and self.rows[-1].get("ys_phase") in (1, 2)):
             self.stop_sweep(reason)
             return
@@ -1056,6 +1149,8 @@ class Scope:
             return "等待车端数据"
         if live.get("ys_enabled") and live.get("ys_phase") == 4:
             return "整定锁定 · 需重启车端程序"
+        if live.get("ym_enabled") and live.get("rearm_blocked") and not live.get("lock_count"):
+            return "等待遥控确认归位"
         if live.get("ys_enabled") and live.get("rearm_blocked"):
             return "等待遥控确认归位"
         if live.get("rearm_blocked"):
@@ -1082,12 +1177,16 @@ class Scope:
             return "离线仿真仅演示曲线；连接实车后可修改并读回参数"
         if not (self.sock and live):
             return "等待车端遥测数据"
+        if live.get("ym_enabled") and live.get("rearm_blocked") and not live.get("lock_count"):
+            return "首次使能会带动颈部、头部和云台归位，四轮随后可跟随转动。"
         if live.get("ys_enabled") and live.get("ys_phase") == 0 and live.get("rearm_blocked"):
             return "首次使能将带动头部、颈部和云台归位，请先确认安全。"
         if live.get("rearm_blocked"):
             return f"{live.get('last_lock_reason') or '请检查车端日志'}   ·   锁定时 ID7 速度 {live['lock_yaw_velocity_deg_s']:+.1f}°/s"
         if live.get("fault"):
             return "整机保护锁定，请检查车端日志和故障原因"
+        if live.get("ym_enabled") and self.module != "yaw":
+            return "ID7 位置试验中。仅允许 yaw 和底盘跟随，其他手动输入会锁定整机。"
         if self.module == "neck":
             return f"预紧 {live.get('preload_nm', 0):.2f} N·m  ·  Hold修正 {live.get('neck_hold_trim_nm', 0):+.2f} N·m"
         if self.module == "head":
@@ -1110,6 +1209,7 @@ class Scope:
         rows, _ = self.snapshot or (list(self.rows), None)
         self.title.configure(text=f"{meta['name']}   /   实时波形")
         self.dm_title.configure(text=meta["name"])
+        self.dm_access.configure(text="试验只读" if self.mit_connected else "可在线调")
         self.dm_sub.configure(text=meta["bus"])
         locked = bool(self.sock and live.get("rearm_blocked"))
         self.dm_state.configure(text=self._dm_state(live), fg=RED if locked else TEAL if (self.sock and live) else MUTED)
@@ -1120,8 +1220,11 @@ class Scope:
         if self.module in ("neck", "head") and self.sock and live and not locked:
             if f"{self.module}_tau_est_nm" not in live:
                 self.dm_hint.configure(text="旧版车端缺少部分通道。缺失值显示为 —，请更新 NUC。", fg=RED)
+        if self.mit_connected and not locked:
+            self.dm_hint.configure(text="MIT 试验已启用，软件世界角 PID 不参与。参数只读。")
         if self.module == "yaw":
             self.sweep_display(live)
+            self.mit_display(live, now)
             monitor = self.release_monitor
             self.release_hint.configure(text=monitor.hint if self.sock else "连接普通驾驶版，转向后松杆 2 秒。")
             latest = monitor.results[-1] if monitor.results else None
@@ -1133,14 +1236,14 @@ class Scope:
                                        "联动整定 · 四轮会跟随旋转。暂停绘图不会停止运动。" if live.get("ys_follow")
                                        else "单轴整定 · 暂停绘图不会停止运动。")
         self.dm_apply_btn.configure(state="normal" if (self.sock and self.wire.all_params and
-                                                      not live.get("ys_enabled")) else "disabled")
+                                                      not live.get("ys_enabled") and not self.mit_connected) else "disabled")
         series = []
         for k, flag in self.toggles.items():
             name, unit, color, channel = meta["traces"][k]
             v = rows[-1].get(channel) if rows else None
             self.readings[k].configure(text="—" if v is None else self._fmt_dm(v, unit))
             if flag.get() and v is not None:
-                dashed = k in ("target", "world_tgt", "cmd") or (
+                dashed = k in ("target", "world_tgt", "cmd", "mit_pos") or (
                     self.module in ("neck", "head") and k in ("plan", "tff", "tau_est"))
                 series.append((k, name, unit, color, channel, dashed))
         self.plot.draw_series(rows, series, int(self.window.get().split()[0]))
@@ -1176,6 +1279,8 @@ class Scope:
             state = "仿真示例  ·  循环播放" if self.sim.preview else "仿真就绪  ·  不连接硬件"
         elif not (self.sock and live):
             state = "等待车端数据"
+        elif live.get("ym_enabled"):
+            state = "MIT 试验 · 打开 yaw 查看"
         elif "bench" not in live:
             state = "旧版车端  ·  仅监测与调参"
         elif not live["bench"]:
@@ -1189,7 +1294,7 @@ class Scope:
         self.availability.configure(text=state, fg=TEAL if self.ready() else MUTED)
         self.start_btn.configure(state="normal" if self.ready() and not self.running else "disabled")
         self.apply_btn.configure(state="normal" if (self.sim or self.sock) and self.params
-                                 and not self.running else "disabled")
+                                 and not self.running and not self.mit_connected else "disabled")
         limit = min(.70, self.params.get("max_wheel_mps", .70))
         self.hint.configure(text=f"范围 ±{limit:g} m/s    ·    0.2–10 s    ·    切轮即停")
         hz = 0

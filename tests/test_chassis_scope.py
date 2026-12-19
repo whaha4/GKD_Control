@@ -227,6 +227,52 @@ class GuiTest(unittest.TestCase):
                     self.assertFalse(a.sweeping)
                     self.assertEqual(str(a.sweep_begin["state"]), "disabled")
 
+    def test_mit_position(self):
+        a = self.app
+        self.root.geometry("1070x712")
+        a.sim = None
+        a.clear()
+        a.set_module("yaw")
+        tabs = a.dm_param_box.winfo_children()[0]
+        a.rx = b""
+        a.sock, peer = socket.socketpair()
+        a.sock.setblocking(False)
+        with peer:
+            peer.settimeout(.3)
+            data = dict.fromkeys(sorted(REQUIRED), 0)
+            data.update(ym_enabled=1, ym_ready=1, ym_active=1, ym_kp=12,
+                        ym_kd=1.5, ym_goal_deg=179, yaw_world_deg=179)
+            peer.sendall(("CH " + ",".join(data) + "\nD .38 " +
+                          " ".join(map(str, data.values())) + "\n").encode())
+            a.receive(time.monotonic())
+            live = a.rows[-1]
+            self.assertTrue(a.mit_connected)
+            a.mit_display(live, a.last_rx)
+            self.root.update()
+            self.assertTrue(a.mit_hold.winfo_ismapped())
+            self.assertEqual(tabs.tab(tabs.select(), "text"), "MIT")
+            self.assertLess(a.mit_hold.winfo_rooty()+a.mit_hold.winfo_height(),
+                            self.root.winfo_rooty()+self.root.winfo_height())
+            for invalid in ("nan", "4", ""):
+                set_text(a.mit_angle, invalid)
+                a.request_mit("REL")
+            a.last_rx = time.monotonic()
+            set_text(a.mit_angle, -179)
+            a.mit_buttons[1].invoke()
+            self.assertEqual(peer.recv(100), b"YPOS ABS -179 0.3800\n")
+            set_text(a.mit_angle, 1)
+            a.mit_buttons[0].invoke()
+            self.assertEqual(peer.recv(100), b"YPOS REL 1 0.3800\n")
+            a.last_rx -= .3
+            a.request_mit("REL")
+            a.clear()
+            a.stop("ESC")
+            self.assertEqual(peer.recv(100), b"YHOLD\n")
+            a.mit_display({}, a.last_rx)
+            self.assertEqual(a.mit_buttons[0]["state"], "disabled")
+            a.disconnect("离线")
+            self.assertFalse(a.mit_connected)
+
     def test_yaw_controls(self):
         a = self.app
         self.root.geometry("1070x712")

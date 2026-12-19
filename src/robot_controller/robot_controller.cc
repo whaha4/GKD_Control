@@ -28,11 +28,19 @@ namespace Robot
         const char *bench = std::getenv("GKD_WHEEL_TEST");
         robot_set->wheel_bench.enabled = bench && std::string(bench) == "1";
         const char *yaw_test = std::getenv("GKD_YAW_TEST");
-        if (yaw_test && *yaw_test) {
+        if (yaw_test && std::string(yaw_test) == "mit") {
+            if (robot_set->wheel_bench.enabled ||
+                BubinCfg::yaw_motor_kd != Gimbal::BubinYaw::MitTrial::kd) {
+                LOG_ERR("ID7 MIT: wheel bench conflict or unexpected Kd. Refusing startup.\n");
+                std::exit(EXIT_FAILURE);
+            }
+            robot_set->yaw_mit.enabled = true;
+            LOG_INFO("ID7 MIT position trial: max 3 deg, S2 confirmation, no translation or shooting\n");
+        } else if (yaw_test && *yaw_test) {
             robot_set->yaw_sweep.local = std::string(yaw_test) == "local";
             if (!robot_set->yaw_sweep.local && std::string(yaw_test) != "1" &&
                 std::string(yaw_test) != "follow" && std::string(yaw_test) != "fine") {
-                LOG_ERR("Invalid GKD_YAW_TEST, expected 1, follow, fine or local. Refusing startup.\n");
+                LOG_ERR("Invalid GKD_YAW_TEST, expected 1, follow, fine, local or mit. Refusing startup.\n");
                 std::exit(EXIT_FAILURE);
             }
             robot_set->yaw_sweep.enabled = true;

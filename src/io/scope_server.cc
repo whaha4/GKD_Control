@@ -138,6 +138,8 @@ namespace IO
             "head_plan_deg_s", "head_velocity_deg_s", "head_tff_nm",
             "neck_tau_est_nm", "head_tau_est_nm",
             "ys_stop_detail",
+            "ym_enabled", "ym_active", "ym_ready", "ym_phase", "ym_goal_deg",
+            "ym_position_deg", "ym_kp", "ym_kd", "ym_est_nm", "ym_limited",
         };
 
         bool send_all(int fd, const std::string &data) {
@@ -342,6 +344,17 @@ namespace IO
                 add(rs.neck_tau_est_nm);
                 add(rs.head_tau_est_nm);
                 addi(1); // Supports YSTOP with a reason tag.
+                const auto &m = rs.yaw_mit;
+                addi(m.enabled);
+                addi(m.active);
+                addi(m.ready);
+                addi(m.phase);
+                add(m.phase == m.waiting ? m.pending : m.goal);
+                add(m.out.position / Gimbal::BubinYaw::rad);
+                add(m.active ? m.kp : 0.f);
+                add(m.active ? m.kd : 0.f);
+                add(m.out.estimate);
+                addi(m.out.limited);
             }
             if (event) {
                 for (char &c : line) if (c == '\n' || c == '\r') c = ' ';
@@ -362,6 +375,12 @@ namespace IO
                             Chassis::WheelBench::Clock::time_point t0) {
             char cmd[32] = {};
             if (std::sscanf(line.c_str(), "%31s", cmd) != 1) {
+                return true;
+            }
+            if (std::strcmp(cmd, "YPOS") == 0 || std::strcmp(cmd, "YHOLD") == 0) {
+                std::lock_guard lock(rs.bubin_mtx);
+                const auto now = Gimbal::BubinYaw::MitTrial::Clock::now();
+                reply = rs.yaw_mit.command(line, now, std::chrono::duration<double>(now - t0).count());
                 return true;
             }
             if (std::strcmp(cmd, "WHEEL") == 0 || std::strcmp(cmd, "WKEEP") == 0 ||
@@ -398,6 +417,7 @@ namespace IO
                 rs.wheel_bench.stop();
                 rs.wheel_bench.ready = false;
                 rs.yaw_sweep.stop("GUI 急停");
+                rs.yaw_mit.hold();
                 if (!rs.bubin_fault) {
                     rs.bubin_fault = true;
                     rs.bubin_fault_reason = "GUI 急停";
@@ -408,7 +428,7 @@ namespace IO
                 return true;
             }
             if (std::strcmp(cmd, "SET") == 0) {
-                if (rs.yaw_sweep.enabled) {
+                if (rs.yaw_sweep.enabled || rs.yaw_mit.enabled) {
                     reply = "ERR yaw bench parameters locked\n";
                     return true;
                 }
@@ -567,6 +587,7 @@ namespace IO
                 std::lock_guard lock(robot->bubin_mtx);
                 robot->wheel_bench.stop();
                 robot->yaw_sweep.stop("ID7 上位机 TCP 连接中断");
+                robot->yaw_mit.disconnect();
             }
             ::close(cfd);
             LOG_INFO("ScopeServer: client disconnected\n");

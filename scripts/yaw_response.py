@@ -76,7 +76,7 @@ class ReleaseMonitor:
                                       "yaw_damp_nm_s_per_rad", "ch1", "ch2", "ch3"))
             if not isfinite(t) or not all(map(isfinite, values)):
                 raise ValueError
-            if float(r.get("ys_enabled", 0)) or float(r.get("bench", 0)):
+            if any(float(r.get(k, 0)) for k in ("ys_enabled", "ym_enabled", "bench")):
                 return self.reset("当前为专用测试程序，请使用普通驾驶版")
             if (not float(r["yaw_world_control"]) or not float(r["armed"]) or
                     float(r.get("drive", 1)) != 1 or float(r.get("s2", 3)) != 3 or
