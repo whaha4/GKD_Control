@@ -466,6 +466,7 @@ namespace Shoot
                     if (!trigger_deadline_set) {
                         dm_trigger.set_velocity(0.0f);
                         dm_trigger.enable();
+                        trigger_jam.reset();
                         trigger_enable_deadline = std::chrono::steady_clock::now() +
                             std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                                 std::chrono::duration<double>(trigger_enable_timeout_s));
@@ -504,18 +505,45 @@ namespace Shoot
                         set_bubin_fault("拨弹4310温度超限");
                         trigger_faulted = true;
                     } else {
-                        const fp32 target = std::clamp(trigger_sign * tune.trigger_speed_rad_s,
-                                                       -trigger_max_speed * 3.0f,
-                                                       trigger_max_speed * 3.0f);
-                        dm_trigger.set_velocity(target);
-                        pub_target = target;
-                        const fp32 speed_limit = std::max(std::abs(target), trigger_max_speed) + 7.0f;
-                        if (std::abs(fb.data.velocity) > speed_limit) {
+                        const fp32 forward = std::clamp(trigger_sign * tune.trigger_speed_rad_s,
+                                                        -trigger_max_speed * 3.0f,
+                                                        trigger_max_speed * 3.0f);
+                        const TriggerJam::Config jam_cfg{
+                            .speed_threshold = std::max(0.0f, tune.trigger_jam_speed_rad_s),
+                            .torque_threshold = std::max(0.0f, tune.trigger_jam_torque_nm),
+                            .detect_time = std::max(0.02f, tune.trigger_jam_detect_s),
+                            .back_speed = std::max(0.0f, tune.trigger_jam_back_speed_rad_s),
+                            .back_time = std::max(0.0f, tune.trigger_jam_back_time_s),
+                            .cooldown_time = trigger_jam_cooldown_s,
+                            .clear_time = trigger_jam_clear_s,
+                            .max_retries = trigger_jam_max_retries,
+                        };
+                        const fp32 target = trigger_jam.step(jam_cfg, forward, fb.data.velocity,
+                                                             fb.data.torque, dt);
+                        if (trigger_jam.just_tripped) {
+                            LOG_INFO("拨弹卡弹：速度 %.2f rad/s 力矩 %.2f N·m，反转 %.1f rad/s 脱困"
+                                     "（第 %d/%d 次）\n",
+                                     fb.data.velocity, fb.data.torque,
+                                     tune.trigger_jam_back_speed_rad_s,
+                                     trigger_jam.retries, trigger_jam_max_retries);
+                        } else if (trigger_jam.just_cleared) {
+                            LOG_INFO("拨弹恢复正常转动，重置脱困计数\n");
+                        }
+                        const fp32 speed_limit =
+                            std::max({std::abs(forward), trigger_max_speed,
+                                      std::max(0.0f, tune.trigger_jam_back_speed_rad_s)}) + 7.0f;
+                        if (trigger_jam.fault) {
+                            set_bubin_fault("拨弹卡弹无法解除");
+                            trigger_faulted = true;
+                        } else if (std::abs(fb.data.velocity) > speed_limit) {
                             set_bubin_fault("拨弹4310速度超限");
                             trigger_faulted = true;
                         } else if (std::abs(fb.data.torque) > trigger_guard_torque) {
                             set_bubin_fault("拨弹4310力矩超限");
                             trigger_faulted = true;
+                        } else {
+                            dm_trigger.set_velocity(target);
+                            pub_target = target;
                         }
                     }
                 }
@@ -525,12 +553,14 @@ namespace Shoot
                 trigger_ready = false;
                 trigger_deadline_set = false;
                 shot_friction_ready = false;
+                trigger_jam.reset();
                 pub_target = 0.0f;
             } else if (!want_trigger) {
                 dm_trigger.set_velocity(0.0f);
                 dm_trigger.disable();
                 trigger_ready = false;
                 trigger_deadline_set = false;
+                trigger_jam.reset();
             }
             {
                 const auto tfb = dm_trigger.feedback();
@@ -541,6 +571,8 @@ namespace Shoot
                 robot_set->bubin_trigger_status = tfb.raw.status;
                 robot_set->bubin_trigger_temp_mos = tfb.raw.tmos;
                 robot_set->bubin_trigger_temp_rot = tfb.raw.trot;
+                robot_set->bubin_trigger_jam_state = static_cast<int>(trigger_jam.state);
+                robot_set->bubin_trigger_jam_retries = trigger_jam.retries;
                 robot_set->bubin_friction_ready = shot_friction_ready;
             }
 

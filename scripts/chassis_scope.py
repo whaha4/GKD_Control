@@ -23,7 +23,7 @@ PARAMS = {
     "max_out": ("输出限幅", 14000, 0, 16384),
     "max_iout": ("积分限幅", 2000, 0, 16384),
     "accel_mps2": ("加速度 m/s²", 2.5, 0, 50),
-    "max_wheel_mps": ("轮速上限 m/s", 0.7, 0.05, 3),
+    "max_wheel_mps": ("轮速上限 m/s", 0.85, 0.05, 3),
 }
 DEFAULTS = {k: v[1] for k, v in PARAMS.items()}
 REQUIRED = {f"chassis_{name}{i}" for name in ("tgt", "meas", "cur") for i in range(4)}
@@ -31,36 +31,49 @@ REQUIRED = {f"chassis_{name}{i}" for name in ("tgt", "meas", "cur") for i in ran
 
 # ---- 达妙电机 / can1 其它模块的页面数据（供底盘调试助手扩展使用）----
 # traces: key -> (显示名, 单位, 颜色, ScopeServer 通道名)
-# params: 参数名 -> (显示名, 默认值, 最小, 最大)
+# params: 参数名 -> (显示名, 默认值, 最小, 最大)，None 表示只有车端 float 的表示范围限制
 # metrics: 底部 4 个读数 -> (标题, 通道名, 单位)
 DM_MODULES = {
     "neck": {
         "name": "颈部 DM4340",
         "bus": "can1  ID 2  /  Master 0x12  ·  MIT 软件位置环",
         "traces": {
-            "actual": ("实际角度", "°", "#26dccc", "neck_actual_deg"),
-            "target": ("目标角度", "°", "#ffbc62", "neck_target_deg"),
-            "cmd": ("指令角度", "°", "#72d6fb", "neck_cmd_deg"),
-            "torque": ("力矩", "N·m", "#ff7891", "neck_torque"),
+            "actual": ("实际位置", "°", "#26dccc", "neck_actual_deg"),
+            "velocity": ("实际速度", "°/s", "#72d6fb", "neck_velocity_deg_s"),
+            "torque": ("实际力矩", "N·m", "#ff7891", "neck_torque"),
+            "target": ("目标位置", "°", "#ffbc62", "neck_target_deg"),
+            "plan": ("目标速度", "°/s", "#d3a2ff", "neck_plan_deg_s"),
+            "tff": ("MIT 前馈力矩", "N·m", "#b2dc6a", "neck_tff_nm"),
+            "tau_est": ("估算总力矩", "N·m", "#e9b3ff", "neck_tau_est_nm"),
+            "cmd": ("指令角度", "°", "#f0f4ff", "neck_cmd_deg"),
             "gravity": ("重力基准", "N·m", "#95aaff", "gravity_hold_nm"),
             "preload": ("预紧力矩", "N·m", "#ed8dfc", "preload_nm"),
-            "trim": ("Hold修正", "N·m", "#b2dc6a", "neck_hold_trim_nm"),
+            "trim": ("Hold修正", "N·m", "#e8c17c", "neck_hold_trim_nm"),
             "status": ("状态码", "raw", "#ff9768", "neck_status"),
             "imu": ("IMU pitch", "°", "#ffda71", "imu_pitch_deg"),
         },
-        "default": ["actual", "target", "torque"],
+        "default": ["actual", "velocity", "torque", "target", "plan", "tff"],
         "metrics": [
-            ("实际角度", "neck_actual_deg", "°"),
-            ("目标角度", "neck_target_deg", "°"),
-            ("力矩", "neck_torque", "N·m"),
+            ("实际位置", "neck_actual_deg", "°"),
+            ("实际速度", "neck_velocity_deg_s", "°/s"),
+            ("实际力矩", "neck_torque", "N·m"),
             ("预紧力矩", "preload_nm", "N·m"),
         ],
         "params": {
             "neck_pos_kp": ("位置环 Kp", 50, 0, 300),
             "neck_ki": ("位置环 Ki", 80, 0, 500),
-            "neck_max_torque_nm": ("力矩上限 N·m", 5, 0, 28),
-            "neck_speed_deg_s": ("升降速度 °/s", 60, 0, 300),
-            "neck_accel_deg_s2": ("升降加速度 °/s²", 700, 0, 5000),
+            "neck_max_torque_nm": ("力矩上限 N·m", 5, 0, 5),
+            "neck_speed_deg_s": ("抬升速度 °/s", 300, 0, None),
+            "neck_accel_deg_s2": ("抬升加速度 °/s²", 400, 0, None),
+            "neck_down_speed_deg_s": ("下降速度 °/s", 300, 0, None),
+            "neck_down_accel_deg_s2": ("下降加速度 °/s²", 400, 0, None),
+            "neck_bottom_zone_deg": ("底部减速区 °", 20, 12, 35),
+            "neck_head_ff": ("颈头联动前馈", 1, 0.5, 1.5),
+            "neck_damp_nm_s_per_rad": ("附加阻尼 N·m·s/rad", 0, 0, 1),
+            "neck_vel_ff": ("MIT 速度比例", 0.85, 0.0, 1.0),
+            "neck_gravity_scale": ("重力补偿比例", 1.0, 0.0, 1.2),
+            "neck_accel_ff": ("惯量前馈 kg·m²", 0.025, 0.0, 0.15),
+            "neck_friction_ff": ("摩擦前馈 N·m", 0.25, 0.0, 0.6),
             "neck_hold_kp_nm_per_deg": ("Hold 修正 N·m/°", 0.5, 0, 5),
             "neck_hold_trim_max_nm": ("Hold 修正上限 N·m", 0.8, 0, 10),
             "neck_default_gravity_nm": ("默认重力基准 N·m", 2.45, 0, 15),
@@ -70,20 +83,24 @@ DM_MODULES = {
         "name": "头部 DM4310",
         "bus": "can1  ID 5  /  Master 0x15  ·  MIT 软件位置环",
         "traces": {
-            "actual": ("实际角度", "°", "#26dccc", "head_actual_deg"),
-            "target": ("目标角度", "°", "#ffbc62", "head_target_deg"),
-            "cmd": ("指令角度", "°", "#72d6fb", "head_cmd_deg"),
-            "torque": ("力矩", "N·m", "#ff7891", "head_torque"),
+            "actual": ("实际位置", "°", "#26dccc", "head_actual_deg"),
+            "velocity": ("实际速度", "°/s", "#72d6fb", "head_velocity_deg_s"),
+            "torque": ("实际力矩", "N·m", "#ff7891", "head_torque"),
+            "target": ("目标位置", "°", "#ffbc62", "head_target_deg"),
+            "plan": ("目标速度", "°/s", "#d3a2ff", "head_plan_deg_s"),
+            "tff": ("MIT 前馈力矩", "N·m", "#b2dc6a", "head_tff_nm"),
+            "tau_est": ("估算总力矩", "N·m", "#e9b3ff", "head_tau_est_nm"),
+            "cmd": ("指令角度", "°", "#f0f4ff", "head_cmd_deg"),
             "status": ("状态码", "raw", "#ff9768", "head_status"),
             "imu": ("IMU pitch 原始", "°", "#ffda71", "imu_pitch_deg"),
             "imu_filt": ("IMU pitch 融合", "°", "#73dc83", "imu_pitch_filt_deg"),
             "imu_rate": ("IMU pitch 角速度", "°/s", "#c6d7ef", "imu_pitch_rate_deg_s"),
         },
-        "default": ["actual", "target", "torque", "imu_filt"],
+        "default": ["actual", "velocity", "torque", "target", "plan", "tff"],
         "metrics": [
-            ("实际角度", "head_actual_deg", "°"),
-            ("目标角度", "head_target_deg", "°"),
-            ("力矩", "head_torque", "N·m"),
+            ("实际位置", "head_actual_deg", "°"),
+            ("实际速度", "head_velocity_deg_s", "°/s"),
+            ("实际力矩", "head_torque", "N·m"),
             ("IMU pitch 融合", "imu_pitch_filt_deg", "°"),
         ],
         "params": {
@@ -92,9 +109,15 @@ DM_MODULES = {
             "head_damp_nm_s_per_rad": ("速度阻尼", 0.5, 0, 5),
             "head_imu_kp": ("IMU 水平环 Kp", 5, 0, 30),
             "head_imu_max_deg_s": ("IMU 最大修正 °/s", 50, 0, 200),
-            "head_max_torque_nm": ("力矩上限 N·m", 5, 0, 10),
+            "head_max_torque_nm": ("力矩上限 N·m", 5, 0, 5),
             "head_jog_speed_deg_s": ("ch1 手动速度 °/s", 60, 0, 300),
             "head_accel_deg_s2": ("手动加速度 °/s²", 800, 0, 5000),
+            "head_vel_ff": ("MIT 速度比例", 0.90, 0.0, 1.0),
+            "head_gravity_scale": ("重力补偿比例", 1.0, 0.0, 1.2),
+            "head_accel_ff": ("惯量前馈 kg·m²", 0.002, 0.0, 0.05),
+            "head_friction_ff": ("摩擦前馈 N·m", 0.05, 0.0, 0.6),
+            "head_trigger_ff": ("拨弹反作用前馈", 0.0, -2.0, 2.0),
+            "head_neck_accel_ff": ("颈部耦合 kg·m²", -0.003, -0.05, 0.05),
         },
     },
     "trigger": {
@@ -109,6 +132,8 @@ DM_MODULES = {
             "trot": ("线圈温度", "°C", "#ed8dfc", "trigger_temp_rot"),
             "ready": ("摩擦轮达标", "raw", "#b2dc6a", "friction_ready"),
             "fire": ("开火", "raw", "#ffda71", "fire"),
+            "jam": ("卡弹状态", "raw", "#f4a261", "trigger_jam_state"),
+            "jam_n": ("脱困次数", "raw", "#e76f51", "trigger_jam_retries"),
         },
         "default": ["target", "vel", "torque", "trot"],
         "metrics": [
@@ -119,6 +144,11 @@ DM_MODULES = {
         ],
         "params": {
             "trigger_speed_rad_s": ("拨弹目标速度 rad/s", 10, 0, 30),
+            "trigger_jam_speed_rad_s": ("判卡速度阈值 rad/s", 1, 0, 10),
+            "trigger_jam_torque_nm": ("判卡力矩阈值 N·m", 3, 0, 10),
+            "trigger_jam_detect_s": ("判卡持续时间 s", 0.15, 0.02, 1),
+            "trigger_jam_back_speed_rad_s": ("脱困反转速度 rad/s", 4, 0, 30),
+            "trigger_jam_back_time_s": ("脱困反转时长 s", 0.15, 0, 1),
         },
     },
     "yaw": {
@@ -138,11 +168,20 @@ DM_MODULES = {
             "imu": ("IMU yaw", "°", "#ff9768", "imu_yaw_deg"),
             "world_ctl": ("世界闭环", "raw", "#95aaff", "yaw_world_control"),
             "error": ("控制误差", "°", "#26dccc", "yaw_error_deg"),
-            "velocity": ("电机速度", "°/s", "#90bfff", "yaw_velocity_deg_s"),
+            "velocity": ("ID7 相对速度", "°/s", "#90bfff", "yaw_velocity_deg_s"),
+            "gyro_raw": ("未滤波世界角速度", "°/s", "#6bc2da", "yaw_world_raw_deg_s"),
+            "yaw_ff": ("速度前馈力矩", "N·m", "#ed86b1", "yaw_rate_ff_nm"),
+            "follow_ff": ("跟随前馈", "m/s", "#c4bdff", "follow_ff_mps"),
             "gyro": ("世界角速度", "°/s", "#73dc83", "yaw_world_rate_deg_s"),
             "rate": ("目标角速度", "°/s", "#ffbc62", "yaw_target_rate_deg_s"),
+            "rate_err": ("内环速度误差", "°/s", "#c7a1ff", "yc_rate_error_deg_s"),
+            "stick_rate": ("摇杆角速度", "°/s", "#67befc", "yc_stick_deg_s"),
+            "tau_limit": ("力矩限幅", "raw", "#f67985", "yc_saturated"),
             "tff": ("指令力矩", "N·m", "#ce98ff", "yaw_tff_nm"),
             "integral": ("积分力矩", "N·m", "#f9dc84", "yaw_integral_nm"),
+            "brake": ("松杆减速", "raw", "#65d3c8", "yaw_release_brake"),
+            "rel_trip": ("相对速度阈值", "°/s", "#ff9696", "yaw_rel_trip_deg_s"),
+            "over_ms": ("连续超速", "ms", "#f8c39b", "yaw_over_ms"),
         },
         "default": ["error", "velocity", "torque", "tff"],
         "metrics": [
@@ -153,10 +192,17 @@ DM_MODULES = {
         ],
         "params": {
             "yaw_pos_kp": ("世界角 Kp", 20, 0, 300),
+            "yaw_angle_kp": ("外环位置 Kp", 5, .1, 15),
+            "yaw_rate_kp": ("内环速度 Kp", 1.5, .05, 4),
+            "yaw_rate_ki": ("内环速度 Ki", .6, 0, 4),
+            "yaw_rate_limit": ("世界限速 °/s", 360, 5, 360),
+            "yaw_tau_limit": ("限矩 N·m", 2, .1, 5),
             "yaw_ki": ("世界角 Ki", 0, 0, 300),
-            "yaw_damp_nm_s_per_rad": ("世界角阻尼", 0.5, 0, 5),
-            "yaw_speed_deg_s": ("最大速度 °/s", 100, 0, 300),
-            "yaw_accel_deg_s2": ("起速斜坡 °/s²", 500, 10, 1500),
+            "yaw_damp_nm_s_per_rad": ("世界角阻尼", 0.7, 0, 5),
+            "yaw_rate_ff": ("速度前馈比例", 0.6, 0, 1),
+            "follow_rate_ff": ("跟随前馈比例", 1.0, 0, 1.0),
+            "yaw_speed_deg_s": ("最大速度 °/s", 200, 0, 300),
+            "yaw_accel_deg_s2": ("起速斜坡 °/s²", 350, 10, 1500),
             "yaw_rel_kp": ("相对角 Kp", 12, 0, 40),
             "yaw_rel_damp": ("相对角附加阻尼", 0, 0, 0.5),
             "yaw_rel_limit_nm": ("相对限幅 N·m", 1.2, 0, 5),
@@ -197,13 +243,18 @@ DM_MODULES = {
 }
 
 
+FLOAT32_MAX = float.fromhex("0x1.fffffep+127")
+
+
 def number(value, low, high, label):
     try:
         n = float(value)
-        if low <= n <= high:
+        if isfinite(n) and low <= n <= (FLOAT32_MAX if high is None else high):
             return n
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         pass
+    if high is None:
+        raise ValueError(f"{label} 应为不小于 {low:g} 且车端能表示的有限数值")
     raise ValueError(f"{label} 应在 {low:g} 至 {high:g} 之间")
 
 
@@ -419,6 +470,8 @@ class Demo:
             "trigger_status": 1 if d.get("chassis_meas0", 0) > 0.25 else 0,
             "trigger_temp_mos": 32 + 2 * sin(t * 0.2),
             "trigger_temp_rot": 38 + 2 * sin(t * 0.2),
+            "trigger_jam_state": 0,
+            "trigger_jam_retries": 0,
             "fire": 1 if d.get("chassis_meas0", 0) > 0.25 else 0,
             "shoot_allowed": 1,
             "friction_ready": 1,

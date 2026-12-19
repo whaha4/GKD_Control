@@ -89,7 +89,12 @@ class Plot(tk.Canvas):
                 extent.extend([min(values), max(values)])
             minimum = {"m/s": 0.05, "raw": 100, "rpm": 100, "°": 1.0,
                        "N·m": 0.2, "rad/s": 0.5}.get(unit)
-            if minimum:
+            motor_angle = unit == "°" and all(s[4].startswith(("neck_", "head_")) for s in items)
+            if motor_angle:
+                # 编码器带机械零偏。静止时围绕当前位置显示，保留小幅跟踪误差。
+                mid = (max(extent) + min(extent)) / 2
+                extent.extend([mid - 0.5, mid + 0.5])
+            elif minimum:
                 extent.extend([-minimum, minimum])
             lo, hi = min(extent), max(extent)
             pad = max((hi-lo)*0.04, 1 if unit == "°C" else 0)

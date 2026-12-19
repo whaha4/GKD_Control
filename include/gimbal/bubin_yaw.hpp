@@ -10,12 +10,27 @@ namespace Gimbal::BubinYaw {
         return std::remainder(deg, 360.0f);
     }
 
+    // Integrate bias-corrected gyro directly. Filtering the integral input
+    // would create a speed-dependent angle error (tau * angular rate).
+    struct WorldRate {
+        float raw = 0, filtered = 0;
+        bool valid = false;
+
+        float update(float angle_deg, float wz, float dt) {
+            raw = wz;
+            constexpr float tau = .012f;
+            filtered = valid ? filtered + dt / (tau + dt) * (wz - filtered) : wz;
+            valid = true;
+            return wrap(angle_deg + wz * dt / rad);
+        }
+    };
+
     // All rates in deg/s except the damping inputs, which are rad/s.
     struct Controller {
         float rate = 0;
         float integral = 0;
         float error_deg = 0;
-        float tff = 0;
+        float tff = 0, rate_ff_nm = 0;
         bool world = false;
 
         void reset(bool use_world = false) {
@@ -43,7 +58,12 @@ namespace Gimbal::BubinYaw {
                 std::min(p.yaw_max_torque_nm, p.yaw_rel_limit_nm);
             const float kp = use_world ? p.yaw_pos_kp : p.yaw_rel_kp;
             const float kd = use_world ? p.yaw_damp_nm_s_per_rad : p.yaw_rel_damp;
-            const float pd = kp * error - kd * velocity_rad_s;
+            // MIT Kd acts on *relative* speed with a zero setpoint. Compensate
+            // only part of world damping, never cancel the motor's own damping.
+            const float ff_limit = std::min(.7f, limit);
+            rate_ff_nm = use_world && kp > 0 ?
+                std::clamp(p.yaw_rate_ff * kd * rate * rad, -ff_limit, ff_limit) : 0.f;
+            const float pd = kp * error - kd * velocity_rad_s + rate_ff_nm;
 
             // No integrator in relative mode. MIT already damps rotor velocity.
             if (!use_world || p.yaw_ki <= 0 || limit <= 0) {

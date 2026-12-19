@@ -266,6 +266,7 @@ namespace Hardware {
         struct FeedbackSnapshot {
             Message raw;
             Data data;
+            std::chrono::steady_clock::time_point received{};
         };
         // 控制线程通过快照读取同一帧的数据。
         FeedbackSnapshot feedback() const;
@@ -291,6 +292,9 @@ namespace Hardware {
         //   力矩 = kp × (目标角度 - 反馈角度) + kd × (前馈速度 - 反馈速度) + 前馈力矩。
         // 前馈力矩的单位是 N·m，默认 0。
         void set_pos_vel(float position, float velocity, float torque_feedforward = 0.f);
+        // One leased MIT torque command. Both internal gains are zero for this
+        // command only. A later set_pos_vel restores the configured gains.
+        bool set_mit_torque(float nm, std::chrono::steady_clock::time_point sample);
 
         // 登记（挂反馈回调、加入发送表）并发使能帧。
         // 使能之后必须有一次新的 set() 才会发指令，否则一直发零指令（MIT 是零力矩，速度模式是零速度）。
@@ -328,6 +332,8 @@ namespace Hardware {
         float target_ = 0.f;
         float target_velocity_ = 0.f;
         float target_torque_ = 0.f;   // MIT 的前馈力矩 (N·m)
+        bool torque_only_ = false;
+        std::chrono::steady_clock::time_point feedback_time_{}, torque_sample_{};
 
         bool previous_enabled_ = false;  // 以下两项只有发送线程读写
         std::chrono::steady_clock::time_point last_special_{};

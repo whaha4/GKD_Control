@@ -1,0 +1,331 @@
+// Offline 5 ms pitch-controller exercise. No thread, CAN, serial or motor registration.
+// Build and run with bash tests/run_bubin_pitch.sh dynamics [trace.csv].
+//
+// This is a sensitivity check, not a physical calibration. The load curves,
+// actuator time constant and IMU delay are approximations. Nominal inertia and
+// friction roughly match the 20261219_161332 moving portions with no top contact.
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <memory>
+#include "gimbal/gimbal_temp.hpp"
+#include "robot_type_config.hpp"
+
+namespace {
+using G = Gimbal::GimbalT;
+using State = G::NeckState;
+constexpr double rad = 0.017453292519943295;
+constexpr double dt = .005;
+constexpr double top = -67.3;
+constexpr double head_at_top = 142.2;
+constexpr double low = Config::Bubin::neck_min_deg;
+constexpr double kd = 1.5;
+
+struct Load {
+    const char *name;
+    double nJ, hJ, coupling, nF, hF, gravity, tau, raw_tau;
+};
+constexpr Load cases[] = {
+    {"fit", .055, .007, -.005, .52, .10, 1., .020, .035},
+    {"delay", .115, .015, -.009, .95, .16, 1., .022, .060},
+    {"nominal", .110, .016, -.010, 1.00, .17, 1., .005, .040},
+    {"light",   .075, .011, -.005,  .65, .10, .90, .003, .025},
+    {"heavy",   .135, .021, -.013, 1.15, .20, 1.10, .009, .060},
+};
+
+void feedback(Hardware::DMMotor &m, double deg, double vel, double torque) {
+    can_frame f{};
+    f.can_id = m.can_info.master_id_;
+    f.len = 8;
+    f.data[0] = 0x10 | m.can_info.can_id_;
+    m.unpack(f);
+    m.data_ = {float(deg*rad),float(vel),float(torque)};
+}
+
+struct Rig {
+    G g{Config::gimbal_config};
+    Load L;
+    double n=low, h=head_at_top+low-top;  // degrees
+    double nv=0,hv=0,nt=0,ht=0,raw=0;     // rad/s, N m and degrees
+    double impact_v=-1, drop=0;           // first upper-stop speed (deg/s), then largest retreat (deg)
+    double stop=top;                      // shift only the physical stop, keep encoder offsets
+    double drag_nm=0, drag_center=0;
+    bool legacy=false;
+    const char *phase="initial";
+    std::FILE *trace;
+    double pitch() const { return n-top-(h-head_at_top); }
+    double nload() const {
+        return L.gravity*(-.67-1.10*std::cos(n*rad)-2.25*std::sin(n*rad));
+    }
+    double hload() const {
+        return L.gravity*(-1.05+.26*std::cos(n*rad)-.42*std::sin(n*rad));
+    }
+    explicit Rig(Load load, std::FILE *file) : L(load),trace(file) {
+        g.robot_set = std::make_shared<Robot::Robot_set>();
+        g.armed = true;
+        g.sample.has_quat = g.sample.has_gyro = true;
+        g.neck_cmd_deg = g.neck_target_deg = g.prev_neck_actual_deg = n;
+        g.head_cmd_deg = g.head_target_deg = h;
+        nt=nload();
+        ht=hload();
+    }
+
+    void tick(int sw, float stick=0, float stuck_pitch_deg=0) {
+        feedback(g.neck_motor,n,nv,nt);
+        feedback(g.head_motor,h,hv,ht);
+        feedback(g.yaw_motor,Config::Bubin::yaw_zero_deg,0,0);
+        g.sample.pitch = (stuck_pitch_deg ? stuck_pitch_deg : raw)*rad;
+        g.pitch_filt_valid = true;
+        g.pitch_filt_rad = (stuck_pitch_deg ? stuck_pitch_deg : pitch())*rad;
+        g.pitch_rate_deg_s = stuck_pitch_deg ? 0. : (nv-hv)/rad;
+        g.now_s += dt;
+        g.bubin_apply_controls(0,stick,0,0,S1_MIDDLE,sw,dt);
+        g.bubin_demo_tick(dt);
+        assert(!g.neck_motor.registered() && !g.head_motor.registered() && !g.yaw_motor.registered());
+        if (!g.armed) return;
+        const double nref=g.neck_mit_vel_rad_s, href=g.head_mit_vel_rad_s;
+        if (trace) std::fprintf(trace,"%s,%s,%.3f,%d,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f\n",
+            L.name,phase,g.now_s,int(g.neck_state),int(g.level_paused),n,g.neck_cmd_deg,nv/rad,
+            g.neck_plan_deg_s,nref/rad,nt,g.neck_tff_log,h,hv/rad,href/rad,ht,g.head_tff_log,
+            pitch(),raw,g.pitch_target.deg,g.neck_integral);
+
+        constexpr int sub=10;
+        constexpr double ds=dt/sub;
+        const double det=L.nJ*L.hJ-L.coupling*L.coupling;
+        for(int k=0;k<sub;++k) {
+            // Motor-local MIT damping and a first-order torque response.
+            nt += (g.neck_tff_log + kd*(nref-nv) - nt)*(ds/(ds+L.tau));
+            ht += (g.head_tff_log + kd*(href-hv) - ht)*(ds/(ds+std::min(.006, L.tau)));
+            // 可选局部阻力只用于下行末端灵敏度试验，未作实车摩擦标定。
+            const double drag = drag_nm == 0. ? 0. : drag_nm *
+                std::exp(-std::pow((n-drag_center)/.135,2)) *
+                (1. + std::exp(-std::pow(nv/.045,2))) * std::tanh(nv/.005);
+            const double tn=nt-nload()-L.nF*std::tanh(nv/.028) - (L.nJ<.06 ? .44*nv : 0.) - drag;
+            const double th=ht-hload()-L.hF*std::tanh(hv/.028);
+            nv += ds*(L.hJ*tn-L.coupling*th)/det;
+            hv += ds*(L.nJ*th-L.coupling*tn)/det;
+            n+=nv*ds/rad;
+            h+=hv*ds/rad;
+            if(n>=stop && nv>0) {
+                // Inelastic upper stop. Do not clamp bottom: measure overshoot.
+                if(impact_v<0) impact_v=nv/rad;
+                n=stop;
+                hv += L.coupling*nv/L.hJ;
+                nv=0;
+            }
+            if(impact_v>=0) drop=std::max(drop,stop-n);
+            raw += (pitch()-raw)*(ds/(ds+L.raw_tau));
+        }
+        assert(std::isfinite(n) && std::isfinite(h));
+    }
+
+    template<class Done>
+    bool run(const char *name,int sw,double timeout,Done done) {
+        phase=name;
+        const double start=g.now_s, n0=n;
+        impact_v=-1;
+        drop=0;
+        double approach_s=0,approach_sat_s=0,confirm_peak=-1;
+        double up_min=1e3,up_rebound=0,head_min=1e3,head_drop=0,down_min=1e3,rebound=0;
+        double min_n=n,max_v=0,min_v=0,max_p=0,max_gap=0,approach_v=-1,at_low=0,sat=0;
+        int pauses=0;
+        bool reached=false;
+        for(int j=0;g.armed && j<int(timeout/dt); ++j) {
+            const bool prev=g.level_paused;
+            const auto state=g.neck_state;
+            const double prev_n=n,prev_v=nv/rad,prev_head_ref=g.head_mit_vel_rad_s/rad;
+            tick(sw);
+            // 检查中途停顿和再起步，不把最终的接触确认、卸预紧和停稳算进去。
+            if(sw==S2_MIDDLE && prev_n>-74. && prev_n<-70.8) {
+                up_min=std::min(up_min,prev_v);
+                up_rebound=std::max(up_rebound,prev_v-up_min);
+                head_min=std::min(head_min,hv/rad);
+                head_drop=std::max(head_drop,prev_head_ref-g.head_mit_vel_rad_s/rad);
+            }
+            if(sw==S2_DOWN && prev_n<-132.1 && prev_n>-133.) {
+                down_min=std::min(down_min,-prev_v);
+                rebound=std::max(rebound,-prev_v-down_min);
+            }
+            if(g.neck_state==State::Approach) {
+                if(state!=State::Approach) approach_v=prev_v; // feedback used to enter this state
+                approach_s+=dt;
+                const double tff=std::abs(g.neck_tff_log);
+                if(tff>=4.99) approach_sat_s+=dt;
+                if(g.contact_since_s>=0) confirm_peak=std::max(confirm_peak,tff);
+            }
+            if(g.level_paused && !prev && g.neck_state!=State::Hold) ++pauses;
+            if(n<=low && prev_n>low) at_low=std::max(at_low,-nv/rad);
+            if(std::abs(g.neck_tff_log)>=4.99 && g.neck_state==State::Free) sat+=dt;
+            min_n=std::min(n,min_n);
+            min_v=std::min(nv/rad,min_v);
+            max_v=std::max(nv/rad,max_v);
+            max_p=std::max(std::abs(pitch()),max_p);
+            max_gap=std::max(std::abs(pitch()-raw),max_gap);
+            if(done()) { reached=true; break; }
+        }
+        std::printf("%s %-10s %-8s t=%.3f start=%.2f end=%.2f low=%.3f v=[%.1f,%.1f] approach=%.1f cross=%.1f pitch=%.2f gap=%.2f pauses=%d sat=%.3f",
+            L.name,name,!g.armed?"LOCK":reached?"done":"TIMEOUT",g.now_s-start,n0,n,min_n,min_v,max_v,
+            approach_v,at_low,max_p,max_gap,pauses,sat);
+        if(sw==S2_MIDDLE)
+            std::printf(" impact_deg_s=%.2f approach_s=%.3f approach_sat_s=%.3f confirm_peak_nm=%.3f drop_deg=%.4f",
+                impact_v,approach_s,approach_sat_s,confirm_peak,drop);
+        if(sw==S2_MIDDLE)
+            std::printf(" neck_min=%.2f head_min=%.2f head_ref_drop=%.2f up_rebound=%.2f",
+                        up_min,head_min,head_drop,up_rebound);
+        if(down_min<1e3) std::printf(" down_min=%.2f rebound=%.2f",down_min,rebound);
+        std::putchar('\n');
+        // Regression bounds for these five models only. Hardware guards are independent.
+        const double peak_limit = legacy ? 100. : 160.;
+        if (min_n < low - .001 || pauses != 0 || max_v > peak_limit || min_v < -peak_limit ||
+            max_p > 3. || approach_v > 18.) return false;
+        if (sw==S2_MIDDLE && (impact_v<=0. || impact_v>13. || approach_s>.88 ||
+            approach_sat_s>0. || confirm_peak<=0. || confirm_peak>3.5 || drop>.05)) return false;
+        if(sw==S2_MIDDLE && (up_min<4. || head_min<4. || head_drop>2. || up_min==1e3)) return false;
+        if(!legacy && sw==S2_MIDDLE && (up_min<10. || head_min<10. ||
+            up_rebound > (n0<-130. ? 6. : 9.))) return false;
+        if(sw==S2_DOWN && n<-133. && (down_min<3. || rebound>1. || down_min==1e3)) return false;
+        return reached && g.armed;
+    }
+    bool raise_to_stop(double angle) {
+        using namespace Config::Bubin;
+        stop=angle;
+        double at80=-1, contact=-1;
+        bool sampled=false;
+        for(int j=0; j<600 && g.armed && g.neck_state!=State::Hold; ++j) {
+            const double pos=n, speed=nv/rad;
+            const auto state=g.neck_state;
+            if(pos>=-80. && at80<0) at80=g.now_s;
+            tick(S2_MIDDLE);
+            // Only a baseline acquired before the contact window counts, never the fallback.
+            if(pos<contact_window_low_deg && g.neck_baseline_valid) sampled=true;
+            if(state==State::Free && g.neck_state==State::Approach &&
+               std::abs(speed)>neck_approach_entry_deg_s) return false;
+            if(g.level_paused || std::abs(pitch())>3.) return false;
+            if(impact_v>=0 && contact<0) contact=g.now_s;
+        }
+        std::printf("%s stop=%.2f from80=%.3f toB=%.3f impact=%.2f sampled=%d\n",
+                    L.name,stop,contact-at80,g.now_s-at80,impact_v,int(sampled));
+        return g.armed && g.neck_state==State::Hold && g.mode=='B' && sampled &&
+               at80>0 && contact>at80 && impact_v>0 && impact_v<=13. && drop<=.05 &&
+               g.now_s-contact>=contact_confirm_s && contact-at80<=.680 && g.now_s-at80<=1.;
+    }
+    bool lower_with_drag(double center, double torque) {
+        for(int j=0; j<1200 && g.armed && g.neck_state!=State::Hold; ++j) tick(S2_MIDDLE);
+        if (!g.armed || g.neck_state!=State::Hold) return false;
+        drag_center=center;
+        drag_nm=torque;
+        double slow=0., lowest=n, final_peak=0.;
+        for(int j=0; j<710 && g.armed; ++j) {
+            tick(S2_DOWN);
+            if (n < -132.1 && n > -133. && -nv/rad < 2.) slow+=dt;
+            if (n <= -133.) final_peak=std::max(final_peak,-nv/rad);
+            lowest=std::min(lowest,n);
+        }
+        std::printf("%s drag=%.2f at=%.2f slow=%.3f low=%.3f end_peak=%.2f\n",
+                    L.name,torque,center,slow,lowest,final_peak);
+        return g.armed && n<-133. && lowest>=low && slow<=.0301 && final_peak<8.;
+    }
+    bool encoder_limit(float stuck_pitch_deg) {
+        // At upper preload with a centered stick, both IMU angles report a fixed value.
+        n=top;
+        h=head_at_top;
+        g.neck_cmd_deg=g.prev_neck_actual_deg=g.contact_angle_deg=n;
+        g.head_cmd_deg=g.head_target_deg=h;
+        g.gravity_hold_nm=nt=nload();
+        ht=hload();
+        g.preload_nm=Config::Bubin::preload_torque_nm;
+        g.mode='B';
+        g.neck_state=State::Hold;
+        double peak=0;
+        for (int j=0; j<1400 && g.armed; ++j) {
+            tick(S2_MIDDLE,0,stuck_pitch_deg);
+            const double relative=Config::Bubin::encoder_rel_zero_deg+n-h;
+            peak=std::max(peak,std::abs(relative));
+            if (g.pitch_target.deg!=0.f || !std::isfinite(relative)) return false;
+        }
+        std::printf("%s stuck=%+.1f encoder_peak=%.3f armed=%d\n", L.name,stuck_pitch_deg,peak,int(g.armed));
+        return g.armed && peak > 18. && peak <= Config::Bubin::encoder_rel_limit_deg;
+    }
+    // Stress the remaining-travel calculation in the model only. These are not presets.
+    bool high_request() {
+        auto& t = g.robot_set->bubin_tune;
+        t.neck_speed_deg_s = t.neck_down_speed_deg_s = 200.f;
+        t.neck_accel_deg_s2 = 2500.f;
+        t.neck_down_accel_deg_s2 = 1900.f;
+        for(int i=0; i<1200 && g.armed && g.neck_state!=State::Hold; ++i) tick(S2_MIDDLE);
+        if(!g.armed || g.neck_state!=State::Hold || g.mode!='B') return false;
+        double lowest=n;
+        for(int i=0; i<1000 && g.armed; ++i) {
+            tick(S2_DOWN);
+            lowest=std::min(lowest,n);
+        }
+        std::printf("%s high request low=%.3f armed=%d\n",L.name,lowest,int(g.armed));
+        return g.armed && lowest>=low && n<low+1.1;
+    }
+    bool test() {
+        auto hold=[&]{return g.neck_state==State::Hold && g.mode=='B';};
+        if(!run("raise",S2_MIDDLE,6,hold))return false;
+        double at_bottom=-1;
+        if(!run("lower",S2_DOWN,6,[&]{
+            if(n>low+1.0 || std::abs(nv/rad)>3.) at_bottom=-1;
+            else if(at_bottom<0) at_bottom=g.now_s;
+            return at_bottom>=0 && g.now_s-at_bottom>.50;
+        }))return false;
+        if(!run("return",S2_MIDDLE,6,hold))return false;
+        if(!run("part_down",S2_DOWN,4,[&]{return n<-102.;}))return false;
+        const double before=n;
+        double min_after=before;
+        if(!run("reverse",S2_MIDDLE,6,[&]{min_after=std::min(min_after,n);return hold();}))return false;
+        std::printf("%s reversal travel %.2f deg\n",L.name,before-min_after);
+        // 旧档和新档换向开始时实速分别约为 85 和 120°/s。
+        if(before - min_after > (legacy ? 5. : 5.5))return false;
+        // Under upper preload, check both signs of a manual pitch request.
+        double peak=0;
+        phase="jog";
+        for(float input:{660.f,0.f,-660.f,0.f})
+            for(int k=0; k<160 && g.armed; ++k) {
+                tick(S2_MIDDLE,input);
+                peak=std::max(peak,std::abs(pitch()));
+            }
+        std::printf("%s manual pitch max=%.2f deg armed=%d\n",L.name,peak,int(g.armed));
+        return g.armed && peak > 13. && peak < 15.;
+    }
+};
+}
+int main(int argc,char **argv) {
+    auto *file=argc>1 ? std::fopen(argv[1],"w") : nullptr;
+    if(argc>1 && !file)return 2;
+    if(file)std::fputs("case,phase,time,state,paused,neck,cmd,v,plan,mit_vel,tau,tff,head,head_v,head_mit_vel,head_tau,head_tff,pitch,raw,target,integral\n",file);
+    bool ok=true;
+    for(const auto &l:cases) {
+        Rig r(l,file);
+        std::puts("default 300/400");
+        if(!r.test())ok=false;
+        std::puts("legacy 85/450 and 85/400");
+        Rig previous(l,nullptr);
+        previous.legacy=true;
+        auto& t=previous.g.robot_set->bubin_tune;
+        t.neck_speed_deg_s=t.neck_down_speed_deg_s=85.f;
+        t.neck_accel_deg_s2=450.f;
+        t.neck_down_accel_deg_s2=400.f;
+        if(!previous.test())ok=false;
+        // Nominal top, both ends of the recent contact range, and the original rig.
+        for(double angle:{-68.71,-68.,-67.8,top}) {
+            Rig rise(l,nullptr);
+            if(!rise.raise_to_stop(angle))ok=false;
+        }
+        for(double at:{-132.56,-132.8}) for(double drag:{.10,.20,.30}) {
+            Rig friction(l,nullptr);
+            if(!friction.lower_with_drag(at,drag))ok=false;
+        }
+        Rig stress(l,nullptr);
+        if(!stress.high_request())ok=false;
+        for(float reading : {-2.f,2.f,-10.f,10.f}) {
+            Rig fault(l,nullptr);
+            if (!fault.encoder_limit(reading)) ok=false;
+        }
+    }
+    if(file) std::fclose(file);
+    return ok?0:1;
+}

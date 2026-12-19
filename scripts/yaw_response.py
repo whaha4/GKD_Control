@@ -74,6 +74,12 @@ class ReleaseMonitor:
                 float(r[k]) for k in ("yaw_target_rate_deg_s", "yaw_world_target_deg",
                                       "yaw_error_deg", "yaw_rel_deg", "yaw_pos_kp", "yaw_ki",
                                       "yaw_damp_nm_s_per_rad", "ch1", "ch2", "ch3"))
+            if float(r.get("yc_enabled", 0)):
+                if not float(r["yc_active"]) or float(r["yc_phase"]) in (1, 2, 3):
+                    return self.reset("等待串级遥控转向，指定角度动作不计入松杆分析")
+                rate = float(r["yc_stick_deg_s"])
+                kp, ki, damp = (float(r[k]) for k in ("yaw_angle_kp", "yaw_rate_ki", "yaw_rate_kp"))
+                values = (*values, rate, kp, ki, damp)
             if not isfinite(t) or not all(map(isfinite, values)):
                 raise ValueError
             if float(r.get("ys_enabled", 0)) or float(r.get("bench", 0)):

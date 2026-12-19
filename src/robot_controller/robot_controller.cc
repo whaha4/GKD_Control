@@ -29,12 +29,15 @@ namespace Robot
         robot_set->wheel_bench.enabled = bench && std::string(bench) == "1";
         const char *yaw_test = std::getenv("GKD_YAW_TEST");
         if (yaw_test && *yaw_test) {
-            if (std::string(yaw_test) != "1" && std::string(yaw_test) != "follow") {
-                LOG_ERR("Invalid GKD_YAW_TEST, expected 1 or follow. Refusing startup.\n");
+            robot_set->yaw_sweep.local = std::string(yaw_test) == "local";
+            if (!robot_set->yaw_sweep.local && std::string(yaw_test) != "1" &&
+                std::string(yaw_test) != "follow" && std::string(yaw_test) != "fine") {
+                LOG_ERR("Invalid GKD_YAW_TEST, expected 1, follow, fine or local. Refusing startup.\n");
                 std::exit(EXIT_FAILURE);
             }
             robot_set->yaw_sweep.enabled = true;
-            robot_set->yaw_sweep.follow = std::string(yaw_test) == "follow";
+            robot_set->yaw_sweep.fine = robot_set->yaw_sweep.local || std::string(yaw_test) == "fine";
+            robot_set->yaw_sweep.follow = robot_set->yaw_sweep.fine || std::string(yaw_test) == "follow";
             robot_set->wheel_bench.enabled = false;
             LOG_INFO("GKD_YAW_TEST: follow=%d, translation and shooting inhibited, manual arming required\n",
                      static_cast<int>(robot_set->yaw_sweep.follow));
@@ -47,10 +50,12 @@ namespace Robot
         t.chassis_max_out = BubinCfg::chassis_current_limit;
         t.chassis_max_iout = BubinCfg::chassis_integral_limit;
         t.chassis_accel_mps2 = BubinCfg::accel_mps2;
-        t.chassis_max_wheel_mps = BubinCfg::max_wheel_mps;
+        t.chassis_max_wheel_mps = BubinCfg::follow_wheel_limit_mps;
         t.follow_kp = BubinCfg::follow_kp;
         t.follow_ki = BubinCfg::follow_ki;
         t.follow_kd = BubinCfg::follow_kd;
+        t.follow_rate_ff = BubinCfg::follow_rate_ff;
+        t.yaw_rate_ff = BubinCfg::yaw_rate_ff;
         t.follow_max_out = BubinCfg::follow_max_out;
         t.follow_max_iout = BubinCfg::follow_max_iout;
         t.head_pos_kp = BubinCfg::head_pos_kp;
@@ -66,10 +71,30 @@ namespace Robot
         t.neck_max_torque_nm = BubinCfg::neck_max_torque_nm;
         t.neck_speed_deg_s = BubinCfg::neck_speed_deg_s;
         t.neck_accel_deg_s2 = BubinCfg::neck_accel_deg_s2;
+        t.neck_down_speed_deg_s = BubinCfg::neck_down_speed_deg_s;
+        t.neck_down_accel_deg_s2 = BubinCfg::neck_down_accel_deg_s2;
+        t.neck_bottom_zone_deg = BubinCfg::neck_bottom_zone_deg;
+        t.neck_damp_nm_s_per_rad = BubinCfg::neck_damp_nm_s_per_rad;
+        t.neck_head_ff = BubinCfg::neck_head_ff;
+        t.neck_vel_ff = BubinCfg::neck_vel_ff;
+        t.neck_gravity_scale = BubinCfg::neck_gravity_scale;
+        t.neck_accel_ff = BubinCfg::neck_accel_ff;
+        t.neck_friction_ff = BubinCfg::neck_friction_ff;
+        t.head_vel_ff = BubinCfg::head_vel_ff;
+        t.head_gravity_scale = BubinCfg::head_gravity_scale;
+        t.head_accel_ff = BubinCfg::head_accel_ff;
+        t.head_friction_ff = BubinCfg::head_friction_ff;
+        t.head_trigger_ff = BubinCfg::head_trigger_ff;
+        t.head_neck_accel_ff = BubinCfg::head_neck_accel_ff;
         t.neck_hold_kp_nm_per_deg = BubinCfg::neck_hold_kp_nm_per_deg;
         t.neck_hold_trim_max_nm = BubinCfg::neck_hold_trim_max_nm;
         t.neck_default_gravity_nm = BubinCfg::neck_default_gravity_nm;
         t.yaw_pos_kp = BubinCfg::yaw_pos_kp;
+        t.yaw_angle_kp = BubinCfg::yaw_angle_kp;
+        t.yaw_rate_kp = BubinCfg::yaw_rate_kp;
+        t.yaw_rate_ki = BubinCfg::yaw_rate_ki;
+        t.yaw_rate_limit = BubinCfg::yaw_rate_limit;
+        t.yaw_tau_limit = BubinCfg::yaw_tau_limit;
         t.yaw_ki = BubinCfg::yaw_ki;
         t.yaw_max_torque_nm = BubinCfg::yaw_max_torque_nm;
         t.yaw_speed_deg_s = BubinCfg::yaw_speed_deg_s;
@@ -82,6 +107,23 @@ namespace Robot
         t.friction_speed_rad_s = BubinCfg::friction_speed_rad_s;
         t.friction_ready_ratio = BubinCfg::friction_ready_ratio;
         t.trigger_speed_rad_s = BubinCfg::trigger_speed_rad_s;
+        t.trigger_jam_speed_rad_s = BubinCfg::trigger_jam_speed_rad_s;
+        t.trigger_jam_torque_nm = BubinCfg::trigger_jam_torque_nm;
+        t.trigger_jam_detect_s = BubinCfg::trigger_jam_detect_s;
+        t.trigger_jam_back_speed_rad_s = BubinCfg::trigger_jam_back_speed_rad_s;
+        t.trigger_jam_back_time_s = BubinCfg::trigger_jam_back_time_s;
+        if (robot_set->yaw_sweep.fine) {
+            // The fixed local search window is qualified only for this baseline.
+            if (t.yaw_pos_kp != 20 || t.yaw_ki != 0 || t.yaw_damp_nm_s_per_rad != .7f ||
+                t.yaw_rate_ff != .6f || t.follow_kp != 1.6f || t.follow_ki != 0 ||
+                t.follow_kd != 10 || t.follow_rate_ff != 1.0f || t.yaw_accel_deg_s2 != 350 ||
+                t.yaw_speed_deg_s < 20) {
+                LOG_ERR("ID7 fine: unexpected baseline, refusing startup.\n");
+                std::exit(EXIT_FAILURE);
+            }
+            robot_set->yaw_sweep.search.base.read(t);
+            LOG_INFO("ID7 fine: supervised, 43 deg follow travel. Manual confirmation required.\n");
+        }
 #endif
     }
 
@@ -122,7 +164,8 @@ namespace Robot
         threads.emplace_back(&Chassis::Chassis::task, &chassis);
 #ifdef CONFIG_BUBIN
         // 在线调参/实时曲线 TCP 服务（默认 9001）
-        threads.emplace_back(&IO::ScopeServer::task, &scope_server, robot_set);
+        if (!robot_set->yaw_sweep.local)
+            threads.emplace_back(&IO::ScopeServer::task, &scope_server, robot_set);
 #endif
 #ifndef CONFIG_BUBIN
         threads.emplace_back(&Device::Dji_referee::task, &referee);

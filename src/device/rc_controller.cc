@@ -5,6 +5,9 @@
 #include <mutex>
 #include "io.hpp"
 #include "referee_runtime.hpp"
+#ifdef CONFIG_BUBIN
+#include "robot_type_config.hpp"
+#endif
 #include "serial_interface.hpp"
 #include "types.hpp"
 #include "utils.hpp"
@@ -29,7 +32,7 @@ namespace Device
 
     void Rc_Controller::unpack(const Types::ReceivePacket_RC_CTRL &pkg) {
 #ifdef CONFIG_BUBIN
-        // 新步兵：只把原始通道快照和有效性写入 Robot_set；
+        // 新步兵：记录每帧有效性和连续回中中断；
         // 武装/归位/模式/射击状态机由 GimbalT 的 CONFIG_BUBIN 分支统一处理。
         // 保持和 Python 版 Remote 相同的有效范围检查。
         const bool valid = pkg.ch0 >= -700 && pkg.ch0 <= 700 &&
@@ -44,15 +47,19 @@ namespace Device
                 std::chrono::steady_clock::now().time_since_epoch()).count());
         {
             std::lock_guard lock(robot_set->bubin_mtx);
-            robot_set->bubin_rc.ch0 = pkg.ch0;
-            robot_set->bubin_rc.ch1 = pkg.ch1;
-            robot_set->bubin_rc.ch2 = pkg.ch2;
-            robot_set->bubin_rc.ch3 = pkg.ch3;
-            robot_set->bubin_rc.ch4 = pkg.ch4;
-            robot_set->bubin_rc.s1 = pkg.s1;
-            robot_set->bubin_rc.s2 = pkg.s2;
-            robot_set->bubin_rc.rx_ms = now_ms;
-            robot_set->bubin_rc.valid = valid;
+            auto &rc = robot_set->bubin_rc;
+            // 间隔已超时的首帧不能掩盖掉线，即使底盘线程刚好错过了超时点。
+            const bool continuous = valid && rc.fresh(now_ms, Config::Bubin::rc_timeout_ms);
+            BubinSafety::drive_allowed(*robot_set, continuous, pkg.s2 != S2_UP);
+            rc.ch0 = pkg.ch0;
+            rc.ch1 = pkg.ch1;
+            rc.ch2 = pkg.ch2;
+            rc.ch3 = pkg.ch3;
+            rc.ch4 = pkg.ch4;
+            rc.s1 = pkg.s1;
+            rc.s2 = pkg.s2;
+            rc.stamp(now_ms, valid, pkg.s2 != S2_UP, Config::Bubin::rc_deadband,
+                     Config::Bubin::rc_timeout_ms);
         }
         update_time();
         return;

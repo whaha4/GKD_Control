@@ -4,8 +4,10 @@
 #include <string>
 
 #include "types.hpp"
+#include "bubin_safety.hpp"
 #include "chassis/wheel_bench.hpp"
 #include "gimbal/yaw_sweep.hpp"
+#include "gimbal/yaw_cascade.hpp"
 
 namespace Robot
 {
@@ -74,12 +76,7 @@ namespace Robot
         uint64_t referee_last_rx_ms = 0;
 
         /** CONFIG_BUBIN 新步兵整机共享状态 **/
-        struct Bubin_rc_snapshot {
-            int ch0 = 0, ch1 = 0, ch2 = 0, ch3 = 0, ch4 = 0;
-            int s1 = 0, s2 = 0;
-            uint64_t rx_ms = 0;
-            bool valid = false;
-        };
+        using Bubin_rc_snapshot = BubinSafety::RcSnapshot;
         Bubin_rc_snapshot bubin_rc{};
         std::mutex bubin_mtx;
         bool bubin_armed = false;
@@ -97,6 +94,7 @@ namespace Robot
         int16_t bubin_chassis_cur[4] = {};
         Chassis::WheelBench wheel_bench{};
         Gimbal::BubinYaw::Sweep yaw_sweep{};
+        Gimbal::BubinYaw::Cascade yaw_cascade{};
         int16_t wheel_feedback[4] = {}, wheel_rpm[4] = {};
         int wheel_temp[4] = {};
         float wheel_p[4] = {}, wheel_i[4] = {};
@@ -109,6 +107,8 @@ namespace Robot
         int bubin_trigger_status = 0;
         int bubin_trigger_temp_mos = 0;
         int bubin_trigger_temp_rot = 0;
+        int bubin_trigger_jam_state = 0;   // 0 正常前进，1 反转脱困，2 恢复等待
+        int bubin_trigger_jam_retries = 0; // 本轮射击连续脱困次数
 
         // GUI/实机在线调参参数（默认值在 Robot_ctrl 中按 config_bubin 初始化）
         struct Bubin_tune {
@@ -117,11 +117,12 @@ namespace Robot
             float chassis_max_out = 14000.0f;
             float chassis_max_iout = 2000.0f;
             float chassis_accel_mps2 = 2.5f;
-            float chassis_max_wheel_mps = 0.70f;
-            // 旧库 follow-gimbal：chassis_angle_pid (PidRad, 输入 gimbalT_1_yaw_reletive) >> Invert(follow_dir)
+            float chassis_max_wheel_mps = 0.85f;
+            // B-mode follow, with legacy I/D units at 2 ms.
             float follow_kp = 1.6f;
             float follow_ki = 0.0f;
             float follow_kd = 10.0f;
+            float follow_rate_ff = 1.0f;
             float follow_max_out = 6.0f;
             float follow_max_iout = 0.2f;
 
@@ -137,26 +138,49 @@ namespace Robot
             float neck_pos_kp = 50.0f;
             float neck_ki = 80.0f;
             float neck_max_torque_nm = 5.0f;
-            float neck_speed_deg_s = 60.0f;
-            float neck_accel_deg_s2 = 700.0f;
+            float neck_speed_deg_s = 300.0f;
+            float neck_accel_deg_s2 = 400.0f;
+            float neck_down_speed_deg_s = 300.0f;
+            float neck_down_accel_deg_s2 = 400.0f;
+            float neck_bottom_zone_deg = 20.0f;
+            float neck_damp_nm_s_per_rad = 0.0f;
+            float neck_head_ff = 1.0f;
+            float neck_vel_ff = 0.85f;
+            float neck_gravity_scale = 1.0f;
+            float neck_accel_ff = 0.025f;
+            float neck_friction_ff = 0.25f;
+            float head_vel_ff = 0.90f;
+            float head_gravity_scale = 1.0f;
+            float head_accel_ff = 0.002f;
+            float head_friction_ff = 0.05f;
+            float head_trigger_ff = 0.0f;
+            float head_neck_accel_ff = -0.003f;
             float neck_hold_kp_nm_per_deg = 0.5f;
             float neck_hold_trim_max_nm = 0.8f;
             float neck_default_gravity_nm = 2.45f;
 
             float yaw_pos_kp = 20.0f;
+            float yaw_angle_kp = 5.f, yaw_rate_kp = 1.5f, yaw_rate_ki = .6f;
+            float yaw_rate_limit = 360.f, yaw_tau_limit = 2.f;
             float yaw_ki = 0.0f;
             float yaw_max_torque_nm = 5.0f;
-            float yaw_speed_deg_s = 100.0f;
-            float yaw_accel_deg_s2 = 500.0f;
+            float yaw_speed_deg_s = 200.0f;
+            float yaw_accel_deg_s2 = 350.0f;
             float yaw_rel_kp = 12.0f;
             float yaw_rel_damp = 0.0f;
             float yaw_rel_limit_nm = 1.2f;
-            float yaw_damp_nm_s_per_rad = 0.5f;
+            float yaw_damp_nm_s_per_rad = 0.7f;
+            float yaw_rate_ff = 0.6f;
             float yaw_ch0_sign = -1.0f;
 
             float friction_speed_rad_s = 25.0f;
             float friction_ready_ratio = 0.95f;
             float trigger_speed_rad_s = 10.0f;
+            float trigger_jam_speed_rad_s = 1.0f;
+            float trigger_jam_torque_nm = 3.0f;
+            float trigger_jam_detect_s = 0.15f;
+            float trigger_jam_back_speed_rad_s = 4.0f;
+            float trigger_jam_back_time_s = 0.15f;
         };
         Bubin_tune bubin_tune{};
 
@@ -179,6 +203,10 @@ namespace Robot
         float bubin_head_target_deg = 0.0f;
         float bubin_head_cmd_deg = 0.0f;
         float bubin_head_torque = 0.0f;
+        float neck_plan_deg_s = 0.f, head_plan_deg_s = 0.f;
+        float neck_velocity_deg_s = 0.f, head_velocity_deg_s = 0.f;
+        float neck_tff_nm = 0.f, head_tff_nm = 0.f;
+        float neck_tau_est_nm = 0.f, head_tau_est_nm = 0.f;
         int bubin_head_status = 0;
         float bubin_yaw_actual_deg = 0.0f;
         float bubin_yaw_rel_deg = 0.0f;
@@ -208,6 +236,8 @@ namespace Robot
         bool bubin_level_paused = false;
         float bubin_follow_rel_deg = 0.0f;
         float bubin_follow_w_mps = 0.0f;
+        float follow_rotor_rad_s = 0, follow_ff_mps = 0;
+        float yaw_world_raw_deg_s = 0, yaw_rate_ff_nm = 0;
 
         void set_mode(Types::ROBOT_MODE set_mode) {
             this->last_mode = this->mode;

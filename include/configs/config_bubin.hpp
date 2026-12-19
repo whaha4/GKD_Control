@@ -6,6 +6,7 @@
 #include <tuple>
 #include <vector>
 
+#include "bubin_safety.hpp"
 #include "chassis/chassis_config.hpp"
 #include "device/dm_motor.hpp"
 #include "gimbal/gimbal_config.hpp"
@@ -25,14 +26,16 @@ namespace Config
 
         // ---- 遥控 ----
         inline constexpr int rc_deadband = 35;
-        inline constexpr float rc_timeout_s = 0.10f;
-        inline constexpr float neutral_hold_s = 0.40f;
+        inline constexpr uint64_t rc_timeout_ms = 100;
+        inline constexpr uint64_t neutral_hold_ms = 400;
         inline constexpr float gyro_calib_max_rad_s = 0.15f; // 零偏标定时跳过明显运动的采样
 
         // ---- 底盘 ----
         inline constexpr float chassis_rpm_to_mps =
             6.28318530718f * 0.075f / (60.0f * 19.0f);
-        inline constexpr float max_wheel_mps = 0.70f;
+        inline constexpr float max_wheel_mps = 0.70f;  // 平移及单轮台架
+        // 原地跟随约 270 (°/s)/(m/s)，200°/s 需约 0.74 m/s，留出纠偏余量。
+        inline constexpr float follow_wheel_limit_mps = 0.85f;
         inline constexpr float turn_mps = 0.50f;
         inline constexpr float accel_mps2 = 2.5f;
         inline constexpr float chassis_kp = 15000.0f;
@@ -43,11 +46,11 @@ namespace Config
         inline constexpr float yaw_rate_per_mps = 7.2f;
         inline constexpr float yaw_ch0_sign = -1.0f;
         inline constexpr float yaw_rc_speed_deg_s = 120.0f;
-        // 旧库 follow-gimbal 参数（config_infantry.hpp / chassis.cc）：
-        // chassis_angle_pid: PidRad(kp=2.0, ki=0, kd=10, max_out=6, max_iout=0.2) >> Invert(follow_dir=-1)
+        // B 模式：相对角跟随，I/D 沿用 2 ms 标称周期的参数单位。
         inline constexpr float follow_kp = 1.6f;
         inline constexpr float follow_ki = 0.0f;
         inline constexpr float follow_kd = 10.0f;
+        inline constexpr float follow_rate_ff = 1.0f; // 目标角速度前馈比例，1.0 按 270°/s 每 1 m/s 直接换算
         inline constexpr float follow_max_out = 6.0f;
         inline constexpr float follow_max_iout = 0.2f;
         inline constexpr uint32_t chassis_feedback_timeout_ms = 40;
@@ -58,12 +61,31 @@ namespace Config
         inline constexpr float imu_pitch_min_deg = -15.0f;
         inline constexpr float imu_pitch_max_deg = 15.0f;
         inline constexpr float pitch_level_tol_deg = 3.0f;
+        inline constexpr float pitch_settle_s = 0.20f;  // 持续回平后才卸预紧
+        inline constexpr float pitch_margin_deg = 1.0f; // 手动目标留出动态制动余量
+        inline constexpr float pitch_brake_zone_deg = 5.0f;
+        inline constexpr float head_lead_deg = 6.0f;    // 限制指令与编码器的偏差
+        inline constexpr float neck_approach_timeout_s = 4.0f;
+        inline constexpr float neck_stall_timeout_s = 0.8f;
+        static_assert(imu_pitch_min_deg + pitch_margin_deg < 0 &&
+                      imu_pitch_max_deg - pitch_margin_deg > 0);
         inline constexpr float head_enc_soft_min_deg = -360.0f;
         inline constexpr float head_enc_soft_max_deg = 360.0f;
+        // 近水平静止日志估算。相对俯仰 = 零差 + 颈角 - 头角，抬头为正。
+        // 与 IMU 世界角分开约束，启动时不按当前姿态重置零差。
+        inline constexpr float encoder_rel_zero_deg = 209.7f;
+        inline constexpr float encoder_rel_limit_deg = 20.0f;
+        inline constexpr float encoder_rel_margin_deg = 0.5f; // 给惯性和静差留量
+        inline constexpr float encoder_rel_brake_zone_deg = 5.0f;
+        static_assert(encoder_rel_margin_deg >= 0.f && encoder_rel_brake_zone_deg > 0.f &&
+                      encoder_rel_limit_deg - encoder_rel_margin_deg > encoder_rel_brake_zone_deg);
         inline constexpr float head_ki = 20.0f;
         inline constexpr float neck_ki = 80.0f;
-        inline constexpr float neck_speed_deg_s = 60.0f;
-        inline constexpr float neck_accel_deg_s2 = 700.0f;
+        inline constexpr float neck_speed_deg_s = 300.0f;
+        inline constexpr float neck_accel_deg_s2 = 400.0f;
+        inline constexpr float neck_down_speed_deg_s = 300.0f;
+        inline constexpr float neck_down_accel_deg_s2 = 400.0f;
+        inline constexpr float neck_damp_nm_s_per_rad = 0.0f; // 驱动器自身阻尼之外的软件阻尼
         inline constexpr float head_jog_speed_deg_s = 60.0f;
         inline constexpr float head_accel_deg_s2 = 800.0f;
         inline constexpr float head_damp_nm_s_per_rad = 0.5f; // 软件速度阻尼 N·m·s/rad
@@ -75,14 +97,38 @@ namespace Config
         // 抑制行驶加减速时 DM IMU 四元数姿态估计的加速度干扰。
         inline constexpr float pitch_comp_tau_s = 2.5f;
         inline constexpr float neck_head_ff = 1.0f;
+        // MIT 速度比例、重力比例、等效惯量 (kg·m²)、平滑摩擦力矩 (N·m)。
+        inline constexpr float neck_vel_ff = 0.85f;
+        inline constexpr float neck_gravity_scale = 1.0f;
+        inline constexpr float neck_accel_ff = 0.025f;
+        inline constexpr float neck_friction_ff = 0.25f;
+        inline constexpr float head_vel_ff = 0.90f;
+        inline constexpr float head_gravity_scale = 1.0f;
+        inline constexpr float head_accel_ff = 0.002f;
+        inline constexpr float head_friction_ff = 0.05f;
+        inline constexpr float head_trigger_ff = 0.0f; // 拨弹反作用力矩前馈系数（N·m/N·m，GUI 标定符号，默认关闭）
+        inline constexpr float head_neck_accel_ff = -0.003f;
         inline constexpr float pitch_sign = -1.0f;
         inline constexpr float key_hold_s = 0.15f;
 
-        inline constexpr float neck_slow_zone_deg = neck_max_deg - 8.0f;
+        inline constexpr float neck_slow_zone_deg = neck_max_deg - 4.0f;
+        inline constexpr float neck_bottom_zone_deg = 20.0f;
+        inline constexpr float neck_bottom_speed_deg_s = 5.f;
+        inline constexpr float neck_jerk_deg_s3 = 18000.f;
+        inline constexpr float neck_low_trip_deg = -137.f; // 正常行程内越界保护，启动恢复除外
         inline constexpr float contact_window_low_deg = neck_max_deg - 4.0f;
         inline constexpr float contact_window_high_deg = neck_max_deg + 3.0f;
         inline constexpr float neck_approach_target_deg = neck_max_deg + 20.0f;
-        inline constexpr float neck_approach_deg_s = 12.0f;
+        inline constexpr float neck_recovery_deg_s = 12.0f;  // 下限外恢复
+        inline constexpr float neck_approach_entry_deg_s = 18.0f; // 实测入段门槛
+        // 自由上行末速与接近段上限一致。实测入段门槛独立检查。
+        inline constexpr float neck_approach_deg_s = 18.0f;
+        inline constexpr float neck_probe_zone_deg = 1.0f;  // 标称顶位前的末次减速距离
+        inline constexpr float neck_probe_deg_s = 10.5f;    // 探触时的位置指令推进速度
+        static_assert(neck_probe_deg_s > 0.f && neck_probe_deg_s <= neck_approach_deg_s &&
+                      neck_approach_deg_s <= neck_approach_entry_deg_s &&
+                      neck_probe_zone_deg > 0.f && neck_probe_zone_deg <= neck_max_deg - neck_slow_zone_deg);
+        inline constexpr float contact_cap_margin_nm = 0.25f; // 顶位探触与确认限力，留出反馈余量
         inline constexpr float contact_vel_deg_s = 1.5f;
         inline constexpr float contact_torque_margin_nm = 0.5f;
         inline constexpr float contact_confirm_s = 0.25f;
@@ -99,30 +145,50 @@ namespace Config
 
         inline constexpr float yaw_zero_deg = -93.16f;
         // can0 ID7 DM4310. B 模式世界角跟踪；松杆后立即停止推进世界目标。
-        inline constexpr float yaw_speed_deg_s = 100.0f;
-        inline constexpr float yaw_accel_deg_s2 = 500.0f;
+        inline constexpr float yaw_speed_deg_s = 200.0f;
+        inline constexpr float yaw_accel_deg_s2 = 350.0f;
         inline constexpr float yaw_pos_kp = 20.0f;
+        // B 模式世界角 P → 世界角速度 PI → ID7 MIT 纯力矩。原世界角参数仅供旧整定模式。
+        inline constexpr float yaw_angle_kp = 5.f;  // (deg/s) / deg
+        inline constexpr float yaw_rate_kp = 1.5f;  // Nm / (rad/s)
+        inline constexpr float yaw_rate_ki = .6f;   // Nm / rad
+        inline constexpr float yaw_rate_limit = 360.f; // B 模式世界角速度指令上限，deg/s
+        inline constexpr float yaw_tau_limit = 2.f; // Nm
         inline constexpr float yaw_ki = 0.0f;
         inline constexpr float yaw_max_torque_nm = 5.0f;
-        inline constexpr float yaw_damp_nm_s_per_rad = 0.5f;
+        inline constexpr float yaw_damp_nm_s_per_rad = 0.7f;
+        inline constexpr float yaw_rate_ff = 0.6f;
         // A 模式和归位。编码器环不积分，默认只使用电机内部的 MIT 阻尼。
         inline constexpr float yaw_home_speed_deg_s = 30.0f;
+        inline constexpr float yaw_home_tolerance_deg = 0.60f; // 仅判断 ID7 归零完成，不移动机械零点
         inline constexpr float yaw_rel_kp = 12.0f;
         inline constexpr float yaw_rel_damp = 0.0f;
         inline constexpr float yaw_rel_limit_nm = 1.2f;
         inline constexpr float yaw_motor_kd = 1.5f;
 
         // ---- 安全 ----
-        inline constexpr float torque_limit_nm = 30.0f;
-        inline constexpr float vel_limit_deg_s = 150.0f;
-        inline constexpr float yaw_vel_limit_deg_s = 220.0f;
+        // 反馈力矩含 MIT 阻尼。独立于在线可调的前馈限幅，达到阈值立即锁定。
+        inline constexpr float neck_feedback_limit_nm = 10.0f;
+        inline constexpr float head_feedback_limit_nm = 9.5f;
+        inline constexpr float yaw_feedback_limit_nm = 9.5f;
+        static_assert(BubinSafety::valid_limit(neck_feedback_limit_nm, Hardware::DMProtocol::kDM4340.tmax));
+        static_assert(BubinSafety::valid_limit(head_feedback_limit_nm, Hardware::DMProtocol::kDM4310.tmax));
+        static_assert(BubinSafety::valid_limit(yaw_feedback_limit_nm, Hardware::DMProtocol::kDM4310.tmax));
+        inline constexpr float vel_limit_deg_s = 360.0f; // 颈部与头部 Pitch 的实测超速锁机阈值
+        // ID7 编码器相对底盘。只有 B 模式高速松杆、反向回正时才有短时余量。
+        inline constexpr float yaw_vel_limit_deg_s = 220.f;
+        inline constexpr float yaw_release_trip_deg_s = 300.f;
+        inline constexpr float follow_release_mps = .35f; // 只约束松杆后的底盘自转需求
+        static_assert(yaw_vel_limit_deg_s < yaw_release_trip_deg_s &&
+                      yaw_release_trip_deg_s < Hardware::DMProtocol::kDM4310.vmax * 57.29578f);
+        static_assert(follow_release_mps > 0 && follow_release_mps < follow_wheel_limit_mps);
         inline constexpr int temp_limit_c = 80;
         inline constexpr float feedback_timeout_s = 0.15f;
         inline constexpr float imu_timeout_s = 0.20f;
         inline constexpr float enable_timeout_s = 0.50f;
         inline constexpr float control_period_s = 0.005f;
         inline constexpr float show_period_s = 0.50f;
-        inline constexpr float log_period_s = 0.10f;
+        inline constexpr float log_period_s = 0.010f;
         inline constexpr uint16_t scope_port = 9001;
 
         // ---- 射击 ----
@@ -144,6 +210,15 @@ namespace Config
         inline constexpr float trigger_guard_torque = 11.0f;
         inline constexpr float trigger_timeout_s = 0.10f;
         inline constexpr float trigger_enable_timeout_s = 0.50f;
+        // 拨弹卡弹检测与反转脱困：前进时速度长时间很低而力矩偏高，反转一小段再恢复。
+        inline constexpr float trigger_jam_speed_rad_s = 1.0f;      // |速度|低于此值视为堵转
+        inline constexpr float trigger_jam_torque_nm = 3.0f;        // |力矩|高于此值视为受阻
+        inline constexpr float trigger_jam_detect_s = 0.15f;        // 受阻持续多久判定卡弹
+        inline constexpr float trigger_jam_back_speed_rad_s = 4.0f; // 脱困反转速度（rad/s）
+        inline constexpr float trigger_jam_back_time_s = 0.15f;     // 脱困反转时长（s），约 0.6 rad
+        inline constexpr float trigger_jam_cooldown_s = 0.10f;      // 反转后恢复前进、暂不判卡的窗口
+        inline constexpr float trigger_jam_clear_s = 0.30f;         // 正常转动多久清零重试计数
+        inline constexpr int trigger_jam_max_retries = 3;           // 连续脱困次数上限
     }  // namespace Bubin
 
     using GimbalType = Gimbal::GimbalT;
