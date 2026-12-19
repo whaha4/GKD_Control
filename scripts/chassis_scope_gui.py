@@ -8,11 +8,14 @@ import threading
 import time
 import tkinter as tk
 from collections import deque
+from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from chassis_scope import DEFAULTS, DM_MODULES, PARAMS, TRACES, WHEELS, Demo, Protocol, Response, number
 from chassis_plot import DARK, Plot
 from yaw_response import ReleaseMonitor
+from yaw_link import YawLink, STOP_TEXT, read_batch
+from yaw_fine import FineHistory, FineWindow, stage
 
 BG, WHITE, INK, MUTED = "#eef2f7", "#ffffff", "#13253e", "#556980"
 TEAL, PALE, RED = "#007f77", "#dff6f2", "#c73d4c"
@@ -74,10 +77,14 @@ class Scope:
         self.sock = self.pending = self.sim = None
         self.running = self.until = self.keep = self.last_rx = self.last_draw = 0
         self.started = False
-        self.sweeping = False
-        self.sweep_keep = 0
+        self.sweeping = self.sweep_ack = False
+        self.fine = FineHistory()
+        self.fine_window = self.fine_source = None
+        self.yaw_link = None
         self.sweep_confirm_by = None
         self.sweep_trip = ""
+        self.first_sweep_lock = ""
+        self.s2_wait_start = None
         self.release_monitor = ReleaseMonitor()
         self.build_header(host, port)
         self.status = label(root, "", 13, MUTED, anchor="w")
@@ -93,7 +100,7 @@ class Scope:
         self.build_analysis(area)
         self.build_chart(area)
         self.demo()
-        root.bind("<Escape>", lambda e: self.stop())
+        root.bind("<Escape>", lambda e: self.stop("ESC"))
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.loop()
 
@@ -231,6 +238,17 @@ class Scope:
         self.dm_entries = {}
         meta = DM_MODULES[key]
         parent = self.dm_param_box
+        self.dm_param_rows = {}
+        if key in ("neck", "head"):
+            tabs = ttk.Notebook(parent)
+            tabs.pack(fill="x")
+            motion = box(tabs)
+            tabs.add(motion, text="升降与联动" if key == "neck" else "位置与回平")
+            if key == "neck":
+                hold = box(tabs)
+                tabs.add(hold, text="位置与保持")
+            feedforward = box(tabs)
+            tabs.add(feedforward, text="运动前馈")
         if key == "yaw":
             tabs = ttk.Notebook(parent)
             tabs.pack(fill="x")
@@ -247,7 +265,8 @@ class Scope:
             self.release_result.pack(anchor="w", pady=7)
             label(pages[4], "回稳要求世界角误差保持在 ±0.5° 内。\n请在相似行程和速度下比较。", 12,
                   MUTED, justify="left").pack(anchor="w")
-            label(panel, "ID7  ·  ±3°  /  9 组  /  约 54 秒", 14, TEAL, True).pack(anchor="w", pady=5)
+            self.sweep_header = label(panel, "", 14, TEAL, True)
+            self.sweep_header.pack(anchor="w", pady=3)
             self.sweep_state = label(panel, "", 14, bold=True, wraplength=244, justify="left", anchor="w")
             self.sweep_state.pack(fill="x", pady=(0, 6))
             self.sweep_rc = label(panel, "", 12, MUTED, justify="left", anchor="w")
@@ -257,16 +276,29 @@ class Scope:
             self.sweep_begin.pack(fill="x", pady=3)
             self.sweep_end = button(panel, "终止整定  Esc", self.stop_sweep, RED, WHITE)
             self.sweep_end.pack(fill="x", pady=3)
-            label(panel, "中止将锁定整机。支撑云台，备好断电。", 12, RED).pack(anchor="w", pady=3)
+            button(panel, "精调排名与速度对比", self.open_fine).pack(fill="x", pady=2)
+            label(panel, "中止锁定整机。支撑云台，备好断电。", 12, RED).pack(anchor="w", pady=2)
         for name, (text, default, low, high) in meta["params"].items():
             if key == "yaw":
                 parent = pages[2 if name.startswith("follow_") else 1 if name.startswith("yaw_rel_") else 0]
+            elif key in ("neck", "head"):
+                if name.endswith(("_vel_ff", "_gravity_scale", "_accel_ff", "_friction_ff")):
+                    parent = feedforward
+                elif key == "neck" and (name in ("neck_pos_kp", "neck_ki", "neck_max_torque_nm",
+                                                 "neck_default_gravity_nm") or name.startswith("neck_hold_")):
+                    parent = hold
+                else:
+                    parent = motion
             row = box(parent)
             row.pack(fill="x", pady=2)
-            label(row, text, 13, MUTED).pack(side="left")
-            entry = field(row, "", 12)
+            self.dm_param_rows[name] = label(row, text, 13, MUTED)
+            self.dm_param_rows[name].pack(side="left")
+            entry = field(row, "", 10 if key in ("neck", "head") else 12)
             entry.pack(side="right", ipady=2)
             self.dm_entries[name] = entry
+        if key in ("neck", "head"):
+            label(feedforward, "MIT 速度比例控制下发的目标速度。\n估算总力矩包含驱动器的速度反馈。",
+                  12, MUTED, justify="left").pack(anchor="w", pady=(7, 2))
         self.fill_dm_params()
 
     def fill_dm_params(self):
@@ -274,6 +306,11 @@ class Scope:
             return
         meta = DM_MODULES[self.module]
         values = self.wire.all_params if self.wire.all_params else {}
+        if self.module == "neck":
+            shared = self.sock and values and "neck_down_speed_deg_s" not in values
+            for key in ("neck_speed_deg_s", "neck_accel_deg_s2"):
+                title = meta["params"][key][0]
+                self.dm_param_rows[key].configure(text=title.replace("抬升", "升降") if shared else title)
         for name, entry in self.dm_entries.items():
             _, default, _, _ = meta["params"][name]
             entry.configure(state="normal")
@@ -295,7 +332,9 @@ class Scope:
         self.module_ready = True
         self.analysis_title.configure(text="响应分析" if key == "chassis" else "信号读数")
         self.analysis_hint.configure(text=self.chassis_hint if key == "chassis" else
-            "ID7   /   指令力矩为 MIT 前馈项   /   速度取电机反馈" if key == "yaw" else "")
+            "ID7   /   指令力矩为 MIT 前馈项   /   速度取电机反馈" if key == "yaw" else
+            "实线为反馈，虚线为目标或估算值  ·  目标速度取升降规划" if key == "neck" else
+            "实线为反馈，虚线为目标或估算值  ·  目标速度取指令角变化率" if key == "head" else "")
         self._style_module_buttons()
         if key == "chassis":
             self.dm_panel.pack_forget()
@@ -358,6 +397,8 @@ class Scope:
         self.window.pack(side="right", padx=4, ipady=3)
         self.plot = Plot(panel)
         self.plot.pack(fill="both", expand=True, padx=14, side="top")
+        self.s2_banner = tk.Label(self.plot, font=font(20, True), bg="#ffe4a3", fg="#622c00",
+                                  justify="center", wraplength=640, padx=8, pady=10)
         self.legend = box(panel)
         self.legend.pack(side="bottom", fill="x", padx=14, pady=8, before=self.plot)
         self.toggles, self.readings = {}, {}
@@ -457,6 +498,8 @@ class Scope:
         self.sim = None
         self.running = 0
         self.sweep_trip = ""
+        self.first_sweep_lock = ""
+        self.s2_wait_start = None
         self.sweep_confirm_by = None
         self.clear()
         self.params = {}
@@ -482,15 +525,38 @@ class Scope:
                 pending.put(exc)
         threading.Thread(target=connect, daemon=True).start()
 
-    def disconnect(self, msg, error=False):
-        if self.sock:
+    stop_log = Path(__file__).resolve().parents[1] / "build" / "yaw_stop.log"
+
+    def save_yaw_stop(self):
+        # Disk I/O happens on Tk only after keepalives have stopped.
+        event = self.yaw_link.take_event() if self.yaw_link else None
+        if not event:
+            return
+        stamp, remote, rx, ui, timing, reason, text = event
+        when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stamp))
+        try:
+            self.stop_log.parent.mkdir(parents=True, exist_ok=True)
+            with self.stop_log.open("a", encoding="utf-8") as out:
+                out.write(f"{when}  {reason} {text}  t={remote:.4f}  "
+                          f"rx_gap_ms={rx*1000:.0f}  ui_gap_ms={ui*1000:.0f}  {timing}\n")
+        except OSError as exc:
+            self.log(f"无法写入中止记录  {exc}", True)
+
+    def disconnect(self, msg, error=False, reason="DISCONNECT"):
+        if self.yaw_link:
+            self.yaw_link.close(reason)
+            self.save_yaw_stop()
+            self.yaw_link = None
+        elif self.sock:
             if self.running or self.sweeping:
                 try:
                     self.sock.sendall(b"YSTOP\n" if self.sweeping else b"WSTOP\n")
                 except OSError:
                     pass
             self.sock.close()
-        self.sweeping = False
+        if self.sweeping and self.rows and self.rows[-1].get("ys_fine"):
+            self.fine.status = "连接中断，请检查实车停止状态"
+        self.sweeping = self.sweep_ack = False
         self.sock = self.pending = None
         self.running = 0
         self.badge.configure(text="●  未连接", fg="#ffcd82")
@@ -501,11 +567,25 @@ class Scope:
     def send(self, line):
         if self.sock:
             try:
-                self.sock.sendall((line+"\n").encode("ascii"))
+                if self.yaw_link:
+                    self.yaw_link.send(line)
+                else:
+                    self.sock.sendall((line+"\n").encode("ascii"))
                 return True
             except OSError as exc:
                 self.disconnect(f"发送失败，已断开连接  {exc}", True)
         return False
+
+    def batches(self):
+        if self.yaw_link:
+            yield from self.yaw_link.drain()
+            return
+        for _ in range(4):
+            try:
+                self.rx, batch = read_batch(self.sock, self.wire, self.rx)
+            except BlockingIOError:
+                return
+            yield batch
 
     def receive(self, now):
         if self.pending:
@@ -521,21 +601,8 @@ class Scope:
         if not self.sock:
             return
         try:
-            for _ in range(4):
-                try:
-                    chunk = self.sock.recv(65536)
-                except BlockingIOError:
-                    break
-                if not chunk:
-                    raise OSError("车端关闭连接")
-                self.rx += chunk
-                lines = self.rx.split(b"\n")
-                self.rx = lines.pop()
-                if len(self.rx) > 16384:
-                    raise ValueError("异常数据长度")
-                for raw in lines:
-                    line = raw.decode("utf8").strip()
-                    d = self.wire.parse(line)
+            for received, batch in self.batches():
+                for line, d in batch:
                     if d:
                         if not self.rows:
                             self.badge.configure(text="●  实车在线", fg="#39e4c3")
@@ -545,17 +612,38 @@ class Scope:
                         if (d.get("rearm_blocked") and not (d.get("ys_enabled") and d.get("ys_phase") == 0)
                                 and (not self.rows or not self.rows[-1].get("rearm_blocked"))):
                             self.log("保护锁定  ·  " + (d.get("last_lock_reason") or "请检查 NUC 日志"), True)
+                        if d.get("ys_phase") == 1 and d.get("s2") == 1 and d.get("rc_ok"):
+                            if self.s2_wait_start is None:
+                                self.s2_wait_start = d["t"]
+                        elif d.get("ys_phase") != 4:
+                            self.s2_wait_start = None
+                        if d.get("ys_enabled"):
+                            d.setdefault("gui_stop_reason", "")
                         if d.get("ys_phase") == 4 and not self.sweep_trip:
+                            self.first_sweep_lock = d.get("last_lock_reason") or "整定锁定"
+                            if d.get("gui_stop_reason") and not d.get("ys_stop_detail"):
+                                self.first_sweep_lock += " · 本机记录：" + d["gui_stop_reason"]
+                            if ("等待确认超时" in self.first_sweep_lock and self.s2_wait_start is not None
+                                    and d["t"] - self.s2_wait_start >= 9.7):
+                                self.first_sweep_lock = "确认超时 · 10 秒内未收到 S2 中位"
                             self.sweep_trip = (self.trip_snapshot(d) if self.rows and
                                                self.rows[-1].get("ys_phase") in (1, 2) else "请查看 NUC 日志")
                         self.push(d)
-                        self.last_rx = now
+                        if self.sweep_ack and d.get("ys_fine") and (self.sweeping or
+                                (d.get("ys_phase") == 4 and len(self.fine.results) < 20)):
+                            if d.get("ys_phase") == 4:
+                                self.fine.push(dict(d, last_lock_reason=self.first_sweep_lock))
+                            else:
+                                self.fine.push(d)
+                        self.last_rx = received
                         if self.sweeping and d.get("ys_phase") in (3, 4) and self.sweep_ack:
                             self.sweeping = False
-                            if d["ys_phase"] == 3:
+                            if d["ys_phase"] == 3 and d.get("ys_fine"):
+                                self.log(self.fine.status)
+                            elif d["ys_phase"] == 3:
                                 self.log(f"9 组完成 · 建议 Kp {d['ys_kp']:g}，阻尼 {d['ys_damp']:g} · 已恢复原参数")
                             else:
-                                self.log("整定已中止 · " + (d.get("last_lock_reason") or "请核对车端状态"), True)
+                                self.log("整定已中止 · " + self.first_sweep_lock + "。检查现场后重启专用程序。", True)
                         if self.running:
                             if d.get("wheel_index", -1) == self.wheel:
                                 self.started = True
@@ -567,14 +655,21 @@ class Scope:
                         self.fill_params()
                         if self.rows:
                             self.log("已从车端读回当前参数")
-                    elif line in ("OK YSTART", "OK YFSTART") and self.sweeping:
+                    elif line in ("OK YSTART", "OK YFSTART", "OK YFINE") and self.sweeping:
                         self.sweep_ack = True
                         self.log("等待现场确认 · 10 秒内将 S2 从上位拨到中位，随后保持不动")
                     elif line == "OK YSTOP":
                         self.log("已收到中止请求回执，请核对锁定状态和实际转速", True)
+                    elif line == "ERR yaw inactive" and self.sweeping and self.sweep_ack:
+                        # The last keepalive may cross the final trial boundary.
+                        # Only the NUC's done/aborted frame can declare the outcome.
+                        self.log("正在核对车端结束状态")
                     elif line.startswith("ERR "):
+                        if line == "ERR stale yaw telemetry":
+                            line = "遥测时间戳过期或无效，请检查网络延迟"
                         if self.sweeping:
-                            self.stop_sweep()
+                            self.sweeping = False
+                            self.fine.status = "车端拒绝指令 · " + line
                         if self.running:
                             self.stop()
                         self.log(f"车端拒绝指令  {line}", True)
@@ -582,12 +677,12 @@ class Scope:
                         self.log(f"车端已确认  {line}，请核对实际转速")
             if now-self.last_rx > (0.5 if self.rows or self.running else 3):
                 raise OSError("遥测超时")
-            if self.sweeping:
-                if now-self.last_rx > .15 or not self.rows or now > self.sweep_deadline:
-                    self.stop_sweep()
-                elif now >= self.sweep_keep:
-                    self.send(f"YKEEP {self.rows[-1]['t']:.4f}")
-                    self.sweep_keep = now + .06
+            self.save_yaw_stop()
+            if (self.sweeping and self.yaw_link and self.yaw_link.reason
+                    and self.yaw_link.reason != "LOCK"):
+                self.sweeping = False
+                self.fine.status = "已请求停止 · " + STOP_TEXT[self.yaw_link.reason]
+                self.log(self.fine.status + "，请核对车端锁定状态", True)
             if self.running and now >= self.keep:
                 if now >= self.until or now-self.last_rx > 0.16:
                     self.stop()
@@ -710,36 +805,96 @@ class Scope:
         self.keep = time.monotonic()+0.08
         self.log(f"{WHEELS[self.wheel]}  ·  请求 {speed:+.3f} m/s，持续 {duration:g} s。Esc 停止，暂停波形不停止电机。")
 
+    def open_fine(self):
+        if self.fine_window is None:
+            self.fine_window = FineWindow(self)
+        self.fine_window.win.deiconify()
+        self.fine_window.win.lift()
+        self.fine_window.refresh(time.monotonic())
+
+    def can_fill_fine(self):
+        if not (self.module == "yaw" and self.fine.recommendation and self.sock and
+                self.rows and not self.sweeping and time.monotonic()-self.last_rx < .15):
+            return False
+        d = self.rows[-1]
+        try:
+            peer = self.sock.getpeername()
+        except OSError:
+            return False
+        return (peer == self.fine_source and d.get("ys_enabled") == 0 and
+                d.get("bench") == 0 and d.get("armed") == 0 and not d.get("drive") and
+                not d.get("fault") and all(k in self.wire.all_params for k in self.fine.recommendation))
+
+    def fill_recommendation(self):
+        if not self.can_fill_fine():
+            return
+        self.fill_dm_params()
+        for k, v in self.fine.recommendation.items():
+            set_text(self.dm_entries[k], f"{v:g}")
+        self.dm_param_box.winfo_children()[0].select(0)
+        self.fine_window.win.withdraw()
+        self.log("已填入复测推荐值，尚未发送。保持未使能，核对后点击应用参数。")
+
     def start_sweep(self):
         if self.sweeping or not self.sock or self.sim or self.running or self.module != "yaw":
             return
         follow = bool(self.rows and self.rows[-1].get("ys_follow"))
+        fine = bool(self.rows and self.rows[-1].get("ys_fine"))
         warning = ("联动模式会驱动四个车轮，底盘将跟随旋转！确认在限定旋转、限制平移的安全测试场地，"
                    if follow else "单轴模式，确认已固定车架，")
+        if fine:
+            warning = ("精调约 148 秒。先走 3° 往返，再进行 20 组 43° 往返，目标 20°/s。"
+                       "四轮接地跟随，实际行程可能超出目标。确认旋转空间和线缆余量，限制平移，")
+        peer = self.sock
         if not messagebox.askokcancel("ID7 整定", warning + "支撑云台防失能下落，"
-                "隔离发射机构和人员，备好物理断电。\n\n确认后有 10 秒。只拨 S2 三档开关，上位 → 中位。"
-                "\n双手松开两根摇杆，运动由程序自动完成。\n动摇杆会触发锁定。运行中拨 S2 至上位或按 Esc 可中止。", default="cancel"):
+                "隔离发射机构和人员，备好物理断电。\n\n点确定后仍需遥控确认。看到黄色倒计时后，"
+                "10 秒内再次把 S2 从上位拨到中位，拨到中位就会开始运动。"
+                "\n双手松开两根摇杆，运动由程序自动完成。\n动摇杆会触发锁定。运行中拨 S2 至上位或按 Esc 可中止。"
+                + ("关闭排名窗口也会中止精调。" if fine else ""), default="cancel"):
             return
         now = time.monotonic()
+        # Native Windows dialogs may have blocked Tk's receive callbacks.
+        # Drain pending frames once; the NUC still validates its own timestamp.
+        if self.sock is peer and now - self.last_rx >= .12:
+            self.receive(now)
         live = self.rows[-1] if self.rows else {}
-        if not (self.sock and live.get("ys_enabled") and live.get("ys_ready") and
+        if not (self.sock and self.sock is peer and live.get("ys_enabled") and live.get("ys_ready") and
+                bool(live.get("ys_fine")) == fine and
                 bool(live.get("ys_follow")) == follow and now-self.last_rx < .12):
             self.log("台架未就绪或遥测过期，未启动", True)
             return
         if self.snapshot:
             self.pause()
-        op = "YFSTART" if follow else "YSTART"
-        if self.send(f"{op} {live['t']:.4f}"):
+        op = "YFINE" if fine else "YFSTART" if follow else "YSTART"
+        if fine:
+            self.fine = FineHistory()
+            self.fine_source = self.sock.getpeername()
+        self.save_yaw_stop()
+        self.sweep_deadline = now + (164 if fine else 68)
+        try:
+            if not self.yaw_link:
+                self.yaw_link = YawLink(self.sock, self.wire, self.rx)
+                self.rx = b""
+            self.yaw_link.begin(op, live, self.last_rx, self.sweep_deadline)
+        except OSError as exc:
+            self.disconnect(f"整定通信失败  {exc}", True)
+        except ValueError as exc:
+            self.log(str(exc), True)
+        else:
             self.sweeping, self.sweep_ack = True, False
             self.sweep_confirm_by = now + 10
             self.sweep_trip = ""
-            self.sweep_keep, self.sweep_deadline = now + .06, now + 68
+            self.first_sweep_lock = ""
+            self.s2_wait_start = None
             self.log("已请求整定，等待车端确认")
 
-    def stop_sweep(self):
+    def stop_sweep(self, reason="BUTTON"):
         self.sweeping = False
-        if self.send("YSTOP"):
-            self.log("已请求终止整定，请核对锁定状态", True)
+        if self.send("YSTOP " + reason if self.yaw_link else "YSTOP"):
+            msg = "已请求停止 · " + STOP_TEXT[reason] + "，请核对车端锁定状态"
+            if self.rows and self.rows[-1].get("ys_fine"):
+                self.fine.status = msg
+            self.log(msg, True)
 
     @staticmethod
     def trip_snapshot(live):
@@ -748,6 +903,19 @@ class Scope:
         i = max(range(4), key=lambda n: abs(channels[n]))
         return (f"锁定帧 S2 {positions.get(live.get('s2'), '?')}位 · "
                 f"ch{i} {channels[i]:+.0f}" + (" 超出 ±35" if abs(channels[i]) > 35 else ""))
+
+    def confirmation_prompt(self, now):
+        live = self.rows[-1] if self.rows else {}
+        if not (self.sock and live.get("ys_enabled") and live.get("ys_phase") == 1):
+            return ""
+        left = (self.sweep_confirm_by or 0) - now
+        if not (self.sweeping and self.sweep_ack and left > 0 and now - self.last_rx < .15
+                and live.get("rc_ok") and live.get("s1") == 3 and live.get("s2") == 1
+                and all(abs(live.get(f"ch{i}", 0)) <= 35 for i in range(4))):
+            return "正在核对车端状态，请勿拨动开关"
+        return (f"等待遥控确认   ·   约剩 {left:.1f} 秒\n"
+                "确认安全后，只拨 S2 上位 → 中位，即将运动\n"
+                "保持 S1 中位、摇杆居中。按 Esc 可中止")
 
     def sweep_display(self, live):
         phase = live.get("ys_phase")
@@ -765,20 +933,26 @@ class Scope:
         self.sweep_end.configure(state="normal" if self.sock and
                                  (self.sweeping or phase in (1, 2)) else "disabled")
         follow = self.sock and live.get("ys_follow")
+        fine = self.sock and live.get("ys_fine")
+        self.sweep_header.configure(text="精调 · 43° 往返 / 20 组 / 约 148 秒" if fine else
+                                   "ID7  ·  ±3°  /  9 组  /  约 54 秒" if online else "ID7  ·  等待专用模式")
         self.sweep_begin.configure(state="normal" if ready else "disabled",
-                                   text="联动整定 · 底盘会转" if follow else "开始单轴整定")
+                                   text="开始精调 · 底盘会转" if fine else "联动整定 · 底盘会转" if follow else "开始单轴整定")
         if not self.sock:
             msg = "请先启动车端程序，再点「连接实车」。"
         elif not live:
             msg = "正在等待车端数据…"
         elif not online:
-            msg = "未进入专用整定模式，请检查 NUC 启动命令。"
+            msg = "普通驾驶模式。精调需在 NUC 启动时指定 GKD_YAW_TEST=fine。"
         elif phase == 1:
-            remaining = max(0, self.sweep_confirm_by - time.monotonic()) if self.sweep_confirm_by else None
-            if remaining == 0 or not self.sweeping:
-                msg = "等待车端状态，请勿再拨开关。"
-            else:
-                msg = f"剩约 {remaining:.1f} 秒 · 只拨 S2 上 → 中\n两根摇杆保持居中，程序自动转动"
+            msg = self.confirmation_prompt(time.monotonic()).split("\n")
+            msg = msg[0] if len(msg) == 1 else msg[0] + "\n只拨 S2 上 → 中，摇杆保持居中"
+        elif fine and phase == 2:
+            group = int(live["ys_completed"])+1 if live.get("yf_checked") else 0
+            msg = f"{stage(group)}  {group}/20   ·   领先组 {int(live['yf_winner'])}\nS2 离开中位即中止"
+        elif fine and phase == 3:
+            msg = (f"推荐第 {int(live['yf_winner'])} 组 · 见排名" if live.get("yf_accepted")
+                   else "复测优势不足，保留原参数")
         elif phase == 2:
             msg = (f"第 {int(live['ys_completed'])+1} / 9 组 · Kp {live['yaw_pos_kp']:g}  "
                    f"阻尼 {live['yaw_damp_nm_s_per_rad']:g}\nS2 拨离中位即中止")
@@ -786,9 +960,11 @@ class Scope:
             msg = (f"完成 · 建议 Kp {live['ys_kp']:g}  阻尼 {live['ys_damp']:g}\n"
                    f"最低分 {live['ys_best']:.3f} · 已恢复原参数")
         elif phase == 4:
-            msg = "已锁定 · 排查后重启整定程序\n" + self.sweep_trip
+            msg = (self.first_sweep_lock or live.get("last_lock_reason") or "已锁定 · 排查后重启整定程序") + "\n" + self.sweep_trip
+            if "时间戳" in msg or "无新遥测" in msg:
+                msg += "\n检查网络延迟，建议用有线连接"
         elif ready:
-            msg = "已就绪，保持 S2 上位，点击开始。"
+            msg = "保持 S2 上位，点击开始。\n看到倒计时后再拨 S2 到中位。"
         elif live.get("rearm_blocked"):
             msg = "等待首次使能 · 确认归位安全后\nS1 中位，S2 上位 1 秒再拨中位"
         elif live.get("homing"):
@@ -796,15 +972,23 @@ class Scope:
         elif moved or s1 != "中":
             msg = "请将 S1 拨至中位，松开两根摇杆。"
         elif live.get("yaw_world_control") and s2 == "上":
-            msg = "等待姿态稳定 · 保持 S2 上位\n相对角需小于 1°，世界误差小于 0.5°"
+            checks = [("相对角", "yaw_rel_deg", 1), ("世界误差", "yaw_error_deg", .5),
+                      ("电机速度", "yaw_velocity_deg_s", 4), ("世界速度", "yaw_world_rate_deg_s", 4)]
+            reasons = [f"{title} {live[k]:.2f}，需 |值| < {limit:g}"
+                       for title,k,limit in checks if abs(live.get(k,0)) >= limit]
+            if not live.get("wheels_ok"):
+                reasons.append("检查四轮反馈")
+            if max(abs(live.get(f"chassis_meas{i}",0)) for i in range(4)) >= .025:
+                reasons.append("等待轮速低于 0.025 m/s")
+            msg = "保持 S2 上位 · 等待就绪\n" + (reasons[0] if reasons else "请核对遥控、温度和联锁")
         else:
             msg = "B 模式稳定后，S1 中位、摇杆回中，S2 拨至上位，等待就绪。"
         self.sweep_state.configure(text=msg, bg="#fff1d9" if online and phase == 1 else WHITE,
                                    fg=RED if online and phase in (1, 4) else INK)
 
-    def stop(self):
+    def stop(self, reason="BUTTON"):
         if self.sweeping or (self.sock and self.rows and self.rows[-1].get("ys_phase") in (1, 2)):
-            self.stop_sweep()
+            self.stop_sweep(reason)
             return
         self.running = 0
         if self.sim:
@@ -844,6 +1028,12 @@ class Scope:
                 self.log(str(exc), True)
 
     def draw(self, now):
+        prompt = self.confirmation_prompt(now)
+        if prompt:
+            self.s2_banner.configure(text=prompt)
+            self.s2_banner.place(relx=.5, rely=.5, relwidth=.97, anchor="center")
+        else:
+            self.s2_banner.place_forget()
         if self.module == "chassis":
             self._draw_chassis(now)
         else:
@@ -926,7 +1116,10 @@ class Scope:
         self.dm_hint.configure(wraplength=240, justify="left", fg=RED if locked else MUTED,
             text=("排除故障后，摇杆回中，S1 中位，S2 上位保持 0.5 秒再回中位保持 0.4 秒。"
                   if locked else "应用前请检查所有标签页。实车确认后写入并读回。"
-                  if self.module == "yaw" else "应用后将自动读回参数。"))
+                  if self.module in ("yaw", "neck", "head") else "应用后将自动读回参数。"))
+        if self.module in ("neck", "head") and self.sock and live and not locked:
+            if f"{self.module}_tau_est_nm" not in live:
+                self.dm_hint.configure(text="旧版车端缺少部分通道。缺失值显示为 —，请更新 NUC。", fg=RED)
         if self.module == "yaw":
             self.sweep_display(live)
             monitor = self.release_monitor
@@ -947,7 +1140,8 @@ class Scope:
             v = rows[-1].get(channel) if rows else None
             self.readings[k].configure(text="—" if v is None else self._fmt_dm(v, unit))
             if flag.get() and v is not None:
-                dashed = k in ("target", "world_tgt", "cmd")
+                dashed = k in ("target", "world_tgt", "cmd") or (
+                    self.module in ("neck", "head") and k in ("plan", "tff", "tau_est"))
                 series.append((k, name, unit, color, channel, dashed))
         self.plot.draw_series(rows, series, int(self.window.get().split()[0]))
         for j, (title, channel, unit) in enumerate(meta["metrics"]):
@@ -1036,11 +1230,13 @@ class Scope:
         if now - self.last_draw >= 0.045:
             self.draw(now)
             self.last_draw = now
+        if self.fine_window:
+            self.fine_window.refresh(now)
         self.timer = self.root.after(10, self.loop)
 
     def close(self):
         self.root.after_cancel(self.timer)
-        self.disconnect("")
+        self.disconnect("", reason="CLOSE")
         self.root.destroy()
 
 

@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from chassis_scope import DEFAULTS, REQUIRED, TRACES, Protocol, Response
+from chassis_scope import DEFAULTS, DM_MODULES, REQUIRED, TRACES, Protocol, Response
 from chassis_scope_gui import Scope, set_text, tk
 
 
@@ -57,6 +57,116 @@ class AnalysisTest(unittest.TestCase):
 
 class GuiTest(unittest.TestCase):
     @patch("chassis_scope_gui.messagebox.askokcancel", return_value=True)
+    def test_pitch_scope(self, confirm):
+        a = self.app
+        self.root.geometry("1070x712")
+        a.sim = None
+        a.clear()
+        a.rx = b""
+        a.sock, peer = socket.socketpair()
+        with peer:
+            a.sock.setblocking(False)
+            peer.settimeout(1)
+            a.set_module("neck")
+            params = {f"chassis_{k}": v for k, v in DEFAULTS.items()}
+            for key in ("neck", "head"):
+                params.update({k: v[1] for k, v in DM_MODULES[key]["params"].items()})
+            def par():
+                return "PAR " + ",".join(f"{k}={v}" for k, v in params.items()) + "\n"
+            keys = sorted(REQUIRED)
+            for key in ("neck", "head"):
+                keys.extend(v[3] for v in DM_MODULES[key]["traces"].values())
+            data = "CH " + ",".join(keys) + "\n" + par()
+            for t in (.01, .02):
+                data += f"D {t} " + " ".join(str(j) for j in range(len(keys))) + "\n"
+            peer.sendall(data.encode())
+            a.receive(time.monotonic())
+            for key in ("head", "neck"):
+                a.set_module(key)
+                self.root.update()
+                self.assertTrue(a.dm_apply_btn.winfo_ismapped())
+                with patch.object(a.plot, "draw_series", wraps=a.plot.draw_series) as draw:
+                    a.draw(time.monotonic())
+                series = draw.call_args.args[1]
+                self.assertEqual({s[4] for s in series}, {key + "_" + n for n in
+                    ("actual_deg", "target_deg", "plan_deg_s", "velocity_deg_s", "tff_nm", "torque")})
+                for k, _, unit, _, channel, dashed in series:
+                    self.assertEqual(dashed, k in ("target", "plan", "tff"))
+                    self.assertEqual(a.readings[k]["text"], a._fmt_dm(keys.index(channel), unit))
+                a.toggles["tau_est"].set(True)
+                with patch.object(a.plot, "draw_series", wraps=a.plot.draw_series) as draw:
+                    a.draw(time.monotonic())
+                self.assertIn((key + "_tau_est_nm", True), [(s[4], s[5]) for s in draw.call_args.args[1]])
+                self.assertTrue(a.readings["tau_est"].winfo_ismapped())
+                self.assertEqual(a.readings["tau_est"]["text"], a._fmt_dm(keys.index(key + "_tau_est_nm"), "N·m"))
+            values = dict(neck_head_ff=.75, neck_down_speed_deg_s=44, neck_down_accel_deg_s2=500,
+                          neck_bottom_zone_deg=25, neck_damp_nm_s_per_rad=.25)
+            for k, v in values.items():
+                self.assertTrue(a.dm_entries[k].winfo_ismapped())
+                set_text(a.dm_entries[k], v)
+            set_text(a.dm_entries["neck_head_ff"], "-1")
+            a.apply()
+            confirm.assert_not_called()
+            set_text(a.dm_entries["neck_head_ff"], .75)
+            a.apply()
+            confirm.assert_called_once()
+            lines = peer.recv(1024).decode().splitlines()
+            self.assertEqual(lines[-1], "GET")
+            self.assertCountEqual(lines[:-1], [f"SET {k} {v:g}" for k,v in values.items()])
+            def readback():
+                peer.sendall((par() + f"D {a.rows[-1]['t'] + .01:.3f}" + " 0" * len(keys) + "\n").encode())
+                for _ in range(100):
+                    a.receive(time.monotonic())
+                    if a.wire.all_params == params:
+                        return
+                    time.sleep(.003)
+                self.fail("parameter readback timeout")
+
+            params.update(values)
+            for module in ("head", "neck"):
+                a.set_module(module)
+                tabs = a.dm_param_box.winfo_children()[0]
+                tabs.select(tabs.index("end") - 1)
+                self.root.update()
+                self.assertEqual(tabs.tab(tabs.select(), "text"), "运动前馈")
+                changes = {module + "_gravity_scale": .875, module + "_accel_ff": .0125,
+                           module + "_friction_ff": .125, module + "_vel_ff": .625}
+                if module == "head":
+                    changes["head_neck_accel_ff"] = -.0125
+                for name, v in changes.items():
+                    self.assertTrue(a.dm_entries[name].winfo_ismapped())
+                    set_text(a.dm_entries[name], v)
+                confirm.reset_mock()
+                set_text(a.dm_entries[module + "_vel_ff"], "1.05")
+                a.apply()
+                confirm.assert_not_called()
+                set_text(a.dm_entries[module + "_vel_ff"], .625)
+                set_text(a.dm_entries[module + "_max_torque_nm"], 5.01)
+                a.apply()
+                confirm.assert_not_called()
+                set_text(a.dm_entries[module + "_max_torque_nm"], 5)
+                a.apply()
+                confirm.assert_called_once()
+                lines = peer.recv(1024).decode().splitlines()
+                self.assertEqual(lines[-1], "GET")
+                self.assertCountEqual(lines[:-1], [f"SET {k} {v:g}" for k,v in changes.items()])
+                params.update(changes)
+                readback()
+                for name, v in changes.items():
+                    self.assertEqual(float(a.dm_entries[name].get()), v)
+                    del params[name]
+                readback()
+                for name in changes:
+                    self.assertEqual(str(a.dm_entries[name]["state"]), "disabled")
+            for k in values:
+                del params[k]
+            readback()
+            self.assertIn("升降", a.dm_param_rows["neck_speed_deg_s"]["text"])
+            for k in values:
+                self.assertEqual(str(a.dm_entries[k]["state"]), "disabled")
+            a.disconnect("test")
+
+    @patch("chassis_scope_gui.messagebox.askokcancel", return_value=True)
     def test_yaw_sweep(self, confirm):
         a = self.app
         a.set_module("yaw")
@@ -71,9 +181,11 @@ class GuiTest(unittest.TestCase):
             a.last_rx = time.monotonic()
             a.start_sweep()
             self.assertEqual(peer.recv(200), b"YSTART 0.3000\n")
-            peer.sendall(b"OK YSTART\n")
-            a.receive(a.sweep_keep+.005)
-            self.assertEqual(peer.recv(200), b"YKEEP 0.3000\n")
+            keys = sorted(REQUIRED) + ["ys_enabled", "ys_phase"]
+            time.sleep(.065)
+            peer.sendall(("OK YSTART\nCH " + ",".join(keys) + "\nD 0.3500" + " 0"*12 + " 1 2\n").encode())
+            # No Tk receive or drawing callback during this interval.
+            self.assertEqual(peer.recv(200), b"YKEEP 0.3500\n")
             a.stop()
             self.assertEqual(peer.recv(200), b"YSTOP\n")
             self.assertFalse(a.sweeping)
@@ -83,6 +195,11 @@ class GuiTest(unittest.TestCase):
             self.assertEqual(peer.recv(200), b"YFSTART 0.3000\n")
             a.disconnect("test")
             self.assertEqual(peer.recv(200), b"YSTOP\n")
+            log = a.stop_log.read_text(encoding="utf-8")
+            self.assertIn("BUTTON", log)
+            self.assertIn("tx_t=0.3500", log)
+            self.assertIn("pending_lag_ms=", log)
+            self.assertIn("DISCONNECT", log)
 
     def test_follow_confirmation_and_stick_trip(self):
         a = self.app
@@ -96,7 +213,7 @@ class GuiTest(unittest.TestCase):
             keys = sorted(REQUIRED) + ["ys_enabled", "ys_follow", "ys_phase", "ch0", "s1", "s2", "rc_ok"]
             peer.sendall(("CH " + ",".join(keys) + "\n").encode())
             a.sweeping = a.sweep_ack = True
-            a.sweep_confirm_by = a.sweep_keep = a.sweep_deadline = time.monotonic() + 10
+            a.sweep_confirm_by = time.monotonic() + 10
             for stamp, phase, ch0 in [(54.291, 1, 0), (54.392, 4, -75), (54.796, 4, 0)]:
                 peer.sendall((f"D {stamp}" + " 0"*len(REQUIRED) + f" 1 1 {phase} {ch0} 3 1 1\n").encode())
                 a.receive(time.monotonic())
@@ -118,6 +235,10 @@ class GuiTest(unittest.TestCase):
         self.assertTrue(a.dm_apply_btn.winfo_ismapped())
         self.assertEqual(a.dm_entries["yaw_rel_kp"].get(), "12")
         self.assertEqual(a.dm_entries["yaw_pos_kp"].get(), "20")
+        self.assertEqual(a.dm_entries["yaw_rate_ff"].get(), "0.6")
+        self.assertEqual(a.dm_entries["follow_rate_ff"].get(), "0.25")
+        for key in ("gyro_raw", "yaw_ff", "follow_ff"):
+            self.assertIn(key, a.toggles)
         for key in ("error", "tff", "velocity", "torque"):
             self.assertTrue(a.toggles[key].get())
             self.assertTrue(a.readings[key].winfo_ismapped())
@@ -127,6 +248,9 @@ class GuiTest(unittest.TestCase):
     def setUp(self):
         self.root = tk.Tk()
         self.app = Scope(self.root)
+        logdir = tempfile.TemporaryDirectory()
+        self.addCleanup(logdir.cleanup)
+        self.app.stop_log = Path(logdir.name) / "yaw_stop.log"
         self.root.after_cancel(self.app.timer)
         self.root.update()
 

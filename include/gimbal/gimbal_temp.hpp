@@ -9,6 +9,8 @@
 #include "dm_motor.hpp"
 #include "gimbal/gimbal_config.hpp"
 #ifdef CONFIG_BUBIN
+#include "gimbal/bubin_pitch.hpp"
+#include "gimbal/bubin_csv.hpp"
 #include "gimbal/bubin_yaw.hpp"
 #endif
 #include "robot.hpp"
@@ -58,8 +60,7 @@ namespace Gimbal
         int gyro_bias_n = 0;
         float gyro_bias_sum[3] = {0.f, 0.f, 0.f};
         float gyro_bias[3] = {0.f, 0.f, 0.f};
-        float gyro_wz_filt = 0.f;
-        bool gyro_wz_filt_valid = false;
+        BubinYaw::WorldRate yaw_rate_sensor;
         float pitch_filt_rad = 0.f;
         bool pitch_filt_valid = false;
         float pitch_rate_deg_s = 0.f;
@@ -74,13 +75,13 @@ namespace Gimbal
         bool yaw_world_valid = false;
         float yaw_world_target_deg = 0.f;
         bool yaw_world_control = false;
-        double centered_since_s = -1.0;
+        BubinSafety::NeutralHold neutral_hold;
         double enable_deadline_s = -1.0;
         double now_s = 0.0;
         double last_show_s = -1e9;
         double last_log_s = -1e9;
         double last_csv_s = -1e9;
-        std::ofstream bubin_csv;
+        BubinCsv csv_log;
         double log_t0_s = 0.0;
 
         char mode = 'A';
@@ -88,8 +89,19 @@ namespace Gimbal
         bool level_paused = false;
         float neck_cmd_deg = 0.f;
         float neck_target_deg = 0.f;
-        float neck_lo_deg = -134.0f;
-        float prev_neck_cmd_deg = 0.f;
+        BubinPitch::NeckGuard neck_guard;
+        BubinPitch::NeckRamp neck_ramp;
+        bool neck_recovering = false;
+        float neck_tff_log = 0.f, head_tff_log = 0.f;
+        float neck_plan_deg_s = 0.f, head_plan_deg_s = 0.f;
+        float neck_mit_vel_rad_s = 0.f, head_mit_vel_rad_s = 0.f;
+        float neck_tau_est_nm = 0.f, head_tau_est_nm = 0.f;
+        float neck_model_nm = 0.f, head_model_nm = 0.f;
+        float support_blend = 0.f;
+        int last_neck_dir = 0;
+        bool neck_reversing = false;
+        BubinPitch::Dwell approach_wait;
+        BubinPitch::RateReference head_ref;
         float prev_neck_actual_deg = 0.f;
         float neck_vel_deg_s = 0.f;
         int neck_key_dir = 0;
@@ -109,12 +121,9 @@ namespace Gimbal
 
         float head_cmd_deg = 0.f;
         float head_target_deg = 0.f;
-        float head_vel_deg_s = 0.f;
-        int head_key_dir = 0;
-        double head_key_time_s = -1e9;
-        float head_jog_speed_deg_s = 60.0f;
+        float pitch_request_deg_s = 0.f;
+        BubinPitch::Target pitch_target;
         float head_integral = 0.f;
-        float pitch_target_rad = 0.f;
 
         float yaw_target_deg = 0.f;
         float yaw_cmd_deg = 0.f;
@@ -126,8 +135,7 @@ namespace Gimbal
         void bubin_tick(float dt);
         [[noreturn]] void bubin_task_run();
         bool bubin_try_arm();
-        void bubin_update_rc(float &ch0, float &ch1, float &ch2, float &ch3,
-                             int &s1, int &s2, bool &rc_ok);
+        Robot::Robot_set::Bubin_rc_snapshot bubin_read_rc() const;
         void bubin_apply_controls(float ch0, float ch1, float ch2, float ch3, int s1, int s2, float dt);
         void bubin_homing_step(float dt);
         void bubin_demo_tick(float dt);
@@ -142,7 +150,6 @@ namespace Gimbal
         void bubin_finish_bias();
         void bubin_update_world_yaw(float dt);
         void bubin_update_pitch_filt(float dt);
-        float bubin_guard_head_delta(float delta_deg) const;
         float bubin_yaw_rel_deg() const;
         float bubin_neck_deg() const;
         float bubin_head_deg() const;

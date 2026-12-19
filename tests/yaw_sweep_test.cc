@@ -6,6 +6,8 @@
 using Gimbal::BubinYaw::Sweep;
 using namespace std::chrono_literals;
 struct Tune {
+    float follow_kp = 1.6f, follow_kd = 10, follow_rate_ff = .25f, yaw_accel_deg_s2 = 350;
+    float yaw_rate_ff = 0.6f;
     float yaw_pos_kp = 20, yaw_ki = 0, yaw_damp_nm_s_per_rad = .5f;
     float yaw_max_torque_nm = 5, yaw_rel_limit_nm = 1.2f, yaw_rel_kp = 12, yaw_rel_damp = 0;
 };
@@ -95,6 +97,7 @@ int main() {
     }
     // Deterministic toy plant with MIT velocity damping. Not a hardware estimate.
     Gimbal::BubinYaw::Controller controller;
+    controller.reset(true);
     float position = 0, velocity = 0, minimum = 1e6;
     int count = 0;
     for (int i = 1; i < 11000 && s.active(); ++i) {
@@ -114,6 +117,7 @@ int main() {
         assert(t.yaw_max_torque_nm == 1.5f && std::abs(s.rate) <= 11.26f);
         assert(std::abs(std::remainder(s.target - 179, 360.f)) <= 3.001f);
         const auto rad = Gimbal::BubinYaw::rad;
+        controller.rate = s.rate;
         float torque = controller.step(t, true, s.target, input.world, velocity * rad, .005f);
         input.torque = torque - 1.5f * velocity * rad;
         velocity += .005f * input.torque / (.08f * rad);

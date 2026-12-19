@@ -63,9 +63,6 @@ namespace Chassis
 #ifdef CONFIG_BUBIN
         fp32 bubin_target[4] = {};
         fp32 bubin_integral[4] = {};
-        // 旧库 follow-gimbal：PidRad 绑定 gimbalT_1_yaw_reletive，输出经 follow_dir 取反后作为自转混控 w
-        fp32 bubin_follow_rel_rad = 0.f;
-        std::unique_ptr<Pid::PidRad> bubin_follow_pid;
         void bubin_task();
 #endif
     };

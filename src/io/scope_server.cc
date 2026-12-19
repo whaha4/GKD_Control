@@ -43,6 +43,8 @@ namespace IO
             {"chassis_max_wheel_mps", offsetof(Robot::Robot_set::Bubin_tune, chassis_max_wheel_mps), 0.05f, 3.0f},
             {"follow_kp", offsetof(Robot::Robot_set::Bubin_tune, follow_kp), 0.0f, 50.0f},
             {"follow_ki", offsetof(Robot::Robot_set::Bubin_tune, follow_ki), 0.0f, 50.0f},
+            {"yaw_rate_ff", offsetof(Robot::Robot_set::Bubin_tune, yaw_rate_ff), 0.0f, 1.0f},
+            {"follow_rate_ff", offsetof(Robot::Robot_set::Bubin_tune, follow_rate_ff), 0.0f, 0.5f},
             {"follow_kd", offsetof(Robot::Robot_set::Bubin_tune, follow_kd), 0.0f, 200.0f},
             {"follow_max_out", offsetof(Robot::Robot_set::Bubin_tune, follow_max_out), 0.0f, 20.0f},
             {"follow_max_iout", offsetof(Robot::Robot_set::Bubin_tune, follow_max_iout), 0.0f, 10.0f},
@@ -50,15 +52,29 @@ namespace IO
             {"head_ki", offsetof(Robot::Robot_set::Bubin_tune, head_ki), 0.0f, 300.0f},
             {"head_imu_kp", offsetof(Robot::Robot_set::Bubin_tune, head_imu_kp), 0.0f, 30.0f},
             {"head_imu_max_deg_s", offsetof(Robot::Robot_set::Bubin_tune, head_imu_max_deg_s), 0.0f, 200.0f},
-            {"head_max_torque_nm", offsetof(Robot::Robot_set::Bubin_tune, head_max_torque_nm), 0.0f, 10.0f},
+            {"head_max_torque_nm", offsetof(Robot::Robot_set::Bubin_tune, head_max_torque_nm), 0.0f, 5.0f},
             {"head_jog_speed_deg_s", offsetof(Robot::Robot_set::Bubin_tune, head_jog_speed_deg_s), 0.0f, 300.0f},
             {"head_accel_deg_s2", offsetof(Robot::Robot_set::Bubin_tune, head_accel_deg_s2), 0.0f, 5000.0f},
             {"head_damp_nm_s_per_rad", offsetof(Robot::Robot_set::Bubin_tune, head_damp_nm_s_per_rad), 0.0f, 5.0f},
             {"neck_pos_kp", offsetof(Robot::Robot_set::Bubin_tune, neck_pos_kp), 0.0f, 300.0f},
             {"neck_ki", offsetof(Robot::Robot_set::Bubin_tune, neck_ki), 0.0f, 500.0f},
-            {"neck_max_torque_nm", offsetof(Robot::Robot_set::Bubin_tune, neck_max_torque_nm), 0.0f, 28.0f},
-            {"neck_speed_deg_s", offsetof(Robot::Robot_set::Bubin_tune, neck_speed_deg_s), 0.0f, 300.0f},
+            {"neck_max_torque_nm", offsetof(Robot::Robot_set::Bubin_tune, neck_max_torque_nm), 0.0f, 5.0f},
+            {"neck_speed_deg_s", offsetof(Robot::Robot_set::Bubin_tune, neck_speed_deg_s), 0.0f, 90.0f},
             {"neck_accel_deg_s2", offsetof(Robot::Robot_set::Bubin_tune, neck_accel_deg_s2), 0.0f, 5000.0f},
+            {"neck_down_speed_deg_s", offsetof(Robot::Robot_set::Bubin_tune, neck_down_speed_deg_s), 0.0f, 90.0f},
+            {"neck_down_accel_deg_s2", offsetof(Robot::Robot_set::Bubin_tune, neck_down_accel_deg_s2), 0.0f, 700.0f},
+            {"neck_bottom_zone_deg", offsetof(Robot::Robot_set::Bubin_tune, neck_bottom_zone_deg), 12.0f, 35.0f},
+            {"neck_damp_nm_s_per_rad", offsetof(Robot::Robot_set::Bubin_tune, neck_damp_nm_s_per_rad), 0.0f, 1.0f},
+            {"neck_head_ff", offsetof(Robot::Robot_set::Bubin_tune, neck_head_ff), 0.5f, 1.5f},
+            {"neck_vel_ff", offsetof(Robot::Robot_set::Bubin_tune, neck_vel_ff), 0.0f, 1.0f},
+            {"neck_gravity_scale", offsetof(Robot::Robot_set::Bubin_tune, neck_gravity_scale), 0.0f, 1.2f},
+            {"neck_accel_ff", offsetof(Robot::Robot_set::Bubin_tune, neck_accel_ff), 0.0f, 0.15f},
+            {"neck_friction_ff", offsetof(Robot::Robot_set::Bubin_tune, neck_friction_ff), 0.0f, 0.6f},
+            {"head_vel_ff", offsetof(Robot::Robot_set::Bubin_tune, head_vel_ff), 0.0f, 1.0f},
+            {"head_gravity_scale", offsetof(Robot::Robot_set::Bubin_tune, head_gravity_scale), 0.0f, 1.2f},
+            {"head_accel_ff", offsetof(Robot::Robot_set::Bubin_tune, head_accel_ff), 0.0f, 0.05f},
+            {"head_friction_ff", offsetof(Robot::Robot_set::Bubin_tune, head_friction_ff), 0.0f, 0.6f},
+            {"head_neck_accel_ff", offsetof(Robot::Robot_set::Bubin_tune, head_neck_accel_ff), -0.05f, 0.05f},
             {"neck_hold_kp_nm_per_deg", offsetof(Robot::Robot_set::Bubin_tune, neck_hold_kp_nm_per_deg), 0.0f, 5.0f},
             {"neck_hold_trim_max_nm", offsetof(Robot::Robot_set::Bubin_tune, neck_hold_trim_max_nm), 0.0f, 10.0f},
             {"neck_default_gravity_nm", offsetof(Robot::Robot_set::Bubin_tune, neck_default_gravity_nm), 0.0f, 15.0f},
@@ -111,6 +127,17 @@ namespace IO
             "imu_pitch_filt_deg", "imu_pitch_rate_deg_s",
             "ys_enabled", "ys_ready", "ys_phase", "ys_completed", "ys_score", "ys_best", "ys_kp", "ys_damp",
             "ys_follow",
+            "ys_fine", "yf_checked", "yf_time", "yf_winner", "yf_accepted",
+            "yf_last_kp", "yf_last_damp", "yf_last_ff", "yf_last_follow", "yf_last_kd",
+            "yf_last_lead", "yf_last_accel", "yf_best_ff", "yf_best_follow", "yf_best_kd",
+            "yf_best_lead", "yf_best_accel", "yf_rms", "yf_overshoot", "yf_rebound",
+            "yf_settling", "yf_angle", "yf_effort",
+            "yaw_world_raw_deg_s", "yaw_rate_ff_nm", "follow_ff_mps",
+            "yaw_rate_ff", "follow_rate_ff", "follow_kp", "follow_ki", "follow_kd",
+            "neck_plan_deg_s", "neck_velocity_deg_s", "neck_tff_nm",
+            "head_plan_deg_s", "head_velocity_deg_s", "head_tff_nm",
+            "neck_tau_est_nm", "head_tau_est_nm",
+            "ys_stop_detail",
         };
 
         bool send_all(int fd, const std::string &data) {
@@ -275,6 +302,46 @@ namespace IO
                 add(sweep.best_kp);
                 add(sweep.best_damp);
                 addi(sweep.follow);
+                add(sweep.fine);
+                add(sweep.search.checked);
+                add(sweep.search.elapsed);
+                add(sweep.search.winner_id);
+                add(sweep.search.accepted);
+                add(sweep.search.previous.kp);
+                add(sweep.search.previous.damp);
+                add(sweep.search.previous.ff);
+                add(sweep.search.previous.follow);
+                add(sweep.search.previous.kd);
+                add(sweep.search.previous.lead);
+                add(sweep.search.previous.accel);
+                add(sweep.search.winner.ff);
+                add(sweep.search.winner.follow);
+                add(sweep.search.winner.kd);
+                add(sweep.search.winner.lead);
+                add(sweep.search.winner.accel);
+                add(sweep.search.result.rms);
+                add(sweep.search.result.overshoot);
+                add(sweep.search.result.rebound);
+                add(sweep.search.result.settling);
+                add(sweep.search.result.angle);
+                add(sweep.search.result.effort);
+                add(rs.yaw_world_raw_deg_s);
+                add(rs.yaw_rate_ff_nm);
+                add(rs.follow_ff_mps);
+                add(t.yaw_rate_ff);
+                add(t.follow_rate_ff);
+                add(t.follow_kp);
+                add(t.follow_ki);
+                add(t.follow_kd);
+                add(rs.neck_plan_deg_s);
+                add(rs.neck_velocity_deg_s);
+                add(rs.neck_tff_nm);
+                add(rs.head_plan_deg_s);
+                add(rs.head_velocity_deg_s);
+                add(rs.head_tff_nm);
+                add(rs.neck_tau_est_nm);
+                add(rs.head_tau_est_nm);
+                addi(1); // Supports YSTOP with a reason tag.
             }
             if (event) {
                 for (char &c : line) if (c == '\n' || c == '\r') c = ' ';
@@ -305,7 +372,7 @@ namespace IO
                     std::min(Config::Bubin::max_wheel_mps, rs.bubin_tune.chassis_max_wheel_mps));
                 return true;
             }
-            if (std::strcmp(cmd, "YSTART") == 0 || std::strcmp(cmd, "YFSTART") == 0 ||
+            if (std::strcmp(cmd, "YFINE") == 0 || std::strcmp(cmd, "YSTART") == 0 || std::strcmp(cmd, "YFSTART") == 0 ||
                 std::strcmp(cmd, "YKEEP") == 0 ||
                 std::strcmp(cmd, "YSTOP") == 0) {
                 std::lock_guard lock(rs.bubin_mtx);
@@ -330,7 +397,7 @@ namespace IO
                 std::lock_guard lock(rs.bubin_mtx);
                 rs.wheel_bench.stop();
                 rs.wheel_bench.ready = false;
-                rs.yaw_sweep.stop();
+                rs.yaw_sweep.stop("GUI 急停");
                 if (!rs.bubin_fault) {
                     rs.bubin_fault = true;
                     rs.bubin_fault_reason = "GUI 急停";
@@ -499,7 +566,7 @@ namespace IO
             {
                 std::lock_guard lock(robot->bubin_mtx);
                 robot->wheel_bench.stop();
-                robot->yaw_sweep.stop();
+                robot->yaw_sweep.stop("ID7 上位机 TCP 连接中断");
             }
             ::close(cfd);
             LOG_INFO("ScopeServer: client disconnected\n");
