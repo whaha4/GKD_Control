@@ -55,15 +55,9 @@ namespace IO
             {"follow_kd", offsetof(Robot::Robot_set::Bubin_tune, follow_kd), 0.0f, 500.f},
             {"follow_max_out", offsetof(Robot::Robot_set::Bubin_tune, follow_max_out), 0.0f, 20.0f},
             {"follow_max_iout", offsetof(Robot::Robot_set::Bubin_tune, follow_max_iout), 0.0f, 10.0f},
-            {"head_pos_kp", offsetof(Robot::Robot_set::Bubin_tune, head_pos_kp), 0.0f, 300.0f},
-            {"head_ki", offsetof(Robot::Robot_set::Bubin_tune, head_ki), 0.0f, 300.0f},
             {"head_imu_kp", offsetof(Robot::Robot_set::Bubin_tune, head_imu_kp), 0.0f, 30.0f},
-            {"head_imu_max_deg_s", offsetof(Robot::Robot_set::Bubin_tune, head_imu_max_deg_s), 0.0f, 200.0f},
             {"head_max_torque_nm", offsetof(Robot::Robot_set::Bubin_tune, head_max_torque_nm), 0.0f, 5.0f},
-            {"head_jog_speed_deg_s", offsetof(Robot::Robot_set::Bubin_tune, head_jog_speed_deg_s), 0.0f, 300.0f},
-            {"head_accel_deg_s2", offsetof(Robot::Robot_set::Bubin_tune, head_accel_deg_s2), 0.0f, 5000.0f},
-            {"head_decel_deg_s2", offsetof(Robot::Robot_set::Bubin_tune, head_decel_deg_s2), 1.0f, 5000.0f},
-            {"head_damp_nm_s_per_rad", offsetof(Robot::Robot_set::Bubin_tune, head_damp_nm_s_per_rad), 0.0f, 5.0f},
+            {"head_jog_speed_deg_s", offsetof(Robot::Robot_set::Bubin_tune, head_jog_speed_deg_s), 0.0f, 230.0f},
             {"neck_pos_kp", offsetof(Robot::Robot_set::Bubin_tune, neck_pos_kp), 0.0f, 300.0f},
             {"neck_ki", offsetof(Robot::Robot_set::Bubin_tune, neck_ki), 0.0f, 500.0f},
             {"neck_max_torque_nm", offsetof(Robot::Robot_set::Bubin_tune, neck_max_torque_nm), 0.0f, 5.0f},
@@ -78,12 +72,7 @@ namespace IO
             {"neck_gravity_scale", offsetof(Robot::Robot_set::Bubin_tune, neck_gravity_scale), 0.0f, 1.2f},
             {"neck_accel_ff", offsetof(Robot::Robot_set::Bubin_tune, neck_accel_ff), 0.0f, 0.15f},
             {"neck_friction_ff", offsetof(Robot::Robot_set::Bubin_tune, neck_friction_ff), 0.0f, 0.6f},
-            {"head_vel_ff", offsetof(Robot::Robot_set::Bubin_tune, head_vel_ff), 0.0f, 1.0f},
             {"head_gravity_scale", offsetof(Robot::Robot_set::Bubin_tune, head_gravity_scale), 0.0f, 1.2f},
-            {"head_accel_ff", offsetof(Robot::Robot_set::Bubin_tune, head_accel_ff), 0.0f, 0.05f},
-            {"head_friction_ff", offsetof(Robot::Robot_set::Bubin_tune, head_friction_ff), 0.0f, 0.6f},
-            {"head_trigger_ff", offsetof(Robot::Robot_set::Bubin_tune, head_trigger_ff), -2.0f, 2.0f},
-            {"head_neck_accel_ff", offsetof(Robot::Robot_set::Bubin_tune, head_neck_accel_ff), -0.05f, 0.05f},
             {"neck_hold_kp_nm_per_deg", offsetof(Robot::Robot_set::Bubin_tune, neck_hold_kp_nm_per_deg), 0.0f, 5.0f},
             {"neck_hold_trim_max_nm", offsetof(Robot::Robot_set::Bubin_tune, neck_hold_trim_max_nm), 0.0f, 10.0f},
             {"neck_default_gravity_nm", offsetof(Robot::Robot_set::Bubin_tune, neck_default_gravity_nm), 0.0f, 15.0f},
@@ -173,7 +162,7 @@ namespace IO
             "yc_torque_scale", "yc_output_limit_nm", "yc_reverse_brake", "yc_follow_scale",
             "lock_yaw_trip_deg_s", "lock_yaw_world_deg_s", "lock_yaw_pred_deg_s",
             "lock_yaw_diff_deg_s", "lock_yaw_diff_valid",
-            "pitch_plan_deg_s", "head_mit_vel_deg_s",
+            "pitch_plan_deg_s", "head_mit_vel_deg_s", "pitch_target_deg",
         };
 
         bool send_all(int fd, const std::string &data) {
@@ -424,6 +413,7 @@ namespace IO
                 addi(rs.lock_yaw_diff_valid);
                 add(rs.pitch_plan_deg_s);
                 add(rs.head_mit_vel_deg_s);
+                add(rs.pitch_target_deg);
             }
             if (event) {
                 for (char &c : line) if (c == '\n' || c == '\r') c = ' ';

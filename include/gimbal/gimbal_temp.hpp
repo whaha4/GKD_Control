@@ -110,8 +110,6 @@ namespace Gimbal
         int last_neck_dir = 0;
         bool neck_reversing = false;
         BubinPitch::Dwell approach_wait;
-        BubinPitch::RateReference head_ref;
-        float prev_neck_actual_deg = 0.f;
         float neck_vel_deg_s = 0.f;
         int neck_key_dir = 0;
         double neck_key_time_s = -1e9;
@@ -128,14 +126,10 @@ namespace Gimbal
         double release_start_s = 0.0;
         float release_from_preload = 0.f;
 
-        float head_cmd_deg = 0.f;
-        float head_target_deg = 0.f;
         float pitch_request_deg_s = 0.f;
         bool pitch_slow = false;
-        float head_command_kd = 0.f;
         BubinPitch::Target pitch_target;
         float pitch_target_delta_pending = 0.f; // 来自 yaw 联动命令的头部 pitch 相对变化（°）
-        float head_integral = 0.f;
 
         float yaw_target_deg = 0.f;
         float yaw_cmd_deg = 0.f;

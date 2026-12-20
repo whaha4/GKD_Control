@@ -389,7 +389,6 @@ struct Cascade {
         reverse_brake = false;
         brake_started = {};
         osc_ff = 0.f;
-        rate_ff_nm = 0.f;
         if (!std::isfinite(torque)) return "ID7 yaw ????";
 
         const bool at_rest = still && std::abs(error) <= .5f && std::abs(rate) < 1.f;

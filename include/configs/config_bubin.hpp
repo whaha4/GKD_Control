@@ -64,8 +64,6 @@ namespace Config
         inline constexpr float pitch_level_tol_deg = 3.0f;
         inline constexpr float pitch_settle_s = 0.20f;  // 持续回平后才卸预紧
         inline constexpr float pitch_margin_deg = 1.0f; // 手动目标留出动态制动余量
-        inline constexpr float pitch_brake_zone_deg = 5.0f;
-        inline constexpr float head_lead_deg = 6.0f;    // 限制指令与编码器的偏差
         inline constexpr float neck_approach_timeout_s = 4.0f;
         inline constexpr float neck_stall_timeout_s = 0.8f;
         static_assert(imu_pitch_min_deg + pitch_margin_deg < 0 &&
@@ -77,34 +75,20 @@ namespace Config
         inline constexpr float encoder_rel_zero_deg = 209.7f;
         inline constexpr float encoder_rel_limit_deg = 20.0f;
         inline constexpr float encoder_rel_margin_deg = 0.5f; // 给惯性和静差留量
-        inline constexpr float encoder_rel_brake_zone_deg = 5.0f;
-        static_assert(encoder_rel_margin_deg >= 0.f && encoder_rel_brake_zone_deg > 0.f &&
-                      encoder_rel_limit_deg - encoder_rel_margin_deg > encoder_rel_brake_zone_deg);
-        inline constexpr float head_ki = 20.0f;
+        static_assert(encoder_rel_margin_deg >= 0.f && encoder_rel_margin_deg < encoder_rel_limit_deg);
         inline constexpr float neck_ki = 80.0f;
         inline constexpr float neck_speed_deg_s = 300.0f;
         inline constexpr float neck_accel_deg_s2 = 400.0f;
         inline constexpr float neck_down_speed_deg_s = 300.0f;
         inline constexpr float neck_down_accel_deg_s2 = 400.0f;
         inline constexpr float neck_damp_nm_s_per_rad = 0.0f; // 驱动器自身阻尼之外的软件阻尼
-        // B / Hold 手动世界角轨迹。减速度是规划值，需按负载实测制动距离。
-        inline constexpr float head_jog_speed_deg_s = 230.0f;
-        inline constexpr float head_accel_deg_s2 = 4000.0f;
-        inline constexpr float head_decel_deg_s2 = 5000.0f;
-        inline constexpr float head_response_s = .016f;
-        // 归位和颈部跟随保持原速度参考，发射滤波窗口不使用高速档。
-        inline constexpr float head_follow_rate_rad_s = 1.9f;
-        inline constexpr float head_follow_accel_rad_s2 = 16.f;
-        inline constexpr float head_follow_vel_ff = .90f;
+        // 小 Pitch：世界角 P + 目标速度和实测颈速前馈，电机使用固定 Kd。
+        inline constexpr float head_jog_speed_deg_s = 230.f;
+        inline constexpr float head_motor_kd = 1.05f;
+        inline constexpr float head_imu_kp = 12.f;
         inline constexpr float head_filtered_speed_deg_s = 60.f;
-        inline constexpr float head_filtered_accel_deg_s2 = 800.f;
-        inline constexpr float head_motor_kd = 1.5f;
-        inline constexpr float head_jog_min_kd = 1.2f;
-        inline constexpr float head_damp_nm_s_per_rad = 0.5f; // 软件速度阻尼 N·m·s/rad
-        inline constexpr float head_imu_max_deg_s = 50.0f;
-        // 融合 pitch 已大幅抑制加速度干扰，外环增益保持 5 左右（阻尼比约 0.8~0.9），
-        // 过高（如 10）会在到位/回水平时欠阻尼、来回抖几下才停。
-        inline constexpr float head_imu_kp = 5.0f;
+        inline constexpr float head_response_s = .016f;
+        inline constexpr float head_brake_deg_s2 = 5000.f; // 仅估算停车距离
         // 头部 IMU pitch 互补滤波：陀螺积分快速跟随 + 四元数 pitch 慢速回正，
         // 抑制行驶加减速时 DM IMU 四元数姿态估计的加速度干扰。
         inline constexpr float pitch_comp_tau_s = 2.5f;
@@ -114,12 +98,7 @@ namespace Config
         inline constexpr float neck_gravity_scale = 1.0f;
         inline constexpr float neck_accel_ff = 0.025f;
         inline constexpr float neck_friction_ff = 0.25f;
-        inline constexpr float head_vel_ff = 1.0f; // B 模式手动速度前馈
         inline constexpr float head_gravity_scale = 1.0f;
-        inline constexpr float head_accel_ff = 0.002f;
-        inline constexpr float head_friction_ff = 0.05f;
-        inline constexpr float head_trigger_ff = 0.0f; // 拨弹反作用力矩前馈系数（N·m/N·m，GUI 标定符号，默认关闭）
-        inline constexpr float head_neck_accel_ff = -0.003f;
         inline constexpr float pitch_sign = -1.0f;
         inline constexpr float key_hold_s = 0.15f;
 
@@ -150,7 +129,6 @@ namespace Config
         inline constexpr float neck_max_torque_nm = 5.0f;
         inline constexpr float head_max_torque_nm = 5.0f;
         inline constexpr float neck_pos_kp = 50.0f;   // N·m/rad
-        inline constexpr float head_pos_kp = 35.0f;   // N·m/rad
         inline constexpr float neck_hold_kp_nm_per_deg = 0.5f;   // Hold 位置修正系数
         inline constexpr float neck_hold_trim_max_nm = 0.8f;     // Hold 位置修正上限（有界，不累积）
         inline constexpr float neck_default_gravity_nm = 2.45f;  // 没有有效基准时的保守重力力矩
@@ -195,8 +173,8 @@ namespace Config
         static_assert(BubinSafety::valid_limit(yaw_feedback_limit_nm, Hardware::DMProtocol::kDM4310.tmax));
         inline constexpr float vel_limit_deg_s = 360.0f; // 颈部与头部 Pitch 的实测超速锁机阈值
         static_assert(head_jog_speed_deg_s < vel_limit_deg_s &&
-                      head_jog_min_kd > 0 && head_jog_min_kd <= head_motor_kd &&
-                      head_jog_min_kd * head_jog_speed_deg_s * M_PIf / 180.f < head_max_torque_nm);
+                      head_motor_kd > 0 &&
+                      head_motor_kd * head_jog_speed_deg_s * M_PIf / 180.f < head_max_torque_nm);
         // ID7 编码器相对底盘。只提高普通串级 B 模式行驶时的阈值。
         // The drive threshold is also the reference for the relative-speed
         // budget. The cascade subtracts its measured margin before issuing a

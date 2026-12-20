@@ -126,15 +126,9 @@ namespace Robot
             float follow_max_out = 6.0f;
             float follow_max_iout = .04f;
 
-            float head_pos_kp = 35.0f;
-            float head_ki = 20.0f;
-            float head_imu_kp = 5.0f;
-            float head_imu_max_deg_s = 50.0f;
+            float head_imu_kp = 12.f;
             float head_max_torque_nm = 5.0f;
             float head_jog_speed_deg_s = 230.0f;
-            float head_accel_deg_s2 = 4000.0f;
-            float head_decel_deg_s2 = 5000.0f;
-            float head_damp_nm_s_per_rad = 0.5f;
 
             float neck_pos_kp = 50.0f;
             float neck_ki = 80.0f;
@@ -150,12 +144,7 @@ namespace Robot
             float neck_gravity_scale = 1.0f;
             float neck_accel_ff = 0.025f;
             float neck_friction_ff = 0.25f;
-            float head_vel_ff = 1.0f;
             float head_gravity_scale = 1.0f;
-            float head_accel_ff = 0.002f;
-            float head_friction_ff = 0.05f;
-            float head_trigger_ff = 0.0f;
-            float head_neck_accel_ff = -0.003f;
             float neck_hold_kp_nm_per_deg = 0.5f;
             float neck_hold_trim_max_nm = 0.8f;
             float neck_default_gravity_nm = 2.45f;
@@ -206,7 +195,7 @@ namespace Robot
         float bubin_head_cmd_deg = 0.0f;
         float bubin_head_torque = 0.0f;
         float neck_plan_deg_s = 0.f, head_plan_deg_s = 0.f;
-        float pitch_plan_deg_s = 0.f, head_mit_vel_deg_s = 0.f;
+        float pitch_target_deg = 0.f, pitch_plan_deg_s = 0.f, head_mit_vel_deg_s = 0.f;
         float neck_velocity_deg_s = 0.f, head_velocity_deg_s = 0.f;
         float neck_tff_nm = 0.f, head_tff_nm = 0.f;
         float neck_tau_est_nm = 0.f, head_tau_est_nm = 0.f;

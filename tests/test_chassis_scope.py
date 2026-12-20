@@ -65,11 +65,16 @@ class AnalysisTest(unittest.TestCase):
                     number(bad, low, high, text)
 
     def test_head_tuning_limits(self):
-        for name, expected in (("head_jog_speed_deg_s", (230, 0, 300)),
-                               ("head_accel_deg_s2", (4000, 0, 5000)),
-                               ("head_decel_deg_s2", (5000, 1, 5000)),
-                               ("head_vel_ff", (1.0, 0, 1.0))):
-            text, default, low, high = DM_MODULES["head"]["params"][name]
+        expected_params = {"head_jog_speed_deg_s": (230, 0, 230),
+                           "head_imu_kp": (12, 0, 30),
+                           "head_gravity_scale": (1.0, 0, 1.2),
+                           "head_max_torque_nm": (5, 0, 5)}
+        head = DM_MODULES["head"]
+        self.assertEqual(set(head["params"]), set(expected_params))
+        self.assertFalse({"head_target_deg", "head_cmd_deg", "head_plan_deg_s"} &
+                         {trace[3] for trace in head["traces"].values()})
+        for name, expected in expected_params.items():
+            text, default, low, high = head["params"][name]
             self.assertEqual((default, low, high), expected)
             for valid in (low, default, high):
                 self.assertEqual(number(valid, low, high, text), valid)
@@ -151,14 +156,19 @@ class GuiTest(unittest.TestCase):
                 with patch.object(a.plot, "draw_series", wraps=a.plot.draw_series) as draw:
                     a.draw(time.monotonic())
                 series = draw.call_args.args[1]
-                expected = {key + "_" + n for n in
-                            ("actual_deg", "target_deg", "plan_deg_s", "velocity_deg_s", "tff_nm", "torque")}
                 if key == "head":
-                    expected.update(("pitch_plan_deg_s", "imu_pitch_rate_deg_s", "head_mit_vel_deg_s"))
+                    expected = {"pitch_target_deg", "imu_pitch_filt_deg", "pitch_plan_deg_s",
+                                "imu_pitch_rate_deg_s", "head_mit_vel_deg_s", "head_velocity_deg_s",
+                                "head_tff_nm", "head_torque"}
                     for metric, channel in zip(a.metrics, ("pitch_plan_deg_s", "imu_pitch_rate_deg_s",
                                                            "head_mit_vel_deg_s", "head_velocity_deg_s")):
                         self.assertEqual(metric["text"], a._fmt_dm(keys.index(channel), "°/s"))
-                    self.assertTrue(a.dm_entries["head_decel_deg_s2"].winfo_ismapped())
+                    self.assertIn(f"{keys.index('pitch_target_deg'):+.2f}°", a.head_move_info["text"])
+                    self.assertEqual(set(a.dm_entries), set(DM_MODULES["head"]["params"]))
+                else:
+                    expected = {"neck_" + n for n in
+                                ("actual_deg", "target_deg", "plan_deg_s", "velocity_deg_s", "tff_nm", "torque")}
+                    self.assertEqual(a.dm_param_rows["neck_head_ff"]["text"], "实测颈速联动")
                 self.assertEqual({s[4] for s in series}, expected)
                 for k, _, unit, _, channel, dashed in series:
                     self.assertEqual(dashed, k in ("target", "plan", "tff", "pitch_plan", "mit_vel"))
@@ -196,28 +206,27 @@ class GuiTest(unittest.TestCase):
             params.update(values)
             for module in ("head", "neck"):
                 a.set_module(module)
-                if module == "head":
-                    set_text(a.dm_entries["head_decel_deg_s2"], 0)
-                    confirm.reset_mock()
-                    a.apply()
-                    confirm.assert_not_called()
-                    set_text(a.dm_entries["head_decel_deg_s2"], 4500)
                 tabs = a.dm_param_box.winfo_children()[0]
-                tabs.select(next(tab for tab in tabs.tabs() if tabs.tab(tab, "text") == "运动前馈"))
-                self.root.update()
-                self.assertEqual(tabs.tab(tabs.select(), "text"), "运动前馈")
-                changes = {module + "_gravity_scale": .875, module + "_accel_ff": .0125,
-                           module + "_friction_ff": .125, module + "_vel_ff": .625}
                 if module == "head":
-                    changes["head_neck_accel_ff"] = -.0125
+                    self.assertEqual([tabs.tab(tab, "text") for tab in tabs.tabs()], ["俯仰控制", "Yaw 联动"])
+                    changes = dict(head_jog_speed_deg_s=210, head_imu_kp=10, head_gravity_scale=.875)
+                    invalid = ("head_jog_speed_deg_s", 230.01)
+                else:
+                    tabs.select(next(tab for tab in tabs.tabs() if tabs.tab(tab, "text") == "运动前馈"))
+                    self.assertEqual(tabs.tab(tabs.select(), "text"), "运动前馈")
+                    changes = dict(neck_gravity_scale=.875, neck_accel_ff=.0125,
+                                   neck_friction_ff=.125, neck_vel_ff=.625)
+                    invalid = ("neck_vel_ff", 1.05)
+                self.root.update()
                 for name, v in changes.items():
                     self.assertTrue(a.dm_entries[name].winfo_ismapped())
                     set_text(a.dm_entries[name], v)
                 confirm.reset_mock()
-                set_text(a.dm_entries[module + "_vel_ff"], "1.05")
+                name, bad = invalid
+                set_text(a.dm_entries[name], bad)
                 a.apply()
                 confirm.assert_not_called()
-                set_text(a.dm_entries[module + "_vel_ff"], .625)
+                set_text(a.dm_entries[name], changes[name])
                 set_text(a.dm_entries[module + "_max_torque_nm"], 5.01)
                 a.apply()
                 confirm.assert_not_called()
@@ -226,21 +235,15 @@ class GuiTest(unittest.TestCase):
                 confirm.assert_called_once()
                 lines = peer.recv(1024).decode().splitlines()
                 self.assertEqual(lines[-1], "GET")
-                if module == "head":
-                    changes["head_decel_deg_s2"] = 4500
                 self.assertCountEqual(lines[:-1], [f"SET {k} {v:g}" for k,v in changes.items()])
                 params.update(changes)
                 readback()
-                if module == "head":
-                    self.assertIn("B", a.dm_param_rows["head_vel_ff"]["text"])
                 for name, v in changes.items():
                     self.assertEqual(float(a.dm_entries[name].get()), v)
                     del params[name]
                 readback()
                 for name in changes:
                     self.assertEqual(str(a.dm_entries[name]["state"]), "disabled")
-                if module == "head":
-                    self.assertNotIn("B", a.dm_param_rows["head_vel_ff"]["text"])
             for k in ("neck_speed_deg_s", "neck_accel_deg_s2"):
                 self.assertEqual(float(a.dm_entries[k].get()), values.pop(k))
             for k in values:
@@ -249,6 +252,25 @@ class GuiTest(unittest.TestCase):
             self.assertIn("升降", a.dm_param_rows["neck_speed_deg_s"]["text"])
             for k in values:
                 self.assertEqual(str(a.dm_entries[k]["state"]), "disabled")
+            a.disconnect("test")
+
+    def test_head_world_angle_fallback(self):
+        a = self.app
+        a.set_module("head")
+        a.draw(time.monotonic())
+        self.assertNotEqual(a.readings["target"]["text"], "—")
+        # Legacy encoder targets are in a different frame from the IMU.
+        a.sim = None
+        a.clear()
+        a.sock, peer = socket.socketpair()
+        with peer:
+            a.rows.append(dict(t=.1, head_target_deg=144, head_cmd_deg=143, head_plan_deg_s=45,
+                               imu_pitch_filt_deg=2.5, head_tau_est_nm=-.5,
+                               pitch_plan_deg_s=45, head_mit_vel_deg_s=-45))
+            a.draw(time.monotonic())
+            self.assertEqual(a.readings["target"]["text"], "—")
+            self.assertNotIn("144", a.head_move_info["text"])
+            self.assertIn("旧版车端", a.dm_hint["text"])
             a.disconnect("test")
 
     @patch("chassis_scope_gui.messagebox.askokcancel", return_value=True)

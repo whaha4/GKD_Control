@@ -24,30 +24,39 @@ void feedback(Hardware::DMMotor& motor, float angle, float torque = 0) {
 
 struct Rig {
     G g{Config::gimbal_config};
-    float neck, head, torque = 2.5f, neck_speed = 0.f;
+    float neck, head, torque = 2.5f, neck_speed = 0.f, head_speed = 0.f;
 
     explicit Rig(float start) : neck(start), head(start + Config::Bubin::encoder_rel_zero_deg) {
         g.robot_set = std::make_shared<Robot::Robot_set>();
         g.armed = true;
         g.sample.has_quat = g.sample.has_gyro = true;
-        g.neck_cmd_deg = g.prev_neck_actual_deg = neck;
+        g.neck_cmd_deg = neck;
         g.neck_recovering = neck < Config::Bubin::neck_min_deg;
-        g.head_cmd_deg = head;
     }
 
-    void step(int sw, float pitch, float stick = 0, float rate = 0, float gap = 0) {
+    void step(int sw, float pitch, float stick = 0, float rate = 0, float gap = 0,
+              int s1 = S1_MIDDLE, float interval = dt) {
         feedback(g.neck_motor, neck, torque);
         g.neck_motor.data_.velocity = neck_speed * rad;
         feedback(g.head_motor, head);
+        g.head_motor.data_.velocity = head_speed * rad;
         feedback(g.yaw_motor, Config::Bubin::yaw_zero_deg);
         g.sample.pitch = (pitch + gap) * rad;
         g.pitch_filt_valid = true;
         g.pitch_filt_rad = pitch * rad;
         g.pitch_rate_deg_s = rate;
-        g.now_s += dt;
-        g.bubin_apply_controls(0, stick, 0, 0, S1_MIDDLE, sw, dt);
-        g.bubin_demo_tick(dt);
+        g.now_s += interval;
+        g.bubin_apply_controls(0, stick, 0, 0, s1, sw, interval);
+        g.bubin_demo_tick(interval);
         assert(!g.neck_motor.registered() && !g.head_motor.registered());
+    }
+
+    // Ideal velocity tracking for the angle and guard tests. The separate
+    // dynamics fixture models inertia, actuator damping and sensor lag.
+    void follow_head() {
+        head_speed = g.head_mit_vel_rad_s / rad;
+        head += head_speed * dt;
+        assert(std::abs(g.head_plan_deg_s - head_speed) < .001f);
     }
 
     void contact() {
@@ -63,6 +72,7 @@ int main() {
     using namespace Config::Bubin;
     {
         static_assert(vel_limit_deg_s == 360.f && yaw_vel_limit_deg_s == 420.f);
+        static_assert(head_motor_kd == 1.05f && head_jog_speed_deg_s == 230.f);
         static_assert(neck_speed_deg_s == 300.f && neck_down_speed_deg_s == 300.f);
         static_assert(neck_accel_deg_s2 == 400.f && neck_down_accel_deg_s2 == 400.f);
         const Robot::Robot_set::Bubin_tune defaults{};
@@ -166,13 +176,19 @@ int main() {
         }
     }
     {
-        Target t;
-        t.advance(0,800,dt,-15,15,0,2.25f,1);
-        assert(t.weight > .49f && t.weight < .51f);
-        t.advance(0,800,dt,-15,15,0,4,1);
-        assert(t.suspended && t.weight == 0);
-        t.advance(0,800,dt,-15,15,0,0,1);
-        assert(!t.suspended && t.weight > 0 && t.weight < .03f);
+        Rig r(-67.3f);
+        r.contact();
+        const auto& target = r.g.pitch_target;
+        r.step(S2_MIDDLE,0,660);
+        const float before = target.deg;
+        assert(before > 0.f);
+        r.step(S2_MIDDLE,0,660,0,3.1f);
+        assert(target.suspended && target.weight == 0 && target.rate == 0);
+        assert(target.deg == before && r.g.head_mit_vel_rad_s == 0);
+        r.step(S2_MIDDLE,0,660,0,2.f);
+        assert(target.suspended && target.deg == before);
+        r.step(S2_MIDDLE,before);
+        assert(!target.suspended && target.deg == before);
     }
     {
         Rig r(-134);
@@ -190,14 +206,26 @@ int main() {
     assert(travel(cmd, -10, neck_min_deg, neck_max_deg) == neck_min_deg);
 
     for (float dir : {-1.f, 1.f}) {
-        Target t;
-        for (int i = 0; i < 400; ++i)
-            t.advance(dir * 60, 800, dt, -15, 15, t.deg, t.deg, 1);
-        assert(std::abs(t.deg - dir * 14) < 0.001f);
-        assert(t.advance(0, 800, dt, -15, 15, 0, 0, 1) == 0);
-        assert(limit_step(-dir, -1, dir * 15, dir * 14, -15, 15, dt, 5) == 0);
-        assert(limit_step(dir, -1, dir * 16, dir * 17, -15, 15, dt, 5) == dir);
-        assert(std::abs(limit_step(-dir, -1, dir * 13, dir * 14, -15, 15, dt, 5)) < .1f);
+        Rig r(-67.3f);
+        r.contact();
+        const float center = r.head;
+        const auto& g = r.g;
+        assert(g.head_motor.kd_ == head_motor_kd);
+        for (int i=0;i<300;++i) {
+            r.step(S2_MIDDLE,center-r.head,dir*660.f,-r.head_speed);
+            assert(g.armed && std::abs(g.pitch_target.deg)<=14.001f);
+            assert(std::abs(g.pitch_target.rate)<=230.001f);
+            assert(std::abs(g.head_tau_est_nm)<=5.001f && std::abs(g.head_tff_log)<=5.001f);
+            r.follow_head();
+            assert(std::abs(center-r.head)<15.f);
+        }
+        assert(std::abs(g.pitch_target.deg-dir*14.f)<.01f);
+        // At a world limit the motor may only stop or recover inwards,
+        // even with the stick still held outwards.
+        r.step(S2_MIDDLE,dir*15.1f,dir*660.f);
+        assert(dir*g.head_mit_vel_rad_s>=0.f && dir*g.head_tff_log>=0.f);
+        r.step(S2_MIDDLE,dir*16.f,-dir*660.f);
+        assert(dir*g.head_mit_vel_rad_s>0.f);
     }
     {
         Rig r(-137);
@@ -217,7 +245,9 @@ int main() {
         r.contact();
         auto& g = r.g;
         r.step(S2_MIDDLE, -2);
-        assert(g.head_cmd_deg < r.head); // negative pitch requires decreasing head encoder
+        assert(std::abs(g.head_mit_vel_rad_s/rad + 2.f*head_imu_kp) < .01f);
+        assert(std::abs(g.head_tff_log - head_gravity(r.neck*rad)) < .001f);
+        assert(std::abs(g.head_tau_est_nm - (g.head_tff_log + head_motor_kd*g.head_mit_vel_rad_s)) < .001f);
         for (int i = 0; i < 18; ++i) r.step(S2_MIDDLE, 0, 660);
         const float target = g.pitch_target.deg;
         assert(target > 0);
@@ -272,16 +302,15 @@ int main() {
         // Ideal encoder response to a base tilt, then a constant stick request.
         for (int i = 0; i < 750; ++i) {
             float measured = -3.6f - (r.head - initial_head);
-            r.step(S2_MIDDLE, measured, i >= 250 && i < 450 ? 660 : 0);
-            r.head = r.g.head_cmd_deg;
+            r.step(S2_MIDDLE, measured, i >= 250 && i < 450 ? 660 : 0,-r.head_speed);
+            r.follow_head();
             assert(std::abs(measured) < 15);
             if (i == 249) assert(std::abs(measured) < .05f);
         }
         assert(std::abs(r.g.pitch_target.deg - 14.f) < .01f);
         assert(std::abs(-3.6f - (r.head - initial_head) - 14.f) < .05f);
-        r.g.head_integral = -1.f;
         r.step(S2_MIDDLE, 15.4f, 660);
-        assert(r.g.head_cmd_deg >= r.head && r.g.head_integral >= 0);
+        assert(r.g.head_mit_vel_rad_s >= 0.f && r.g.head_tff_log >= 0.f);
     }
     for (float stuck : {-95.f, -70.f}) {
         Rig r(stuck);
@@ -334,8 +363,11 @@ int main() {
         rs.bubin_tune.neck_damp_nm_s_per_rad = .5f;
         r.neck -= .4f;
         r.step(S2_UP, 0);
-        assert(std::abs(g.head_cmd_deg - (r.head - .3f)) < .001f);
+        assert(std::abs(g.head_mit_vel_rad_s) < .001f); // position change alone is not a velocity
+        r.neck_speed = -80.f;
+        r.step(S2_UP, 0);
         assert(std::abs(g.head_plan_deg_s + 60.f) < .01f);
+        assert(std::abs(g.head_mit_vel_rad_s/rad + 60.f) < .01f);
         g.neck_motor.data_.velocity = -.8f;
         g.head_motor.data_.velocity = -.4f;
         g.bubin_publish_telemetry();
@@ -371,6 +403,7 @@ int main() {
         for (int j=0;j<48;++j) {
             r.head += g.neck_cmd_deg - r.neck;
             r.neck = g.neck_cmd_deg;
+            r.neck_speed=g.neck_plan_deg_s;
             r.step(S2_DOWN,0);
         }
         assert(g.neck_mit_vel_rad_s < -1.f && g.head_mit_vel_rad_s < 0.f);
@@ -380,6 +413,7 @@ int main() {
         g.bubin_demo_tick(dt);
         assert(g.neck_reversing && !g.neck_mit_vel_rad_s && !g.neck_plan_deg_s);
         assert(std::abs(g.neck_cmd_deg - r.neck) < .01f);
+        r.neck_speed=0;
         r.step(S2_MIDDLE,0);
         assert(!g.neck_reversing && g.neck_plan_deg_s > 0.f);
         r.step(S2_MIDDLE,0,0,0,5);
@@ -421,7 +455,7 @@ int main() {
         const float pos = g.neck_cmd_deg, integral = g.neck_integral;
         r.step(S2_MIDDLE,4);
         assert(g.level_paused && !g.neck_plan_deg_s && !g.neck_mit_vel_rad_s);
-        assert(!g.head_mit_vel_rad_s);
+        assert(g.head_mit_vel_rad_s>0.f); // level the head while the neck waits
         assert(g.neck_cmd_deg == pos && g.neck_integral == integral);
         g.robot_set->bubin_tune.neck_speed_deg_s = 0.f;
         r.step(S2_MIDDLE,0);
@@ -448,7 +482,6 @@ int main() {
         Rig r(neck_slow_zone_deg - .06f);
         auto& g = r.g;
         g.neck_plan_deg_s = g.neck_vel_deg_s = 16.5f;
-        g.head_ref.rate = 13.f * rad;
         r.neck_speed = 13.f;
         r.step(S2_MIDDLE,0);
         assert(g.neck_state == Neck::Approach && g.head_mit_vel_rad_s > 10.f*rad);
@@ -461,7 +494,7 @@ int main() {
         r.neck_speed = 12.f;
         r.head = r.neck + encoder_rel_zero_deg + encoder_rel_limit_deg + .1f;
         r.step(S2_MIDDLE,0);
-        assert(g.level_paused && !g.head_mit_vel_rad_s && !g.neck_mit_vel_rad_s);
+        assert(g.level_paused && g.head_mit_vel_rad_s<=0.f && !g.neck_mit_vel_rad_s);
     }
     {
         // 实测或指令任一先到最后 1° 都要减速，标称顶位处不再给 MIT 速度。
@@ -573,17 +606,86 @@ int main() {
         g.now_s += dt;
         g.bubin_apply_controls(0,0,0,0,S1_MIDDLE,S2_MIDDLE,dt);
         g.bubin_demo_tick(dt);
-        assert(g.neck_reversing && !g.neck_mit_vel_rad_s && !g.head_mit_vel_rad_s);
+        assert(g.neck_reversing && !g.neck_mit_vel_rad_s);
+        assert(g.head_mit_vel_rad_s < 0.f); // measured coast, not requested direction
         assert(std::abs(g.neck_integral) < 1e-5f);
         r.step(S2_MIDDLE,0);
         assert(g.neck_mit_vel_rad_s > 0.f);
     }
+    {
+        // The manual command must expire before the chassis-wide RC watchdog.
+        Robot::Robot_set::Bubin_rc_snapshot rc{};
+        rc.ch1 = 660;
+        rc.stamp(1000,true,true,rc_deadband,rc_timeout_ms);
+        const auto end = rc.rx_ms + head_manual_rc_timeout_ms;
+        assert(rc.fresh(end-1,head_manual_rc_timeout_ms));
+        assert(!rc.fresh(end,head_manual_rc_timeout_ms) && rc.fresh(end,rc_timeout_ms));
+    }
     for (float dir : {-1.f,1.f}) {
-        RateReference ref{dir * 50.f * rad,0.f};
-        ref.update(dir * 40.f * rad,16.f,dt,5.f * rad);
-        assert(std::abs(ref.rate) <= 5.f * rad && std::abs(ref.accel) <= 16.001f);
-        ref.update(dir,16.f,dt,0.f);
-        assert(!ref.rate && !ref.accel);
+        Rig r(-67.3f);
+        r.contact();
+        const auto& g = r.g;
+        const auto& target = g.pitch_target;
+        r.step(S2_MIDDLE,0.f,dir*660.f);
+        assert(std::abs(dir*target.rate-230.f)<.001f);
+        assert(std::abs(dir*g.head_plan_deg_s+230.f)<.001f);
+        assert(std::abs(target.deg-target.rate*dt)<.001f);
+        const float held = target.deg;
+        r.step(S2_MIDDLE,held,0,dir*90.f);
+        assert(target.rate==0 && target.deg==held && std::abs(g.head_mit_vel_rad_s)<1.e-5f);
+        r.step(S2_MIDDLE,held,dir*660.f);
+        const float turn = target.deg;
+        // A reversed stick must not continue pushing in the original direction.
+        r.head_speed = -dir*90.f;
+        r.step(S2_MIDDLE,turn,-dir*660.f,dir*90.f);
+        assert(target.deg==turn && !target.rate && !g.head_mit_vel_rad_s);
+        r.head_speed = 0.f;
+        for(int i=0;i<3;++i) r.step(S2_MIDDLE,target.deg,-dir*660.f);
+        assert(dir*target.rate<0 && dir*g.head_mit_vel_rad_s>0);
+        // No catch-up step after a control overrun or a stale IMU sample.
+        const float before=target.deg;
+        // Above the 10 ms Pitch gate but below the independent 25 ms yaw trip.
+        r.step(S2_MIDDLE,before,-dir*660.f,0,0,S1_MIDDLE,.015f);
+        assert(g.armed && target.rate==0 && target.deg==before && !g.head_mit_vel_rad_s);
+        r.g.sample.age_s=.030f;
+        r.step(S2_MIDDLE,before,-dir*660.f);
+        assert(g.armed && target.rate==0 && target.deg==before && !g.head_mit_vel_rad_s);
+        r.g.sample.age_s=0.f;
+        r.step(S2_MIDDLE,before,-dir*660.f);
+        assert(dir*target.rate<0);
+    }
+    for (float dir : {-1.f,1.f}) for (bool use_encoder : {false,true}) {
+        // Give only one guard a short stopping distance. It must limit both
+        // target advance and the resulting motor request in the same tick.
+        Rig r(-67.3f);
+        r.contact();
+        constexpr float room=1.5f;
+        const float angle = use_encoder ? 0.f : dir*(imu_pitch_max_deg-room);
+        if (use_encoder) r.head-=dir*(encoder_rel_limit_deg-encoder_rel_margin_deg-room);
+        else r.g.pitch_target.deg=angle;
+        const float cap=stopping_rate(room,head_brake_deg_s2,head_response_s);
+        r.step(S2_MIDDLE,angle,dir*660.f);
+        assert(r.g.armed && dir*r.g.pitch_target.rate>0 && dir*r.g.pitch_target.rate<=cap+.01f);
+        assert(-dir*r.g.head_plan_deg_s>0 && -dir*r.g.head_plan_deg_s<=cap+.01f);
+        // Closing faster than twice the cap eliminates outward motion.
+        r.head_speed=use_encoder ? -dir*150.f : 0.f;
+        r.step(S2_MIDDLE,angle,dir*660.f,use_encoder ? 0.f : dir*150.f);
+        assert(r.g.armed && r.g.pitch_target.rate==0 && dir*r.g.head_plan_deg_s>=0.f);
+    }
+    for (float dir : {-1.f,1.f}) for (bool firing : {true,false}) {
+        // Check both the switch and the post-fire filtering interval.
+        Rig r(-67.3f);
+        r.contact();
+        r.g.fire_quiet_s=firing ? 0.f : .5f;
+        float peak=0.f;
+        for (int i=0;i<25;++i) {
+            r.step(S2_MIDDLE,r.g.pitch_target.deg,dir*660.f,0,0,firing ? S1_UP : S1_MIDDLE);
+            const float rate=dir*r.g.pitch_target.rate;
+            assert(r.g.armed && rate>=0.f && rate<=60.001f);
+            assert(std::abs(r.g.head_plan_deg_s)<=60.001f);
+            peak=std::max(peak,rate);
+        }
+        assert(peak>59.f);
     }
     {
         Rig r(-95);
@@ -601,35 +703,65 @@ int main() {
         auto& g = r.g;
         g.homing = true;
         g.homing_step = G::HomingStep::Raise;
-        r.head = g.head_cmd_deg = 147.90f;
+        r.head = 147.90f;
         r.step(S2_MIDDLE,0.f);
         assert(g.armed && g.neck_cmd_deg == r.neck && g.level_paused);
-        assert(std::abs(g.head_cmd_deg - r.head) < .001f);
+        assert(g.head_mit_vel_rad_s <= 0.f && g.head_tff_log <= 0.f);
         r.step(S2_MIDDLE,-34.39f);
-        assert(g.head_cmd_deg < r.head && r.head - g.head_cmd_deg < .26f);
-        assert(g.head_tff_log <= 0 && g.head_mit_vel_rad_s <= 0);
+        assert(g.head_mit_vel_rad_s < 0.f && -g.head_mit_vel_rad_s*dt/rad < .26f);
+        assert(g.head_tff_log <= 0.f);
+        r.head = r.neck + encoder_rel_zero_deg + 19.f;
+        r.step(S2_MIDDLE,-19.f);
+        assert(g.head_plan_deg_s < 0.f && g.head_plan_deg_s >= -50.001f);
+    }
+    {
+        Rig r(-95);
+        for (int i=0; i<12; ++i) r.step(S2_MIDDLE,0.f);
+        assert(r.g.neck_plan_deg_s > 0.f);
+        r.g.neck_integral = 1.f;
+        r.g.sample.age_s = .02f;
+        r.step(S2_MIDDLE,0.f);
+        assert(r.g.level_paused && !r.g.neck_plan_deg_s && !r.g.neck_integral);
+        assert(std::abs(r.g.neck_cmd_deg-r.neck)<.001f);
+    }
+    {
+        Rig r(-67.3f);
+        r.contact();
+        auto& g = r.g;
+        auto& tune = g.robot_set->bubin_tune;
+        tune.head_jog_speed_deg_s = 40.f;
+        r.step(S2_MIDDLE,-3.f,660.f);
+        assert(std::abs(g.pitch_target.rate-40.f)<.001f && std::abs(g.head_plan_deg_s)<=40.001f);
+        tune.head_max_torque_nm = 0.f;
+        r.step(S2_MIDDLE,0.f,660.f);
+        assert(!g.pitch_target.rate && !g.head_plan_deg_s);
+        tune.head_max_torque_nm = 5.f;
+        g.pitch_target_delta_pending = 6.f;
+        r.g.sample.age_s = .02f;
+        const auto held = g.pitch_target.deg;
+        r.step(S2_MIDDLE,0.f);
+        r.g.sample.age_s = 0.f;
+        r.step(S2_MIDDLE,0.f);
+        assert(g.pitch_target.deg == held);
     }
     for (float sign : {-1.f,1.f}) {
-        // 模拟外环一直要求向外修正，同时保留一拍向外积分、速度、位置超前。
+        // 已有一拍向外纠偏；编码器到界后必须立即撤掉主动向外指令。
         Rig r(-67.3f);
         r.contact();
         auto& g = r.g;
         const float center = r.neck + encoder_rel_zero_deg;
+        r.step(S2_MIDDLE,-sign * 2.f);
+        assert(sign * g.head_mit_vel_rad_s < 0.f);
         r.head = center - sign * (encoder_rel_limit_deg + .1f);
-        g.head_cmd_deg = r.head - sign * 4.f;
-        g.head_integral = -sign;
-        g.head_ref.rate = -sign;
         r.step(S2_MIDDLE,-sign * 2.f);
         assert(g.armed && g.neck_state == Neck::Hold && g.neck_tff_log > 0.f);
-        assert(sign * (g.head_cmd_deg - r.head) > 0.f);
-        assert(sign * g.head_integral >= 0 && sign * g.head_tff_log >= 0);
-        assert(g.head_mit_vel_rad_s == 0.f && g.head_ref.rate == 0.f);
+        assert(sign * g.head_mit_vel_rad_s >= 0.f && sign * g.head_tff_log >= 0.f);
         r.step(S2_MIDDLE,sign * 2.f);
         assert(sign * g.head_mit_vel_rad_s > 0.f);
         // IMU 和编码器要求相反时，两侧均不得主动向外驱动。
         r.step(S2_MIDDLE,-sign * 16.f);
         assert(g.head_mit_vel_rad_s == 0.f && g.head_tff_log == 0.f);
-        assert(std::abs(g.head_cmd_deg - r.head) < .001f);
+        assert(g.head_plan_deg_s == 0.f);
     }
     for (float sign : {-1.f,1.f}) {
         Rig r(-67.3f);
@@ -639,7 +771,7 @@ int main() {
         // 回中状态下 IMU 持续偏低或偏高，编码器限位须单独起效。
         for (int j=0;j<1800;++j) {
             r.step(S2_MIDDLE,-sign * 2.f);
-            r.head = g.head_cmd_deg;
+            r.follow_head();
             assert(g.armed && g.pitch_target.deg == 0.f);
             assert(std::abs(center - r.head) <= encoder_rel_limit_deg - encoder_rel_margin_deg + .001f);
         }

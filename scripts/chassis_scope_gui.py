@@ -257,13 +257,13 @@ class Scope:
             tabs = ttk.Notebook(parent)
             tabs.pack(fill="x")
             motion = box(tabs)
-            tabs.add(motion, text="升降与联动" if key == "neck" else "位置与回平")
+            tabs.add(motion, text="升降与联动" if key == "neck" else "俯仰控制")
             if key == "neck":
                 hold = box(tabs)
                 tabs.add(hold, text="位置与保持")
-            feedforward = box(tabs)
-            tabs.add(feedforward, text="运动前馈")
-            if key == "head":
+                feedforward = box(tabs)
+                tabs.add(feedforward, text="运动前馈")
+            else:
                 move = box(tabs)
                 tabs.add(move, text="Yaw 联动")
                 self.head_move_status = label(move, "", 13, TEAL, True, wraplength=250, justify="left")
@@ -371,11 +371,13 @@ class Scope:
                 if name in PID_KEYS:
                     continue
                 parent = pages[2 if name.startswith("follow_") else 1 if name.startswith("yaw_rel_") else 0]
-            elif key in ("neck", "head"):
-                if name.endswith(("_vel_ff", "_gravity_scale", "_accel_ff", "_friction_ff", "_trigger_ff")):
+            elif key == "head":
+                parent = motion
+            elif key == "neck":
+                if name.endswith(("_vel_ff", "_gravity_scale", "_accel_ff", "_friction_ff")):
                     parent = feedforward
-                elif key == "neck" and (name in ("neck_pos_kp", "neck_ki", "neck_max_torque_nm",
-                                                 "neck_default_gravity_nm") or name.startswith("neck_hold_")):
+                elif name in ("neck_pos_kp", "neck_ki", "neck_max_torque_nm",
+                              "neck_default_gravity_nm") or name.startswith("neck_hold_"):
                     parent = hold
                 else:
                     parent = motion
@@ -386,10 +388,12 @@ class Scope:
             entry = field(row, "", 10 if key in ("neck", "head") else 12)
             entry.pack(side="right", ipady=2)
             self.dm_entries[name] = entry
-        if key in ("neck", "head"):
-            self.ff_hint = label(feedforward, "MIT 速度比例控制下发的目标速度。\n估算总力矩包含驱动器的速度反馈。",
-                                 12, MUTED, justify="left")
-            self.ff_hint.pack(anchor="w", pady=(7, 2))
+        if key == "neck":
+            label(feedforward, "MIT 速度比例控制下发的目标速度。\n估算总力矩包含驱动器的速度反馈。",
+                  12, MUTED, justify="left").pack(anchor="w", pady=(7, 2))
+        elif key == "head":
+            label(motion, "电机 Kd 固定为 1.05 N·m·s/rad。\n实测颈速联动在「颈部」页调节。",
+                  12, MUTED, justify="left").pack(anchor="w", pady=(7, 2))
         if key == "yaw":
             for name, entry in self.dm_entries.items():
                 entry.bind("<FocusIn>", lambda e, name=name: self.yaw_range_hint(name))
@@ -407,13 +411,6 @@ class Scope:
             for key in ("neck_speed_deg_s", "neck_accel_deg_s2"):
                 title = meta["params"][key][0]
                 self.dm_param_rows[key].configure(text=title.replace("抬升", "升降") if shared else title)
-        if self.module == "head":
-            legacy = self.sock and values and "head_decel_deg_s2" not in values
-            self.dm_param_rows["head_vel_ff"].configure(
-                text="MIT 速度比例" if legacy else meta["params"]["head_vel_ff"][0])
-            self.ff_hint.configure(text=("旧版车端共用 MIT 速度比例。" if legacy else
-                                         "此比例仅用于 B 模式手动俯仰。") +
-                                        "\n估算总力矩包含驱动器的速度反馈。")
         for name, entry in self.dm_entries.items():
             _, default, _, _ = meta["params"][name]
             entry.configure(state="normal")
@@ -1469,9 +1466,9 @@ class Scope:
             v = live.get(key)
             return "—" if v is None else f"{v:+.2f}°"
         self.head_move_info.configure(text=(
-            f"4310 电机角度  {fmt('head_actual_deg')}   指令 {fmt('head_target_deg')}\n"
+            f"世界目标角  {fmt('pitch_target_deg')}   IMU  {fmt('imu_pitch_filt_deg')}\n"
             f"ID7 编码器   {fmt('yaw_actual_deg')}   世界 yaw {fmt('yaw_world_deg')}\n"
-            f"IMU pitch    {fmt('imu_pitch_filt_deg')}"))
+            f"4310 电机角度  {fmt('head_actual_deg')}"))
         status = "等待连接普通驾驶版串级控制"
         if self.cascade_connected:
             status = "等待归位并进入 B 模式" if now - self.last_rx <= .12 else "遥测超时，禁止提交"
@@ -1617,8 +1614,9 @@ class Scope:
             states = {0: "Free", 1: "Approach", 2: "Hold", 3: "Release"}
             return f"模式 {mode_txt}  ·  颈部 {states.get(int(live.get('neck_state', -1)), '?')}"
         if self.module == "head":
-            return (f"模式 {mode_txt}  ·  电机反馈角度 {live.get('head_actual_deg', 0):+.2f}°"
-                    f"  ·  IMU pitch {live.get('imu_pitch_deg', 0):+.2f}°")
+            target = self._fmt_dm(live["pitch_target_deg"], "°") if "pitch_target_deg" in live else "—"
+            actual = self._fmt_dm(live["imu_pitch_filt_deg"], "°") if "imu_pitch_filt_deg" in live else "—"
+            return f"模式 {mode_txt}  ·  目标 {target}  ·  IMU {actual}"
         if self.module == "trigger":
             return f"状态 {live.get('trigger_status', 0):.0f}  ·  fire={live.get('fire', 0):.0f}  摩擦轮达标={live.get('friction_ready', 0):.0f}"
         if self.module == "yaw":
@@ -1691,7 +1689,8 @@ class Scope:
                   if self.module in ("yaw", "neck", "head") else "应用后将自动读回参数。"))
         if self.module in ("neck", "head") and self.sock and live and not locked:
             if f"{self.module}_tau_est_nm" not in live or (
-                    self.module == "head" and not {"pitch_plan_deg_s", "head_mit_vel_deg_s"} <= live.keys()):
+                    self.module == "head" and not {"pitch_target_deg", "imu_pitch_filt_deg",
+                                                   "pitch_plan_deg_s", "head_mit_vel_deg_s"} <= live.keys()):
                 self.dm_hint.configure(text="旧版车端缺少部分通道。缺失值显示为 —，请更新 NUC。", fg=RED)
         if self.module == "head":
             self.display_head_move(live)

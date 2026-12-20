@@ -66,8 +66,7 @@ struct Rig {
         g.robot_set = std::make_shared<Robot::Robot_set>();
         g.armed = true;
         g.sample.has_quat = g.sample.has_gyro = true;
-        g.neck_cmd_deg = g.neck_target_deg = g.prev_neck_actual_deg = n;
-        g.head_cmd_deg = g.head_target_deg = h;
+        g.neck_cmd_deg = g.neck_target_deg = n;
         nt=nload();
         ht=hload();
     }
@@ -98,7 +97,7 @@ struct Rig {
         for(int k=0;k<sub;++k) {
             // Motor-local MIT damping and a first-order torque response.
             nt += (g.neck_tff_log + kd*(nref-nv) - nt)*(ds/(ds+L.tau));
-            ht += (g.head_tff_log + g.head_command_kd*(href-hv) - ht)*(ds/(ds+std::min(.006, L.tau)));
+            ht += (g.head_tff_log + g.head_motor.kd_*(href-hv) - ht)*(ds/(ds+std::min(.006, L.tau)));
             // 可选局部阻力只用于下行末端灵敏度试验，未作实车摩擦标定。
             const double drag = drag_nm == 0. ? 0. : drag_nm *
                 std::exp(-std::pow((n-drag_center)/.135,2)) *
@@ -233,8 +232,7 @@ struct Rig {
     void start_hold() {
         n=top;
         h=head_at_top;
-        g.neck_cmd_deg=g.prev_neck_actual_deg=g.contact_angle_deg=n;
-        g.head_cmd_deg=g.head_target_deg=h;
+        g.neck_cmd_deg=g.contact_angle_deg=n;
         g.gravity_hold_nm=nt=nload();
         ht=hload();
         g.preload_nm=Config::Bubin::preload_torque_nm;
@@ -302,8 +300,16 @@ struct Rig {
             else if(settled<0.) settled=(j+1-std::max(0,change))*dt;
         }
         const bool delayed=L.raw_tau>.020;
-        ok=ok && (half ? std::abs(start)<1. : dir*start < -12.) &&
-           (!interrupt || change>=0) && (delayed || move!=Move::Full || plan>=229.99);
+        ok=ok && (half ? std::abs(start)<1. : dir*start < -12.) && (!interrupt || change>=0);
+        if (!delayed) {
+            // Require actual motion and settling, even if the reference reached full speed.
+            ok=ok && settled>=0. && std::abs(pitch()-g.pitch_target.deg)<=.5;
+            if (move==Move::Full)
+                ok=ok && plan>=229.99 && peak>=.9*head_jog_speed_deg_s &&
+                   peak<=1.15*head_jog_speed_deg_s && dir*pitch()>13.;
+            if (interrupt) ok=ok && stop_s>=0. && stop_s<=.10;
+            if (move==Move::Reverse) ok=ok && dir*pitch() < -13.;
+        }
         std::printf("%s %s %s start=%.2f end=%.2f peak=%.1f back=%.1f plan=%.1f "
                     "n95=%d n230=%d angle=%.3f encoder=%.3f torque=%.3f est=%.3f "
                     "gap=%.2f paused=%d switch=%.2f speed=%.1f brake_deg=%.3f stop_s=%.3f "

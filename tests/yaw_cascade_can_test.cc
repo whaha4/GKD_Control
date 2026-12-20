@@ -67,8 +67,7 @@ static void follow_position() {
     g.pitch_filt_valid = g.yaw_world_valid = true;
     g.mode = 'B';
     g.neck_state = G::NeckState::Hold;
-    g.contact_angle_deg = g.prev_neck_actual_deg = g.neck_cmd_deg = -67.3f;
-    g.head_cmd_deg = g.contact_angle_deg + encoder_rel_zero_deg;
+    g.contact_angle_deg = g.neck_cmd_deg = -67.3f;
     g.yaw_world_deg = 179;
     assert(g.csv_log.open("build/cascade_checks/feedback_test.csv"));
     g.yaw_motor.enable();

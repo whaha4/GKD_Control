@@ -27,21 +27,6 @@ inline float head_gravity(float neck_angle) {
     return -0.68f + 0.26f * std::cos(std::clamp(neck_angle, -2.34f, -1.18f));
 }
 
-// 只对平滑的规划量求差分。停止或切换方向时不把单拍的突变当作实际加速度。
-struct RateReference {
-    float rate = 0.f, accel = 0.f;
-    void update(float request, float max_accel, float dt, float limit) {
-        request = std::clamp(request, -limit, limit);
-        if (dt <= 0 || dt > .02f || request == 0.f || rate * request < 0.f) {
-            rate = accel = 0.f;
-            return;
-        }
-        const float dv = std::clamp(request - rate, -max_accel * dt, max_accel * dt);
-        rate = std::clamp(rate + dv, -limit, limit);
-        accel = dv / dt;  // 限速强制截断的部分不参与惯性前馈
-    }
-};
-
 struct MitCommand {
     float velocity = 0.f, tff = 0.f, estimated = 0.f;
 };
@@ -196,63 +181,21 @@ inline float stopping_rate(float room, float decel, float delay) {
     return (2.f * decel * room) / (std::sqrt(dv*dv + 2.f*decel*room) + dv);
 }
 
-struct HeadTravel {
-    float positive, negative;
-
-    float limit(float direction) const { return direction > 0.f ? positive : negative; }
-
-    // 姿态和机械行程分别留出响应距离。接近速度已经超过包络时提前减小推力。
-    static float cap(float room, float closing, float decel, float delay) {
-        const float allowed = stopping_rate(room, decel, delay);
-        return std::max(0.f, allowed - std::max(0.f, closing - allowed));
-    }
-};
-
-// 角度和速度均使用世界系的度、度/秒。这里不做电机方向转换。
+// 角度和角速度均在世界系。摇杆回中冻结目标，姿态分歧时停止推进。
 struct Target {
-    float deg = 0, rate = 0;
+    float deg = 0.f, rate = 0.f;
     bool suspended = false;
     float weight = 1.f;
 
-    float advance(float request, float accel, float dt, float lo, float hi,
-                  float pitch, float raw, float margin, float decel = 0.f,
-                  float speed_cap = INFINITY) {
-        // 快速转向时两个估计可能差数度。暂停推进目标和外环，恢复时保留原目标。
-        const float gap = std::abs(pitch - raw);
-        suspended = gap > (suspended ? 1.5f : 3.0f);
-        // 分歧渐增时平滑减弱外环。严重分歧立即停，恢复时用 0.25 s 淡入。
+    void update(float request, float dt, float gap, float lo, float hi) {
+        suspended = gap > (suspended ? 1.5f : 3.f);
         const float confidence = std::clamp((3.f - gap) / 1.5f, 0.f, 1.f);
-        const float target = confidence * confidence * (3.f - 2.f * confidence);
-        weight = suspended ? 0.f : std::min(target, weight + 4.f * std::max(0.f, dt));
-        if (suspended || request == 0 || accel <= 0 || dt <= 0 || dt > .020f ||
-            request * rate < 0.f || speed_cap <= 0.f) {
-            rate = 0;
-            return 0;
-        }
-        const float lower = lo + margin, upper = hi - margin;
-        const float room = request > 0 ? upper - std::max({deg, pitch, raw})
-                                       : std::min({deg, pitch, raw}) - lower;
-        if (decel <= 0.f) decel = accel;
-        const float braking = std::min(speed_cap, stopping_rate(room, decel, dt * .5f));
-        const float dv = (std::abs(request) > std::abs(rate) ? accel : decel) * dt;
-        rate += std::clamp(request - rate, -dv, dv);
-        rate = std::clamp(rate, -braking, braking);
+        weight = suspended ? 0.f : std::min(confidence * confidence * (3.f - 2.f * confidence),
+                                             weight + 4.f * dt);
         const float prev = deg;
-        deg = std::clamp(deg + rate * dt, lower, upper);
-        if (deg == upper || deg == lower) rate = (deg - prev) / dt;
-        return rate;
+        if (!suspended) deg = std::clamp(deg + request * dt, lo, hi);
+        rate = (deg - prev) / dt;
     }
 };
-
-// 两个估计任一接近边界就减速，越界后始终允许向内恢复。
-inline float limit_step(float step, float sign, float pitch, float raw,
-                        float lo, float hi, float dt, float zone) {
-    const float room = sign * step > 0 ? hi - std::max(pitch, raw)
-                                       : std::min(pitch, raw) - lo;
-    if (room <= 0) return 0;
-    if (room >= zone) return step;
-    // 以剩余距离限制外推速度，同时限制单拍位移。
-    return std::copysign(std::min(std::abs(step), room * std::min(1.f, 10.f * dt)), step);
-}
 
 }  // namespace Gimbal::BubinPitch
