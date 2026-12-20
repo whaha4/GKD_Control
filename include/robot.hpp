@@ -119,20 +119,21 @@ namespace Robot
             float chassis_accel_mps2 = 2.5f;
             float chassis_max_wheel_mps = 0.85f;
             // B-mode follow, with legacy I/D units at 2 ms.
-            float follow_kp = 1.6f;
-            float follow_ki = 0.0f;
-            float follow_kd = 10.0f;
+            float follow_kp = 1.2f;
+            float follow_ki = .0004f;
+            float follow_kd = 25.f;
             float follow_rate_ff = 1.0f;
             float follow_max_out = 6.0f;
-            float follow_max_iout = 0.2f;
+            float follow_max_iout = .04f;
 
             float head_pos_kp = 35.0f;
             float head_ki = 20.0f;
             float head_imu_kp = 5.0f;
             float head_imu_max_deg_s = 50.0f;
             float head_max_torque_nm = 5.0f;
-            float head_jog_speed_deg_s = 60.0f;
-            float head_accel_deg_s2 = 800.0f;
+            float head_jog_speed_deg_s = 230.0f;
+            float head_accel_deg_s2 = 4000.0f;
+            float head_decel_deg_s2 = 5000.0f;
             float head_damp_nm_s_per_rad = 0.5f;
 
             float neck_pos_kp = 50.0f;
@@ -149,7 +150,7 @@ namespace Robot
             float neck_gravity_scale = 1.0f;
             float neck_accel_ff = 0.025f;
             float neck_friction_ff = 0.25f;
-            float head_vel_ff = 0.90f;
+            float head_vel_ff = 1.0f;
             float head_gravity_scale = 1.0f;
             float head_accel_ff = 0.002f;
             float head_friction_ff = 0.05f;
@@ -160,10 +161,11 @@ namespace Robot
             float neck_default_gravity_nm = 2.45f;
 
             float yaw_pos_kp = 20.0f;
-            float yaw_angle_kp = 5.f, yaw_rate_kp = 1.5f, yaw_rate_ki = .6f;
-            float yaw_rate_limit = 360.f, yaw_tau_limit = 2.f;
+            float yaw_angle_kp = 4.5f, yaw_angle_ki = .2f, yaw_angle_kd = .1f;
+            float yaw_rate_kp = 1.5f, yaw_rate_ki = .6f, yaw_rate_kd = .004f;
+            float yaw_rate_limit = 420.f, yaw_tau_limit = 10.f;
             float yaw_ki = 0.0f;
-            float yaw_max_torque_nm = 5.0f;
+            float yaw_max_torque_nm = 10.f;
             float yaw_speed_deg_s = 200.0f;
             float yaw_accel_deg_s2 = 350.0f;
             float yaw_rel_kp = 12.0f;
@@ -204,6 +206,7 @@ namespace Robot
         float bubin_head_cmd_deg = 0.0f;
         float bubin_head_torque = 0.0f;
         float neck_plan_deg_s = 0.f, head_plan_deg_s = 0.f;
+        float pitch_plan_deg_s = 0.f, head_mit_vel_deg_s = 0.f;
         float neck_velocity_deg_s = 0.f, head_velocity_deg_s = 0.f;
         float neck_tff_nm = 0.f, head_tff_nm = 0.f;
         float neck_tau_est_nm = 0.f, head_tau_est_nm = 0.f;
@@ -223,6 +226,9 @@ namespace Robot
         int lock_count = 0;
         std::string last_lock_reason;
         float lock_yaw_velocity_deg_s = 0;
+        float lock_yaw_trip_deg_s = 0, lock_yaw_world_deg_s = 0;
+        float lock_yaw_pred_deg_s = 0, lock_yaw_diff_deg_s = 0;
+        bool lock_yaw_diff_valid = false;
         bool bubin_imu_ok = false;
         float bubin_imu_pitch_deg = 0.0f;
         float bubin_imu_pitch_filt_deg = 0.0f;

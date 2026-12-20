@@ -2,11 +2,30 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace Chassis {
 // B mode only. Relative angle and measured rotor speed are in rad and rad/s.
 // Keep the operator's legacy I/D units, normalized to the old 2 ms loop.
 struct BubinFollow {
+    // ID7 reports a multi-turn shaft angle relative to the homed zero. A
+    // half-turn *change in one sample* cannot be a real motion. Reject a
+    // discontinuity (e.g. a position range rollover) before changing direction.
+    // Keep observing during S2 Hold, independently of PID resets.
+    struct EncoderAngle {
+        float radians = 0;
+        bool valid = false;
+
+        bool observe(float multi_turn_rad) {
+            if (!std::isfinite(multi_turn_rad) ||
+                (valid && std::abs(multi_turn_rad - radians) >= std::numbers::pi_v<float>))
+                return false;
+            radians = multi_turn_rad;
+            valid = true;
+            return true;
+        }
+    };
+
     float integral = 0, speed = 0, ff_mps = 0;
 
     void reset() { *this = {}; }
@@ -27,6 +46,8 @@ struct BubinFollow {
         speed += dt / (.020f + dt) * (rotor - speed);
         float limit = std::min(p.follow_max_out, p.chassis_max_wheel_mps);
         if (sweep) limit = std::min(limit, .12f);
+        // In ordinary B mode rel retains full turns. P, I and feedforward must
+        // all use the same signed error, including while catching up on release.
         const float prop = p.follow_kp * rel;
         const float deriv = p.follow_kd * nominal * speed;
         // Pure-turn logs give about 270 deg/s per m/s of common wheel speed.
@@ -44,10 +65,14 @@ struct BubinFollow {
             integral = 0;
         }
         const float cap = std::min(limit, p.follow_max_iout);
-        integral = p.follow_ki > 0 ? std::clamp(integral, -cap, cap) : 0.f;
+        // Accumulate only near alignment. A long saturated turn must not
+        // leave a wheel request after the chassis crosses the gimbal heading.
+        const bool trim = !braking && p.follow_ki > 0 && std::abs(rel) < .20f &&
+                          std::abs(rel) > .0035f;
+        integral = trim && integral * rel > 0 ? std::clamp(integral, -cap, cap) : 0.f;
         const float base = prop + deriv + ff;
         const float raw = base + integral;
-        if (!braking && (std::abs(raw) < limit || raw * rel <= 0))
+        if (trim && (std::abs(raw) < limit || raw * rel <= 0))
             integral = std::clamp(integral + p.follow_ki * rel * dt / nominal, -cap, cap);
         return -direction * std::clamp(base + integral, -limit, limit);
     }

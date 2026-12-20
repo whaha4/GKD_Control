@@ -83,25 +83,27 @@ DM_MODULES = {
         "name": "头部 DM4310",
         "bus": "can1  ID 5  /  Master 0x15  ·  MIT 软件位置环",
         "traces": {
-            "actual": ("实际位置", "°", "#26dccc", "head_actual_deg"),
-            "velocity": ("实际速度", "°/s", "#72d6fb", "head_velocity_deg_s"),
-            "torque": ("实际力矩", "N·m", "#ff7891", "head_torque"),
-            "target": ("目标位置", "°", "#ffbc62", "head_target_deg"),
-            "plan": ("目标速度", "°/s", "#d3a2ff", "head_plan_deg_s"),
-            "tff": ("MIT 前馈力矩", "N·m", "#b2dc6a", "head_tff_nm"),
-            "tau_est": ("估算总力矩", "N·m", "#e9b3ff", "head_tau_est_nm"),
+            "pitch_plan": ("世界目标速度", "°/s", "#ffda71", "pitch_plan_deg_s"),
+            "imu_rate": ("IMU 实测速度", "°/s", "#73dc83", "imu_pitch_rate_deg_s"),
+            "imu_filt": ("IMU 融合角", "°", "#b2dc6a", "imu_pitch_filt_deg"),
+            "mit_vel": ("MIT 指令速度", "°/s", "#ed8dfc", "head_mit_vel_deg_s"),
+            "velocity": ("电机实测速度", "°/s", "#72d6fb", "head_velocity_deg_s"),
+            "plan": ("指令角变化率", "°/s", "#c6d7ef", "head_plan_deg_s"),
+            "target": ("电机目标角度", "°", "#ffbc62", "head_target_deg"),
+            "actual": ("电机反馈角度", "°", "#26dccc", "head_actual_deg"),
             "cmd": ("指令角度", "°", "#f0f4ff", "head_cmd_deg"),
+            "tff": ("MIT 前馈力矩", "N·m", "#b2dc6a", "head_tff_nm"),
+            "torque": ("实际力矩", "N·m", "#ff7891", "head_torque"),
+            "tau_est": ("估算总力矩", "N·m", "#e9b3ff", "head_tau_est_nm"),
+            "imu": ("IMU 原始角", "°", "#95aaff", "imu_pitch_deg"),
             "status": ("状态码", "raw", "#ff9768", "head_status"),
-            "imu": ("IMU pitch 原始", "°", "#ffda71", "imu_pitch_deg"),
-            "imu_filt": ("IMU pitch 融合", "°", "#73dc83", "imu_pitch_filt_deg"),
-            "imu_rate": ("IMU pitch 角速度", "°/s", "#c6d7ef", "imu_pitch_rate_deg_s"),
         },
-        "default": ["actual", "velocity", "torque", "target", "plan", "tff"],
+        "default": ["actual", "velocity", "torque", "target", "plan", "tff", "pitch_plan", "imu_rate", "mit_vel"],
         "metrics": [
-            ("实际位置", "head_actual_deg", "°"),
-            ("实际速度", "head_velocity_deg_s", "°/s"),
-            ("实际力矩", "head_torque", "N·m"),
-            ("IMU pitch 融合", "imu_pitch_filt_deg", "°"),
+            ("世界目标速度", "pitch_plan_deg_s", "°/s"),
+            ("IMU 实测速度", "imu_pitch_rate_deg_s", "°/s"),
+            ("MIT 指令速度", "head_mit_vel_deg_s", "°/s"),
+            ("电机实测速度", "head_velocity_deg_s", "°/s"),
         ],
         "params": {
             "head_pos_kp": ("位置环 Kp", 35, 0, 300),
@@ -110,9 +112,10 @@ DM_MODULES = {
             "head_imu_kp": ("IMU 水平环 Kp", 5, 0, 30),
             "head_imu_max_deg_s": ("IMU 最大修正 °/s", 50, 0, 200),
             "head_max_torque_nm": ("力矩上限 N·m", 5, 0, 5),
-            "head_jog_speed_deg_s": ("ch1 手动速度 °/s", 60, 0, 300),
-            "head_accel_deg_s2": ("手动加速度 °/s²", 800, 0, 5000),
-            "head_vel_ff": ("MIT 速度比例", 0.90, 0.0, 1.0),
+            "head_jog_speed_deg_s": ("ch1 手动速度 °/s", 230, 0, 300),
+            "head_accel_deg_s2": ("手动加速度 °/s²", 4000, 0, 5000),
+            "head_decel_deg_s2": ("手动减速度 °/s²", 5000, 1, 5000),
+            "head_vel_ff": ("B 手动 MIT 速度比例", 1.0, 0.0, 1.0),
             "head_gravity_scale": ("重力补偿比例", 1.0, 0.0, 1.2),
             "head_accel_ff": ("惯量前馈 kg·m²", 0.002, 0.0, 0.05),
             "head_friction_ff": ("摩擦前馈 N·m", 0.05, 0.0, 0.6),
@@ -169,18 +172,31 @@ DM_MODULES = {
             "world_ctl": ("世界闭环", "raw", "#95aaff", "yaw_world_control"),
             "error": ("控制误差", "°", "#26dccc", "yaw_error_deg"),
             "velocity": ("ID7 相对速度", "°/s", "#90bfff", "yaw_velocity_deg_s"),
+            "id7_diff": ("ID7 角度差分", "°/s", "#ffbc62", "yc_id7_diff_deg_s"),
+            "id7_pred": ("ID7 速度预测", "°/s", "#ed8dfc", "yc_id7_pred_deg_s"),
+            "rel_budget": ("相对速度预限值", "°/s", "#24dccc", "yc_rel_budget_deg_s"),
+            "drive_scale": ("同向力矩系数", "比例", "#ed86b1", "yc_torque_scale"),
+            "reverse": ("反打减速", "raw", "#65d3c8", "yc_reverse_brake"),
+            "follow_scale": ("跟随系数", "比例", "#ffbc62", "yc_follow_scale"),
             "gyro_raw": ("未滤波世界角速度", "°/s", "#6bc2da", "yaw_world_raw_deg_s"),
             "yaw_ff": ("速度前馈力矩", "N·m", "#ed86b1", "yaw_rate_ff_nm"),
             "follow_ff": ("跟随前馈", "m/s", "#c4bdff", "follow_ff_mps"),
-            "gyro": ("世界角速度", "°/s", "#73dc83", "yaw_world_rate_deg_s"),
-            "rate": ("目标角速度", "°/s", "#ffbc62", "yaw_target_rate_deg_s"),
+            "gyro": ("IMU 世界速度", "°/s", "#73dc83", "yaw_world_rate_deg_s"),
+            "rate": ("世界目标速度", "°/s", "#ffbc62", "yaw_target_rate_deg_s"),
             "rate_err": ("内环速度误差", "°/s", "#c7a1ff", "yc_rate_error_deg_s"),
             "stick_rate": ("摇杆角速度", "°/s", "#67befc", "yc_stick_deg_s"),
-            "tau_limit": ("力矩限幅", "raw", "#f67985", "yc_saturated"),
+            "tau_limit": ("力矩饱和 0/1", "raw", "#f67985", "yc_saturated"),
+            "effective_tau": ("有效限矩", "N·m", "#ffbc62", "yc_effective_tau_nm"),
             "tff": ("指令力矩", "N·m", "#ce98ff", "yaw_tff_nm"),
             "integral": ("积分力矩", "N·m", "#f9dc84", "yaw_integral_nm"),
+            "angle_i": ("位置 I 输出", "°/s", "#8df2ba", "yc_angle_i_deg_s"),
+            "angle_d": ("位置 D 输出", "°/s", "#fea4d0", "yc_angle_d_deg_s"),
+            "rate_d": ("速度 D 力矩", "N·m", "#8aceff", "yc_rate_d_nm"),
             "brake": ("松杆减速", "raw", "#65d3c8", "yaw_release_brake"),
             "rel_trip": ("相对速度阈值", "°/s", "#ff9696", "yaw_rel_trip_deg_s"),
+            "rel_limited": ("相对速度预限 0/1", "raw", "#d68dff", "yc_rel_limited"),
+            "osc_ff": ("往复速度前馈", "°/s", "#25c7c0", "yc_osc_ff_deg_s"),
+            "osc_center": ("往复中心", "°", "#a3b5e0", "yc_osc_center_deg"),
             "over_ms": ("连续超速", "ms", "#f8c39b", "yaw_over_ms"),
         },
         "default": ["error", "velocity", "torque", "tff"],
@@ -191,28 +207,31 @@ DM_MODULES = {
             ("力矩", "yaw_torque", "N·m"),
         ],
         "params": {
-            "yaw_pos_kp": ("世界角 Kp", 20, 0, 300),
-            "yaw_angle_kp": ("外环位置 Kp", 5, .1, 15),
-            "yaw_rate_kp": ("内环速度 Kp", 1.5, .05, 4),
-            "yaw_rate_ki": ("内环速度 Ki", .6, 0, 4),
-            "yaw_rate_limit": ("世界限速 °/s", 360, 5, 360),
-            "yaw_tau_limit": ("限矩 N·m", 2, .1, 5),
-            "yaw_ki": ("世界角 Ki", 0, 0, 300),
-            "yaw_damp_nm_s_per_rad": ("世界角阻尼", 0.7, 0, 5),
+            "yaw_pos_kp": ("世界角 Kp", 20, 0, 500),
+            "yaw_angle_kp": ("位置环 Kp", 4.5, .1, 72),
+            "yaw_angle_ki": ("位置环 Ki", .2, 0, 120),
+            "yaw_angle_kd": ("位置环 Kd", .1, 0, 36),
+            "yaw_rate_kp": ("速度环 Kp", 1.5, .05, 10),
+            "yaw_rate_ki": ("速度环 Ki", .6, 0, 50),
+            "yaw_rate_kd": ("速度环 Kd", .004, 0, 2.5),
+            "yaw_rate_limit": ("世界限速 °/s", 420, 5, 2000),
+            "yaw_tau_limit": ("串级限矩 N·m", 10, .1, 10),
+            "yaw_ki": ("世界角 Ki", 0, 0, 500),
+            "yaw_damp_nm_s_per_rad": ("世界角阻尼", 0.7, 0, 10),
             "yaw_rate_ff": ("速度前馈比例", 0.6, 0, 1),
-            "follow_rate_ff": ("跟随前馈比例", 1.0, 0, 1.0),
-            "yaw_speed_deg_s": ("最大速度 °/s", 200, 0, 300),
-            "yaw_accel_deg_s2": ("起速斜坡 °/s²", 350, 10, 1500),
-            "yaw_rel_kp": ("相对角 Kp", 12, 0, 40),
-            "yaw_rel_damp": ("相对角附加阻尼", 0, 0, 0.5),
-            "yaw_rel_limit_nm": ("相对限幅 N·m", 1.2, 0, 5),
-            "yaw_max_torque_nm": ("总限幅 N·m", 5, 0, 10),
+            "follow_rate_ff": ("跟随前馈比例", 1.0, 0, 3),
+            "yaw_speed_deg_s": ("最大速度 °/s", 200, 0, 2000),
+            "yaw_accel_deg_s2": ("起速斜坡 °/s²", 350, 10, 5000),
+            "yaw_rel_kp": ("相对角 Kp", 12, 0, 100),
+            "yaw_rel_damp": ("相对角附加阻尼", 0, 0, 5),
+            "yaw_rel_limit_nm": ("相对限幅 N·m", 1.2, 0, 10),
+            "yaw_max_torque_nm": ("共用限矩 N·m", 10, 0, 10),
             "yaw_ch0_sign": ("ch0 方向 ±1", -1, -1, 1),
-            "follow_kp": ("follow-gimbal Kp", 1.6, 0, 50),
-            "follow_ki": ("follow-gimbal Ki", 0, 0, 50),
-            "follow_kd": ("follow-gimbal Kd", 10, 0, 200),
+            "follow_kp": ("跟随 Kp", 1.2, 0, 100),
+            "follow_ki": ("跟随 Ki / 2 ms", .0004, 0, 100),
+            "follow_kd": ("跟随 Kd / 2 ms", 25, 0, 500),
             "follow_max_out": ("follow 输出限幅", 6, 0, 20),
-            "follow_max_iout": ("follow 积分限幅", 0.2, 0, 10),
+            "follow_max_iout": ("跟随积分限幅 m/s", .04, 0, 10),
         },
     },
     "friction": {
@@ -244,6 +263,26 @@ DM_MODULES = {
 
 
 FLOAT32_MAX = float.fromhex("0x1.fffffep+127")
+
+
+def yaw_osc_demand(amplitude, period, limits):
+    """Peak speed and acceleration of the requested sine, before the rate ramp."""
+    omega = 2 * pi / period
+    speed = abs(amplitude) * omega
+    acceleration = speed * omega
+    warnings = []
+    if "yaw_rate_limit" in limits and speed > limits["yaw_rate_limit"]:
+        warnings.append("超限速")
+    if "yaw_accel_deg_s2" in limits and acceleration > limits["yaw_accel_deg_s2"]:
+        warnings.append("超起速斜坡")
+    return f"需求 {speed:.0f}°/s、{acceleration:.0f}°/s²", "、".join(warnings)
+
+
+def yaw_cap(values):
+    if "yaw_tau_limit" in values and "yaw_max_torque_nm" in values:
+        cap = min(values["yaw_tau_limit"], values["yaw_max_torque_nm"])
+        return min(cap, values.get("yc_output_limit_nm", cap)) if values.get("yc_active") else cap
+    return None
 
 
 def number(value, low, high, label):
@@ -293,6 +332,9 @@ class Protocol:
                 raise ValueError("遥测数据不完整")
             d = dict(zip(self.channels, values[1:]))
             d["t"] = values[0]
+            cap = yaw_cap(d)
+            if cap is not None and d.get("yc_enabled"):
+                d["yc_effective_tau_nm"] = cap
             if "lock_count" in d:
                 seq, reason = self.last_lock
                 d["last_lock_reason"] = reason if d["lock_count"] == seq else ""
@@ -456,14 +498,20 @@ class Demo:
             "gravity_hold_nm": 2.45,
             "preload_nm": 0.5,
             "neck_hold_trim_nm": 0.05 * sw,
-            "head_actual_deg": 144.7 + 0.3 * sin(t * 1.1),
-            "head_target_deg": 144.7,
-            "head_cmd_deg": 144.7,
+            # B 模式示例，世界俯仰为正时头部电机反转。
+            "pitch_plan_deg_s": 11 * cos(t * 1.1),
+            "imu_pitch_rate_deg_s": 10.78 * cos(t * 1.1 - 0.04),
+            "imu_pitch_deg": 9.8 * sin(t * 1.1 - 0.04) + 0.05 * sin(t * 16),
+            "imu_pitch_filt_deg": 9.8 * sin(t * 1.1 - 0.04),
+            "head_actual_deg": 144.7 - 9.8 * sin(t * 1.1 - 0.04),
+            "head_target_deg": 144.7 - 10 * sin(t * 1.1),
+            "head_cmd_deg": 144.7 - 10 * sin(t * 1.1),
+            "head_plan_deg_s": -11 * cos(t * 1.1),
+            "head_mit_vel_deg_s": -11 * cos(t * 1.1) + 0.2 * sin(t * 1.1),
+            "head_velocity_deg_s": -10.78 * cos(t * 1.1 - 0.04),
             "head_torque": -0.45 + 0.1 * sin(t * 1.1),
+            "head_tff_nm": -0.45 + 0.1 * sin(t * 1.1 + 0.04),
             "head_status": 1,
-            "imu_pitch_deg": -2.1 + 0.5 * sin(t * 0.7),
-            "imu_pitch_filt_deg": -0.2 + 0.3 * sin(t * 0.7),
-            "imu_pitch_rate_deg_s": 1.2 * cos(t * 0.7),
             "trigger_target": -10.0 if d.get("chassis_meas0", 0) > 0.25 else 0.0,
             "trigger_vel": -9.9 if d.get("chassis_meas0", 0) > 0.25 else 0.0,
             "trigger_torque": -3.5 if d.get("chassis_meas0", 0) > 0.25 else 0.0,
@@ -481,6 +529,7 @@ class Demo:
             "yaw_velocity_deg_s": 0.6 * cos(t * 0.5),
             "yaw_world_rate_deg_s": 1.5 * cos(t * 0.5),
             "yaw_target_rate_deg_s": 1.25 * cos(t * 0.5),
+            "yc_rate_error_deg_s": -0.25 * cos(t * 0.5),
             "yaw_error_deg": -0.5 * sin(t * 0.5),
             "yaw_tff_nm": -0.175 * sin(t * 0.5) - 0.013 * cos(t * 0.5),
             "yaw_integral_nm": 0.0,

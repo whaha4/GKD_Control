@@ -51,13 +51,15 @@ namespace Robot
         t.chassis_max_iout = BubinCfg::chassis_integral_limit;
         t.chassis_accel_mps2 = BubinCfg::accel_mps2;
         t.chassis_max_wheel_mps = BubinCfg::follow_wheel_limit_mps;
-        t.follow_kp = BubinCfg::follow_kp;
-        t.follow_ki = BubinCfg::follow_ki;
-        t.follow_kd = BubinCfg::follow_kd;
+        // Preserve the baseline used by the independent legacy sweep.
+        const bool sweep = robot_set->yaw_sweep.enabled;
+        t.follow_kp = sweep ? 1.6f : BubinCfg::follow_kp;
+        t.follow_ki = sweep ? 0.f : BubinCfg::follow_ki;
+        t.follow_kd = sweep ? 10.f : BubinCfg::follow_kd;
         t.follow_rate_ff = BubinCfg::follow_rate_ff;
         t.yaw_rate_ff = BubinCfg::yaw_rate_ff;
         t.follow_max_out = BubinCfg::follow_max_out;
-        t.follow_max_iout = BubinCfg::follow_max_iout;
+        t.follow_max_iout = sweep ? .2f : BubinCfg::follow_max_iout;
         t.head_pos_kp = BubinCfg::head_pos_kp;
         t.head_ki = BubinCfg::head_ki;
         t.head_imu_kp = BubinCfg::head_imu_kp;
@@ -65,6 +67,7 @@ namespace Robot
         t.head_max_torque_nm = BubinCfg::head_max_torque_nm;
         t.head_jog_speed_deg_s = BubinCfg::head_jog_speed_deg_s;
         t.head_accel_deg_s2 = BubinCfg::head_accel_deg_s2;
+        t.head_decel_deg_s2 = BubinCfg::head_decel_deg_s2;
         t.head_damp_nm_s_per_rad = BubinCfg::head_damp_nm_s_per_rad;
         t.neck_pos_kp = BubinCfg::neck_pos_kp;
         t.neck_ki = BubinCfg::neck_ki;
@@ -91,12 +94,16 @@ namespace Robot
         t.neck_default_gravity_nm = BubinCfg::neck_default_gravity_nm;
         t.yaw_pos_kp = BubinCfg::yaw_pos_kp;
         t.yaw_angle_kp = BubinCfg::yaw_angle_kp;
+        t.yaw_angle_ki = BubinCfg::yaw_angle_ki;
+        t.yaw_angle_kd = BubinCfg::yaw_angle_kd;
         t.yaw_rate_kp = BubinCfg::yaw_rate_kp;
         t.yaw_rate_ki = BubinCfg::yaw_rate_ki;
+        t.yaw_rate_kd = BubinCfg::yaw_rate_kd;
         t.yaw_rate_limit = BubinCfg::yaw_rate_limit;
         t.yaw_tau_limit = BubinCfg::yaw_tau_limit;
         t.yaw_ki = BubinCfg::yaw_ki;
-        t.yaw_max_torque_nm = BubinCfg::yaw_max_torque_nm;
+        t.yaw_max_torque_nm = (sweep || robot_set->wheel_bench.enabled)
+            ? BubinCfg::yaw_bench_torque_nm : BubinCfg::yaw_max_torque_nm;
         t.yaw_speed_deg_s = BubinCfg::yaw_speed_deg_s;
         t.yaw_accel_deg_s2 = BubinCfg::yaw_accel_deg_s2;
         t.yaw_rel_kp = BubinCfg::yaw_rel_kp;

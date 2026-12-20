@@ -34,6 +34,7 @@ namespace Device
         auto sample = dm_sample;
         sample.has_gyro = last_gyro != Clock::time_point{} && now - last_gyro < timeout;
         sample.has_quat = last_quat != Clock::time_point{} && now - last_quat < timeout;
+        sample.age_s = std::chrono::duration<float>(now - std::min(last_gyro, last_quat)).count();
         return sample;
     }
 

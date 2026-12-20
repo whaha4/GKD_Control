@@ -62,7 +62,7 @@ struct Rig {
 int main() {
     using namespace Config::Bubin;
     {
-        static_assert(vel_limit_deg_s == 360.f && yaw_vel_limit_deg_s == 220.f);
+        static_assert(vel_limit_deg_s == 360.f && yaw_vel_limit_deg_s == 420.f);
         static_assert(neck_speed_deg_s == 300.f && neck_down_speed_deg_s == 300.f);
         static_assert(neck_accel_deg_s2 == 400.f && neck_down_accel_deg_s2 == 400.f);
         const Robot::Robot_set::Bubin_tune defaults{};
@@ -85,7 +85,10 @@ int main() {
             }
             Rig yaw(-100.f);
             yaw.step(S2_UP,0);
-            yaw.g.yaw_motor.data_.velocity = sign * 221.f * rad;
+            yaw.g.yaw_motor.data_.velocity = sign * (yaw_vel_limit_deg_s - 1.f) * rad;
+            yaw.g.bubin_demo_tick(dt);
+            assert(yaw.g.armed && !yaw.g.rearm.blocked);
+            yaw.g.yaw_motor.data_.velocity = sign * (yaw_vel_limit_deg_s + 1.f) * rad;
             yaw.g.bubin_demo_tick(dt);
             assert(!yaw.g.armed && yaw.g.rearm.blocked);
             // 理想跟随时，验证两向自由升降均能越过原来的 90°/s 硬截断。

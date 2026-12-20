@@ -2,6 +2,7 @@
 """GKD chassis scope for Windows / Linux. Run with Python 3.10+."""
 import argparse
 import csv
+import math
 import queue
 import socket
 import threading
@@ -11,17 +12,23 @@ from collections import deque
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from chassis_scope import DEFAULTS, DM_MODULES, PARAMS, TRACES, WHEELS, Demo, Protocol, Response, number
+from chassis_scope import (DEFAULTS, DM_MODULES, PARAMS, TRACES, WHEELS, Demo, Protocol,
+                           Response, number, yaw_cap, yaw_osc_demand)
 from chassis_plot import DARK, Plot
 from yaw_response import ReleaseMonitor
 from yaw_link import YawLink, STOP_TEXT, read_batch
 from yaw_fine import FineHistory, FineWindow, stage
+from yaw_cascade_autotune_gui import CascadeAutoTune
 
 BG, WHITE, INK, MUTED = "#eef2f7", "#ffffff", "#13253e", "#556980"
 TEAL, PALE, RED = "#007f77", "#dff6f2", "#c73d4c"
 FONT = "Microsoft YaHei UI"
+SPEED_DIVISIONS = (.05, .1, .2, .5, 1, 2, 5, 10, 20, 50, 100, 200, 500)
+ID7_DIAGNOSTICS = {"gyro", "velocity", "id7_diff", "id7_pred"}
 MODULE_ORDER = ("chassis", "neck", "head", "trigger", "yaw", "friction")
-CASCADE_KEYS = {"yaw_angle_kp", "yaw_rate_kp", "yaw_rate_ki", "yaw_rate_limit", "yaw_tau_limit"}
+CASCADE_KEYS = {"yaw_angle_kp", "yaw_angle_ki", "yaw_angle_kd",
+                "yaw_rate_kp", "yaw_rate_ki", "yaw_rate_kd", "yaw_rate_limit", "yaw_tau_limit"}
+PID_KEYS = {f"yaw_{loop}_k{term}" for loop in ("angle", "rate") for term in "pid"}
 LEGACY_KEYS = {"yaw_pos_kp", "yaw_ki", "yaw_damp_nm_s_per_rad", "yaw_speed_deg_s", "yaw_rate_ff"}
 MODULE_LABELS = {"chassis": "底盘", "neck": "颈部", "head": "头部",
                   "trigger": "拨弹", "yaw": "yaw", "friction": "摩擦"}
@@ -78,9 +85,13 @@ class Scope:
         self.wire = Protocol()
         self.sock = self.pending = self.sim = None
         self.cascade_connected = False
+        self.yaw_write = {}
+        self.yaw_write_at = 0
+        self.yaw_write_error = ""
         self.running = self.until = self.keep = self.last_rx = self.last_draw = 0
         self.started = False
         self.sweeping = self.sweep_ack = False
+        self.cascade_auto = None
         self.fine = FineHistory()
         self.fine_window = self.fine_source = None
         self.yaw_link = None
@@ -213,16 +224,16 @@ class Scope:
 
     def _build_dm_panel(self):
         inner = box(self.dm_panel)
-        inner.pack(fill="both", expand=True, padx=16, pady=10)
+        inner.pack(fill="both", expand=True, padx=16, pady=5)
         self.dm_title = label(inner, "", 17, bold=True)
         self.dm_title.pack(anchor="w")
         self.dm_sub = label(inner, "", 12, MUTED, wraplength=248, justify="left")
         self.dm_sub.pack(anchor="w", pady=(2, 4))
         self.dm_state = label(inner, "", 13, TEAL, True, anchor="w", justify="left")
-        self.dm_state.pack(fill="x", pady=(0, 8))
+        self.dm_state.pack(fill="x", pady=(0, 4))
         box(inner, "#e2e9f0", height=1).pack(fill="x")
         title = box(inner)
-        title.pack(fill="x", pady=(10, 6))
+        title.pack(fill="x", pady=(5, 3))
         label(title, "电机参数", 17, bold=True).pack(side="left")
         label(title, "可在线调", 13, MUTED).pack(side="right")
         self.dm_param_box = box(inner)
@@ -233,7 +244,7 @@ class Scope:
         self.dm_apply_btn = button(actions, "应用参数", self.apply, PALE, TEAL)
         self.dm_apply_btn.pack(side="right", expand=True, fill="x", padx=(5, 0))
         self.dm_hint = label(inner, "", 12, MUTED)
-        self.dm_hint.pack(anchor="w", pady=(8, 0))
+        self.dm_hint.pack(anchor="w", pady=(4, 0))
 
     def build_dm_params(self, key):
         for w in self.dm_param_box.winfo_children():
@@ -252,6 +263,32 @@ class Scope:
                 tabs.add(hold, text="位置与保持")
             feedforward = box(tabs)
             tabs.add(feedforward, text="运动前馈")
+            if key == "head":
+                move = box(tabs)
+                tabs.add(move, text="Yaw 联动")
+                self.head_move_status = label(move, "", 13, TEAL, True, wraplength=250, justify="left")
+                self.head_move_status.pack(anchor="w", pady=(6, 3))
+                self.head_move_info = label(move, "", 13, INK, justify="left")
+                self.head_move_info.pack(anchor="w", pady=3)
+                row = box(move)
+                row.pack(fill="x", pady=2)
+                label(row, "Yaw 相对转角 (°)", 13, MUTED).pack(side="left")
+                self.head_move_yaw = field(row, "0", 8)
+                self.head_move_yaw.pack(side="right", ipady=3)
+                row = box(move)
+                row.pack(fill="x", pady=2)
+                label(row, "头部抬/低 (°) 正=抬", 13, MUTED).pack(side="left")
+                self.head_move_pitch = field(row, "0", 8)
+                self.head_move_pitch.pack(side="right", ipady=3)
+                row = box(move)
+                row.pack(fill="x", pady=3)
+                self.head_move_btn = button(row, "Yaw+头部一起转", self.request_head_move, TEAL, WHITE,
+                                            state="disabled")
+                self.head_move_btn.pack(side="left", expand=True, fill="x", padx=2)
+                self.head_move_hold = button(row, "取消保持", self.stop, PALE, TEAL, state="disabled")
+                self.head_move_hold.pack(side="left", padx=2)
+                label(move, "S1 中位，摇杆居中，S2 上位提交；暂存后 10 秒内把 S2 拨回中位，Yaw 和头部同时开始动。"
+                            "pitch 受 ±14° 世界限位约束。", 12, RED, wraplength=250, justify="left").pack(anchor="w", pady=3)
         if key == "yaw":
             tabs = ttk.Notebook(parent)
             tabs.pack(fill="x")
@@ -261,27 +298,53 @@ class Scope:
                 tabs.add(page, text=title)
                 pages.append(page)
             self.yaw_tabs = tabs
+            self.pid_grid = box(pages[0])
+            self.pid_grid.columnconfigure((1, 2, 3), weight=1, uniform="pid")
+            for column, title in enumerate(("世界环", "Kp", "Ki", "Kd")):
+                label(self.pid_grid, title, 12, MUTED, True).grid(row=0, column=column, pady=3)
+            for index, (loop, title) in enumerate((("angle", "位置"), ("rate", "速度")), 1):
+                label(self.pid_grid, title, 13, INK).grid(row=index, column=0, padx=4)
+                for column, term in enumerate("pid", 1):
+                    name = f"yaw_{loop}_k{term}"
+                    entry = field(self.pid_grid, "", 6)
+                    entry.grid(row=index, column=column, sticky="ew", padx=2, pady=2, ipady=2)
+                    self.dm_entries[name] = entry
             target = pages[5]
             self.goal_status = label(target, "", 13, TEAL, True, wraplength=242, justify="left")
-            self.goal_status.pack(anchor="w", pady=(7, 4))
-            self.goal_numbers = label(target, "", 13, INK, justify="left")
-            self.goal_numbers.pack(anchor="w", pady=3)
+            self.goal_status.pack(anchor="w", pady=(3, 1))
+            self.goal_numbers = label(target, "", 12, INK, justify="left")
+            self.goal_numbers.pack(anchor="w", pady=1)
             row = box(target)
-            row.pack(fill="x", pady=3)
+            row.pack(fill="x", pady=1)
             label(row, "角度 (°)   ±180", 13, MUTED).pack(side="left")
             self.goal_angle = field(row, "", 10)
-            self.goal_angle.pack(side="right", ipady=3)
+            self.goal_angle.pack(side="right", ipady=2)
             row = box(target)
-            row.pack(fill="x", pady=3)
+            row.pack(fill="x", pady=1)
             self.goal_buttons = []
             for kind, title in (("ABS", "世界角"), ("REL", "相对转角")):
                 b = button(row, title, lambda k=kind: self.request_goal(k), TEAL, WHITE, state="disabled")
+                b.configure(pady=3)
                 b.pack(side="left", expand=True, fill="x", padx=2)
                 self.goal_buttons.append(b)
             self.goal_hold = button(target, "取消目标并保持   Esc", self.stop, PALE, TEAL, state="disabled")
-            self.goal_hold.pack(fill="x", pady=3)
-            label(target, "S1 中位，摇杆居中，S2 上位提交。\n回中位后底盘会跟随，须备物理急停。",
-                  12, RED, justify="left").pack(anchor="w", pady=4)
+            self.goal_hold.configure(pady=3)
+            self.goal_hold.pack(fill="x", pady=1)
+            row = box(target)
+            row.pack(fill="x", pady=1)
+            label(row, "振幅° ±180", 13, MUTED).pack(side="left")
+            self.osc_angle = field(row, "30", 5)
+            self.osc_angle.pack(side="left", padx=(4, 8), ipady=2)
+            label(row, "周期s", 13, MUTED).pack(side="left")
+            self.osc_period = field(row, "4", 5)
+            self.osc_period.pack(side="right", ipady=2)
+            self.osc_btn = button(target, "以当前朝向为中心往复", self.request_osc, TEAL, WHITE, state="disabled")
+            self.osc_btn.configure(pady=3)
+            self.osc_btn.pack(fill="x", pady=1)
+            self.osc_hint = label(target, "", 11, MUTED, justify="left", wraplength=245)
+            self.osc_hint.pack(anchor="w", pady=(2, 0))
+            label(target, "S1 中位，摇杆居中，S2 上位提交，中位执行。\nS2 上位或 Esc 停止往复，须备物理急停。",
+                  11, RED, justify="left").pack(anchor="w", pady=1)
             panel = pages[3]
             label(pages[4], "普通 B 模式  ·  只读分析", 14, TEAL, True).pack(anchor="w", pady=6)
             self.release_hint = label(pages[4], "", 13, MUTED, wraplength=240, justify="left")
@@ -305,9 +368,11 @@ class Scope:
             label(panel, "中止锁定整机。支撑云台，备好断电。", 12, RED).pack(anchor="w", pady=2)
         for name, (text, default, low, high) in meta["params"].items():
             if key == "yaw":
+                if name in PID_KEYS:
+                    continue
                 parent = pages[2 if name.startswith("follow_") else 1 if name.startswith("yaw_rel_") else 0]
             elif key in ("neck", "head"):
-                if name.endswith(("_vel_ff", "_gravity_scale", "_accel_ff", "_friction_ff")):
+                if name.endswith(("_vel_ff", "_gravity_scale", "_accel_ff", "_friction_ff", "_trigger_ff")):
                     parent = feedforward
                 elif key == "neck" and (name in ("neck_pos_kp", "neck_ki", "neck_max_torque_nm",
                                                  "neck_default_gravity_nm") or name.startswith("neck_hold_")):
@@ -322,8 +387,12 @@ class Scope:
             entry.pack(side="right", ipady=2)
             self.dm_entries[name] = entry
         if key in ("neck", "head"):
-            label(feedforward, "MIT 速度比例控制下发的目标速度。\n估算总力矩包含驱动器的速度反馈。",
-                  12, MUTED, justify="left").pack(anchor="w", pady=(7, 2))
+            self.ff_hint = label(feedforward, "MIT 速度比例控制下发的目标速度。\n估算总力矩包含驱动器的速度反馈。",
+                                 12, MUTED, justify="left")
+            self.ff_hint.pack(anchor="w", pady=(7, 2))
+        if key == "yaw":
+            for name, entry in self.dm_entries.items():
+                entry.bind("<FocusIn>", lambda e, name=name: self.yaw_range_hint(name))
         self.fill_dm_params()
 
     def fill_dm_params(self):
@@ -338,6 +407,13 @@ class Scope:
             for key in ("neck_speed_deg_s", "neck_accel_deg_s2"):
                 title = meta["params"][key][0]
                 self.dm_param_rows[key].configure(text=title.replace("抬升", "升降") if shared else title)
+        if self.module == "head":
+            legacy = self.sock and values and "head_decel_deg_s2" not in values
+            self.dm_param_rows["head_vel_ff"].configure(
+                text="MIT 速度比例" if legacy else meta["params"]["head_vel_ff"][0])
+            self.ff_hint.configure(text=("旧版车端共用 MIT 速度比例。" if legacy else
+                                         "此比例仅用于 B 模式手动俯仰。") +
+                                        "\n估算总力矩包含驱动器的速度反馈。")
         for name, entry in self.dm_entries.items():
             _, default, _, _ = meta["params"][name]
             entry.configure(state="normal")
@@ -346,6 +422,23 @@ class Scope:
                 entry.configure(state="disabled")
             else:
                 set_text(entry, f"{values.get(name, default):g}")
+
+    def yaw_range_hint(self, key):
+        if self.yaw_write or (self.rows and self.rows[-1].get("rearm_blocked")):
+            return
+        title, _, low, high = DM_MODULES["yaw"]["params"][key]
+        note = "可输入范围不代表实车稳定范围"
+        if key in ("yaw_tau_limit", "yaw_rel_limit_nm", "yaw_max_torque_nm"):
+            note = "反馈达到 9.5 N·m 锁机，串级实际限矩取串级与共用限矩的较小值"
+        elif key == "yaw_rate_kp":
+            note = "已有速度 Kp 为 4 时的超速记录，请小步调节"
+        elif key == "yaw_accel_deg_s2":
+            note = "起速越快，换向冲击越大。默认 350°/s²"
+        elif key in ("yaw_rate_limit", "yaw_speed_deg_s"):
+            note = "这是世界角速度指令范围，ID7 相对转速保护独立生效"
+        elif key in ("follow_max_out", "follow_max_iout"):
+            note = "实际自转请求还受底盘轮速上限约束"
+        self.log(f"{title} 可设 {low:g} 至 {high:g}  ·  {note}")
 
     def set_module(self, key):
         if key not in MODULE_LABELS or (self.module == key and getattr(self, "module_ready", False)):
@@ -359,9 +452,9 @@ class Scope:
         self.module_ready = True
         self.analysis_title.configure(text="响应分析" if key == "chassis" else "信号读数")
         self.analysis_hint.configure(text=self.chassis_hint if key == "chassis" else
-            "ID7   /   指令力矩为 MIT 前馈项   /   速度取电机反馈" if key == "yaw" else
+            "世界目标与 IMU 同参考系，ID7 编码器测相对底盘速度" if key == "yaw" else
             "实线为反馈，虚线为目标或估算值  ·  目标速度取升降规划" if key == "neck" else
-            "实线为反馈，虚线为目标或估算值  ·  目标速度取指令角变化率" if key == "head" else "")
+            "世界目标对照 IMU，MIT 指令对照电机反馈  ·  两组速度方向可能相反" if key == "head" else "")
         self._style_module_buttons()
         if key == "chassis":
             self.dm_panel.pack_forget()
@@ -374,6 +467,10 @@ class Scope:
             self.dm_sub.configure(text=meta["bus"])
             self.build_dm_params(key)
         if hasattr(self, "legend"):
+            self.speed_tools.pack_forget()
+            if key == "yaw":
+                self.speed_tools.pack(fill="x", padx=14, pady=(0, 6), before=self.legend)
+            self.compact_yaw = False
             self.build_legend()
         if key == "yaw" and self.cascade_connected:
             self.show_cascade()
@@ -392,19 +489,131 @@ class Scope:
             defaults = set(meta.get("default", []))
             items = [(k, v[0], v[1], v[2], k in defaults)
                      for k, v in meta["traces"].items()]
+        self.curve_rows = {}
+        grid = self.legend
+        if self.module == "yaw":
+            priority = ("rate", "gyro", "rate_err", "velocity", "error", "tff", "torque", "world", "world_tgt")
+            items.sort(key=lambda s: priority.index(s[0]) if s[0] in priority else len(priority))
+            self.curve_scroll = canvas = tk.Canvas(self.legend, bg=WHITE, height=96,
+                                                   highlightthickness=0, yscrollincrement=30)
+            self.curve_bar = scroll = ttk.Scrollbar(self.legend, orient="vertical", command=canvas.yview)
+            canvas.configure(yscrollcommand=scroll.set)
+            scroll.pack(side="right", fill="y")
+            canvas.pack(side="left", fill="x", expand=True)
+            grid = box(canvas)
+            window = canvas.create_window(0, 0, window=grid, anchor="nw")
+            canvas.bind("<Configure>", lambda e: canvas.itemconfigure(window, width=e.width))
+            grid.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+            def scroll_curves(event):
+                canvas.yview_scroll(-1 if event.delta > 0 or event.num == 4 else 1, "units")
+                return "break"
         for j, (k, name, unit, color, checked) in enumerate(items):
-            self.legend.columnconfigure(j % 3, weight=1, uniform="curve")
-            row = box(self.legend)
+            grid.columnconfigure(j % 3, weight=1, uniform="curve")
+            row = box(grid)
+            self.curve_rows[k] = row
             row.grid(row=j//3, column=j % 3, sticky="ew", padx=4, pady=2)
             self.toggles[k] = tk.BooleanVar(value=checked)
             check = tk.Checkbutton(row, variable=self.toggles[k], text=name, bg=WHITE, fg=INK,
                                    font=font(13), highlightthickness=0, cursor="hand2",
                                    activebackground=WHITE, pady=1, padx=1)
             check.pack(side="left")
+            if self.module == "yaw":
+                check.configure(command=self.layout_yaw_curves)
             box(row, color, width=15, height=4).pack(side="left", padx=3)
             self.readings[k] = label(row, "—", 13, MUTED)
             self.readings[k].configure(font=font(13, False, "Consolas"))
             self.readings[k].pack(side="right", padx=3)
+            if self.module == "yaw":
+                for child in (row, *row.winfo_children()):
+                    for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                        child.bind(event, scroll_curves)
+        if self.module == "yaw":
+            self.layout_yaw_curves()
+
+    def layout_yaw_curves(self):
+        if not any(v.get() for v in self.toggles.values()):
+            self.compact_yaw = False
+        self.curves_btn.configure(text="全部曲线" if self.compact_yaw else "只看已选")
+        j = 0
+        for key, row in self.curve_rows.items():
+            if self.compact_yaw and not self.toggles[key].get():
+                row.grid_remove()
+            else:
+                row.grid(row=j//3, column=j%3)
+                j += 1
+        self.curve_scroll.configure(height=min(3, (j+2)//3)*32)
+        if j <= 9:
+            self.curve_bar.pack_forget()
+        else:
+            self.curve_bar.pack(side="right", fill="y", before=self.curve_scroll)
+        if self.compact_yaw:
+            self.curve_scroll.yview_moveto(0)
+
+    def fold_yaw_curves(self):
+        self.compact_yaw = not self.compact_yaw
+        self.layout_yaw_curves()
+
+    def compare_speed(self):
+        for key, checked in self.toggles.items():
+            checked.set(key in ("gyro", "rate", "rate_err"))
+        self.compact_yaw = True
+        self.layout_yaw_curves()
+        self.reset_speed_view()
+
+    def diagnose_id7(self):
+        for key, checked in self.toggles.items():
+            checked.set(key in ID7_DIAGNOSTICS)
+        self.compact_yaw = True
+        self.layout_yaw_curves()
+        self.reset_speed_view()
+        self.speed_center.set("跟随 ID7")
+        self.window.set("1 s")
+
+    def reset_speed_view(self, event=None):
+        for selector in self.speed_div.values():
+            selector.set("自动")
+        self.speed_center.set("跟随目标")
+
+    def speed_view(self, row, series):
+        center = self.speed_center.get().strip()
+        keys = {s[0] for s in series}
+        fallback = next((row[s[4]] for s in series if s[2] == "°/s" and s[0] != "rate_err"), 0.)
+        target = row.get("yaw_target_rate_deg_s", fallback) if "rate" in keys else fallback
+        if center == "跟随目标":
+            anchor = target
+        elif center == "跟随 ID7":
+            anchor = row.get("yaw_velocity_deg_s", fallback)
+        elif center == "跟随 IMU":
+            anchor = row.get("yaw_world_rate_deg_s", fallback)
+        else:
+            try:
+                anchor = float(center)
+                if not math.isfinite(anchor) or abs(anchor) > 10000:
+                    anchor = target
+            except ValueError:
+                anchor = target
+        return {key: (None if box.get() == "自动" else float(box.get()),
+                      0. if key == "误差" else anchor) for key, box in self.speed_div.items()}
+
+    def zoom_speed(self, event):
+        if self.module != "yaw":
+            return
+        for axis, (top, base, low, high, step) in self.plot.speed_axes.items():
+            if top <= event.y <= base:
+                inward = event.delta > 0 or event.num == 4
+                choices = [d for d in SPEED_DIVISIONS if d < step*.999] if inward else [
+                    d for d in SPEED_DIVISIONS if d > step*1.001]
+                if not choices:
+                    return
+                new = max(choices) if inward else min(choices)
+                self.speed_div[axis].set(f"{new:g}")
+                if axis == "°/s":
+                    fraction = (base-event.y)/(base-top)
+                    value = (low + fraction*(high-low))*step
+                    half = max(1, int((base-top)/48))
+                    self.speed_center.set(f"{value - (2*fraction-1)*half*new:.3f}")
+                self.draw(time.monotonic())
+                return "break"
 
     def build_chart(self, area):
         panel = box(area)
@@ -426,6 +635,32 @@ class Scope:
         self.window.pack(side="right", padx=4, ipady=3)
         self.plot = Plot(panel)
         self.plot.pack(fill="both", expand=True, padx=14, side="top")
+        self.speed_tools = box(panel)
+        self.compact_yaw = False
+        self.speed_div = {}
+        button(self.speed_tools, "速度对比", self.compare_speed, PALE, TEAL).pack(side="left")
+        self.id7_btn = button(self.speed_tools, "ID7 诊断", self.diagnose_id7, PALE, TEAL)
+        self.id7_btn.pack(side="left", padx=(4, 0))
+        for key, title in (("°/s", "速度/格"), ("误差", "误差/格")):
+            label(self.speed_tools, title, 12, MUTED).pack(side="left", padx=(9, 4))
+            box_div = ttk.Combobox(self.speed_tools, width=5, state="readonly", font=font(13),
+                                   values=("自动", *(f"{n:g}" for n in SPEED_DIVISIONS)))
+            box_div.pack(side="left")
+            self.speed_div[key] = box_div
+        label(self.speed_tools, "中心", 12, MUTED).pack(side="left", padx=(9, 4))
+        self.speed_center = ttk.Combobox(self.speed_tools, width=9, font=font(13),
+                                         values=("跟随目标", "跟随 IMU", "跟随 ID7", "0"))
+        self.speed_center.pack(side="left")
+        self.curves_btn = button(self.speed_tools, "只看已选", self.fold_yaw_curves)
+        self.curves_btn.pack(side="right")
+        button(self.speed_tools, "复位", self.reset_speed_view).pack(side="right", padx=5)
+        for item in self.speed_tools.winfo_children():
+            if isinstance(item, tk.Button):
+                item.configure(padx=6)
+        self.reset_speed_view()
+        for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.plot.bind(sequence, self.zoom_speed)
+        self.plot.bind("<Double-Button-1>", self.reset_speed_view)
         self.s2_banner = tk.Label(self.plot, font=font(20, True), bg="#ffe4a3", fg="#622c00",
                                   justify="center", wraplength=640, padx=8, pady=10)
         self.legend = box(panel)
@@ -468,6 +703,7 @@ class Scope:
             self.log("请先结束整定，再清空记录", True)
             return
         self.rows.clear()
+        self.yaw_trip_rows = []
         self.release_monitor = ReleaseMonitor()
         self.responses = [Response() for _ in WHEELS]
         self.snapshot = None
@@ -483,6 +719,20 @@ class Scope:
     def push(self, d):
         if self.sock and not self.sim:
             self.release_monitor.push(d)
+        if not d.get("rearm_blocked"):
+            self.yaw_trip_rows = []
+        elif (self.rows and not self.rows[-1].get("rearm_blocked") and
+              d.get("lock_yaw_trip_deg_s", 0) > 0 and 0 < d["t"] - self.rows[-1]["t"] <= .06):
+            # The first blocked scope frame is the display timestamp. Keep the
+            # original samples intact for CSV, live status and all other views.
+            trip = dict(d, gui_id7_trip=True)
+            for channel, source in (("yaw_velocity_deg_s", "lock_yaw_velocity_deg_s"),
+                                    ("yaw_world_rate_deg_s", "lock_yaw_world_deg_s"),
+                                    ("yc_id7_pred_deg_s", "lock_yaw_pred_deg_s"),
+                                    ("yc_id7_diff_deg_s", "lock_yaw_diff_deg_s"),
+                                    ("yc_id7_diff_valid", "lock_yaw_diff_valid")):
+                trip[channel] = d[source]
+            self.yaw_trip_rows = [row for row in self.rows if row["t"] >= d["t"] - 1] + [trip]
         self.rows.append(d)
         for i, r in enumerate(self.responses):
             r.push(d["t"], d[f"chassis_tgt{i}"], d[f"chassis_meas{i}"],
@@ -572,12 +822,14 @@ class Scope:
             self.log(f"无法写入中止记录  {exc}", True)
 
     def disconnect(self, msg, error=False, reason="DISCONNECT"):
+        if self.cascade_auto and not self.cascade_auto.done and not self.cascade_auto.stopped:
+            self.cascade_auto.stop()
         if self.yaw_link:
             self.yaw_link.close(reason)
             self.save_yaw_stop()
             self.yaw_link = None
         elif self.sock:
-            if self.running or self.sweeping:
+            if self.running or (self.sweeping and self.cascade_auto is None):
                 try:
                     self.sock.sendall(b"YSTOP\n" if self.sweeping else b"WSTOP\n")
                 except OSError:
@@ -586,9 +838,13 @@ class Scope:
         if self.sweeping and self.rows and self.rows[-1].get("ys_fine"):
             self.fine.status = "连接中断，请检查实车停止状态"
         self.sweeping = self.sweep_ack = False
+        self.cascade_auto = None
         self.sock = self.pending = None
         self.cascade_connected = False
         self.running = 0
+        if self.yaw_write:
+            self.yaw_write.clear()
+            msg += "，Yaw 写参未核实，重连后请读取参数"
         self.badge.configure(text="●  未连接", fg="#ffcd82")
         self.connect_btn.configure(text="连接实车")
         self.demo_btn.configure(state="normal")
@@ -688,13 +944,20 @@ class Scope:
                     elif line.startswith("PAR "):
                         self.params = self.wire.params
                         self.fill_params()
-                        if self.rows:
+                        if self.yaw_write:
+                            self.check_yaw_write()
+                        elif self.rows:
                             self.log("已从车端读回当前参数")
                     elif line in ("OK YSTART", "OK YFSTART", "OK YFINE") and self.sweeping:
                         self.sweep_ack = True
                         self.log("等待现场确认 · 10 秒内将 S2 从上位拨到中位，随后保持不动")
                     elif line == "OK YGO":
                         self.log("目标已暂存。S2 上位保持 0.1 秒以上，确认安全后 10 秒内回中位。")
+                    elif line == "OK YOSC":
+                        self.log("往复已暂存。S2 上位保持至少 0.1 秒，确认安全后 10 秒内回中位。"
+                                 "以回中时的朝向为中心，S2 上位或 Esc 停止。")
+                    elif line == "OK YMOVE":
+                        self.log("Yaw+头部联动目标已暂存。S2 上位保持 0.1 秒以上，确认安全后 10 秒内回中位开始。")
                     elif line == "OK YHOLD":
                         self.log("已请求保持当前角度。底盘仍可能跟随，检查实际转速。")
                     elif line == "OK YSTOP":
@@ -704,6 +967,9 @@ class Scope:
                         # Only the NUC's done/aborted frame can declare the outcome.
                         self.log("正在核对车端结束状态")
                     elif line.startswith("ERR "):
+                        if self.yaw_write and (line.startswith("ERR SET ") or
+                                any(name in line.split() for name in self.yaw_write)):
+                            self.yaw_write_error = line
                         if line == "ERR stale yaw telemetry":
                             line = "遥测时间戳过期或无效，请检查网络延迟"
                         if self.sweeping:
@@ -714,6 +980,9 @@ class Scope:
                         self.log(f"车端拒绝指令  {line}", True)
                     elif line in ("OK ESTOP", "OK WSTOP"):
                         self.log(f"车端已确认  {line}，请核对实际转速")
+            if self.yaw_write and now-self.yaw_write_at > 2:
+                self.yaw_write.clear()
+                self.log("Yaw 写参读回超时，未核实。请点「读取参数」", True)
             if now-self.last_rx > (0.5 if self.rows or self.running else 3):
                 raise OSError("遥测超时")
             self.save_yaw_stop()
@@ -732,6 +1001,23 @@ class Scope:
         except (OSError, ValueError) as exc:
             self.disconnect(f"连接中断  {exc}", True)
 
+    def check_yaw_write(self):
+        actual = self.wire.all_params
+        expected, self.yaw_write = self.yaw_write, {}
+        failed = [k for k, v in expected.items() if k not in actual or
+                  not math.isclose(actual[k], v, rel_tol=6e-6, abs_tol=1e-10)]
+        labels = DM_MODULES["yaw"]["params"]
+        if failed or self.yaw_write_error:
+            info = [f"{labels[k][0]} 请求 {expected[k]:g} / 读回 " +
+                    (f"{actual[k]:g}" if k in actual else "缺失") for k in failed]
+            self.log("Yaw 写入未全部确认  " + "  ".join(info + [self.yaw_write_error]), True)
+            return
+        info = "  ".join(f"{labels[k][0]} = {actual[k]:g}" for k in expected)
+        cap = yaw_cap(actual)
+        if cap is not None and ("yaw_tau_limit" in expected or "yaw_max_torque_nm" in expected):
+            info += f"  ·  串级有效限矩 {cap:g} N·m"
+        self.log(f"NUC 已读回并核对 {len(expected)} 项  ·  {info}  ·  重启后复原")
+
     def fill_params(self):
         for k, entry in self.entries.items():
             set_text(entry, f"{self.params[k]:g}")
@@ -745,6 +1031,9 @@ class Scope:
             self.send("GET")
 
     def apply(self):
+        if self.yaw_write:
+            self.log("正在核对上次 Yaw 写入，请稍候")
+            return
         if self.sweeping or (self.sock and self.rows and self.rows[-1].get("ys_enabled")):
             self.log("自动整定台架禁用手动写参", True)
             return
@@ -760,6 +1049,7 @@ class Scope:
                 return
             try:
                 changes = []
+                requested = {}
                 for name, (text, _, low, high) in meta["params"].items():
                     if self.module == "yaw" and name in (LEGACY_KEYS if self.cascade_connected else CASCADE_KEYS):
                         continue
@@ -769,16 +1059,38 @@ class Scope:
                     current = self.wire.all_params.get(name)
                     if current is None or abs(value - current) > 1e-9:
                         changes.append(f"SET {name} {value:.9g}")
+                        requested[name] = value
             except (KeyError, ValueError) as e:
                 self.log(str(e), True)
                 return
             if not changes:
                 self.log("参数没有变化")
                 return
+            detail = ""
+            if self.module == "yaw" and self.cascade_connected:
+                cap = yaw_cap({**self.wire.all_params, **requested})
+                if cap is not None:
+                    detail += f"\n串级有效限矩 {cap:g} N·m，取串级和共用限矩中的较小值。"
+                if (cap is not None and cap >= 9.5) or requested.get("yaw_rel_limit_nm", 0) >= 9.5:
+                    detail += "\n警告：反馈达到 9.5 N·m 会锁机，10 N·m 只是 MIT 编码上限。"
+                if requested.get("yaw_rate_kp", 0) >= 4:
+                    detail += "\n警告：实车在速度 Kp 为 4 时出现过相对速度超限，建议先恢复到 1.5。"
+                if requested.get("yaw_accel_deg_s2", 0) > 1500:
+                    detail += "\n起速斜坡已超出原调试范围，快速换向可能造成冲击。"
+                if requested.get("yaw_rate_limit", 0) > 420:
+                    detail += "\n世界速度指令超过 420°/s，底盘可能跟不上。相对角会累积，有超速锁机和绕线风险。"
+                if requested.keys() & (PID_KEYS | {"follow_kp", "follow_ki", "follow_kd"}):
+                    detail += "\n增益输入上限不代表稳定范围，请小步调节。"
+                if self.rows and self.rows[-1].get("yc_phase") == 6:
+                    detail += "\n正在周期往复，在线大幅提高增益可能引起振荡或超速锁机。"
             if not messagebox.askokcancel("确认写入实车",
-                    "以下更改立即影响 " + meta["name"] + "，重启后复原。\n\n" + "\n".join(changes)):
+                    "以下更改立即影响 " + meta["name"] + "，重启后复原。" + detail + "\n\n" + "\n".join(changes)):
                 return
             if self.send("\n".join(changes + ["GET"])):
+                if self.module == "yaw":
+                    self.yaw_write = requested
+                    self.yaw_write_at = time.monotonic()
+                    self.yaw_write_error = ""
                 self.log("已发送设置，等待读回")
             return
         if not self.params:
@@ -879,6 +1191,10 @@ class Scope:
     def start_sweep(self):
         if self.sweeping or not self.sock or self.sim or self.running or self.module != "yaw":
             return
+        live = self.rows[-1] if self.rows else {}
+        if live.get("yc_enabled"):
+            self.start_cascade_auto(live)
+            return
         follow = bool(self.rows and self.rows[-1].get("ys_follow"))
         fine = bool(self.rows and self.rows[-1].get("ys_fine"))
         warning = ("联动模式会驱动四个车轮，底盘将跟随旋转！确认在限定旋转、限制平移的安全测试场地，"
@@ -929,7 +1245,36 @@ class Scope:
             self.s2_wait_start = None
             self.log("已请求整定，等待车端确认")
 
+    def start_cascade_auto(self, live):
+        if not (self.sock and self.wire.all_params and live.get("yc_active") and
+                live.get("yc_ready") and live.get("s2") == 1 and
+                all(abs(live.get(f"ch{i}", 0)) <= 35 for i in range(4))):
+            self.log("串级自动整定未启动。请保持 S1 中位、摇杆居中、S2 上位并等待就绪", True)
+            return
+        warning = ("将使用你之前的高速工况进行自动整定。"
+                   "先比较静止抖动，再执行 30° / 0.5 s 往复，四轮会跟随旋转。"
+                   "确认场地、线缆和独立急停，整定期间可按 Esc 中止。")
+        if not messagebox.askokcancel("Yaw 串级自动整定", warning +
+                "\n\n保持 S1 中位、摇杆居中、S2 上位。"
+                "静止阶段结束后，GUI 会提示你只把 S2 拨到中位开始高速往复。", default="cancel"):
+            return
+        try:
+            self.cascade_auto = CascadeAutoTune(self, amplitude=30.0, period=.5)
+        except (KeyError, ValueError, RuntimeError) as exc:
+            self.cascade_auto = None
+            self.log(f"串级自动整定未启动  {exc}", True)
+            return
+        self.sweeping = True
+        self.sweep_ack = False
+        self.sweep_trip = ""
+        self.log("串级自动整定开始 · 静止阶段保持 S2 上位")
+
     def stop_sweep(self, reason="BUTTON"):
+        if self.cascade_auto and not self.cascade_auto.done and not self.cascade_auto.stopped:
+            self.cascade_auto.stop()
+            self.sweeping = False
+            self.sweep_ack = False
+            return
         self.sweeping = False
         if self.send("YSTOP " + reason if self.yaw_link else "YSTOP"):
             msg = "已请求停止 · " + STOP_TEXT[reason] + "，请核对车端锁定状态"
@@ -960,7 +1305,7 @@ class Scope:
 
     def sweep_display(self, live):
         phase = live.get("ys_phase")
-        online = bool(self.sock and live.get("ys_enabled"))
+        online = bool(self.sock and (live.get("ys_enabled") or live.get("yc_enabled")))
         positions = {1: "上", 2: "下", 3: "中"}
         s1, s2 = (positions.get(live.get(k), "?") for k in ("s1", "s2"))
         axes = [live.get(f"ch{i}", 0) for i in range(4)]
@@ -970,21 +1315,29 @@ class Scope:
         if not live.get("rc_ok"):
             rc = "遥控信号无效，请检查遥控器"
         self.sweep_rc.configure(text=rc if online else "", fg=RED if moved or not live.get("rc_ok") else TEAL)
-        ready = bool(self.sock and live.get("ys_ready") and not self.sweeping)
+        cascade = bool(self.sock and live.get("yc_enabled"))
+        ready = bool(self.sock and ((live.get("yc_ready") if cascade else live.get("ys_ready"))) and
+                     not self.sweeping)
+        auto_active = bool(cascade and self.cascade_auto and
+                           not self.cascade_auto.done and not self.cascade_auto.stopped)
         self.sweep_end.configure(state="normal" if self.sock and
-                                 (self.sweeping or phase in (1, 2)) else "disabled")
+                                 (self.sweeping or phase in (1, 2) or auto_active) else "disabled")
         follow = self.sock and live.get("ys_follow")
         fine = self.sock and live.get("ys_fine")
-        self.sweep_header.configure(text="精调 · 43° 往返 / 20 组 / 约 148 秒" if fine else
+        self.sweep_header.configure(text="串级自动整定 · 30° / 0.5 s" if cascade else
+                                   "精调 · 43° 往返 / 20 组 / 约 148 秒" if fine else
                                    "ID7  ·  ±3°  /  9 组  /  约 54 秒" if online else "ID7  ·  等待专用模式")
         self.sweep_begin.configure(state="normal" if ready else "disabled",
-                                   text="开始精调 · 底盘会转" if fine else "联动整定 · 底盘会转" if follow else "开始单轴整定")
+                                   text="开始串级自动整定" if cascade else
+                                   "开始精调 · 底盘会转" if fine else "联动整定 · 底盘会转" if follow else "开始单轴整定")
         if not self.sock:
             msg = "请先启动车端程序，再点「连接实车」。"
         elif not live:
             msg = "正在等待车端数据…"
-        elif live.get("yc_enabled"):
-            msg = "旧整定针对单环参数，无法用于当前串级控制。"
+        elif cascade and self.cascade_auto:
+            msg = self.cascade_auto.status(live)
+        elif cascade:
+            msg = "当前是串级控制。保持 S2 上位静止后，点击开始串级自动整定。"
         elif not online:
             msg = "普通驾驶模式。精调需在 NUC 启动时指定 GKD_YAW_TEST=fine。"
         elif phase == 1:
@@ -1034,7 +1387,12 @@ class Scope:
             return
         self.yaw_tabs.cascade_layout = cascade
         self.yaw_tabs.tab(0, text="串级" if cascade else "旧环")
+        self.pid_grid.pack_forget()
+        if cascade:
+            self.pid_grid.pack(fill="x", pady=3)
         for name, entry in self.dm_entries.items():
+            if name in PID_KEYS:
+                continue
             if name in CASCADE_KEYS | LEGACY_KEYS | {"yaw_accel_deg_s2", "yaw_max_torque_nm", "yaw_ch0_sign"}:
                 entry.master.pack_forget()
                 if name not in (LEGACY_KEYS if cascade else CASCADE_KEYS):
@@ -1046,7 +1404,8 @@ class Scope:
             return
         self.yaw_tabs.select(5)
         for k, flag in self.toggles.items():
-            flag.set(k in ("world", "world_tgt", "rate", "gyro", "tff"))
+            flag.set(k in ("world", "world_tgt", "rate", "gyro", "velocity", "tff"))
+        self.layout_yaw_curves()
 
     def request_goal(self, kind):
         d = self.rows[-1] if self.rows else {}
@@ -1062,11 +1421,89 @@ class Scope:
         if self.send(f"YGO {kind} {degrees:.7g} {d['t']:.4f}"):
             self.log("等待车端接收目标，请保持 S2 上位")
 
+    def request_osc(self):
+        d = self.rows[-1] if self.rows else {}
+        if not (self.sock and self.cascade_connected and not self.sim and not self.snapshot
+                and d.get("yc_active") and d.get("yc_ready") and time.monotonic() - self.last_rx <= .12):
+            self.log("未就绪。请恢复实时显示，S1 中位，S2 上位，摇杆居中等待静止。", True)
+            return
+        if "yc_osc_center_deg" not in d:
+            self.log("旧版 NUC 会追向世界零度，请先切换到新版再往复", True)
+            return
+        try:
+            degrees = number(self.osc_angle.get(), -180, 180, "周期振幅")
+            if abs(degrees) < .5:
+                raise ValueError("周期振幅绝对值不能小于 0.5°")
+            period = number(self.osc_period.get(), .5, 120, "周期时间")
+        except ValueError as exc:
+            self.log(str(exc), True)
+            return
+        if self.send(f"YOSC {degrees:.7g} {period:.7g} {d['t']:.4f}"):
+            demand, warn = yaw_osc_demand(degrees, period, d)
+            self.log("等待车端接收周期目标，请保持 S2 上位  ·  " + demand + "  " + warn, bool(warn))
+
+    def request_head_move(self):
+        d = self.rows[-1] if self.rows else {}
+        if not (self.sock and self.cascade_connected and not self.sim and not self.snapshot
+                and d.get("yc_active") and d.get("yc_ready") and time.monotonic() - self.last_rx <= .12):
+            self.log("未就绪。请恢复实时显示，S1 中位，S2 上位，摇杆居中等待静止。", True)
+            return
+        try:
+            yaw = number(self.head_move_yaw.get(), -180, 180, "Yaw 相对转角")
+            pitch = number(self.head_move_pitch.get(), -30, 30, "头部抬/低角度")
+        except ValueError as exc:
+            self.log(str(exc), True)
+            return
+        if self.send(f"YMOVE REL {yaw:.7g} {pitch:.7g} {d['t']:.4f}"):
+            self.log("已提交 Yaw+头部联动目标，等待车端接收；暂存后 10 秒内把 S2 拨回中位开始。")
+
+    def display_head_move(self, live):
+        if not hasattr(self, "head_move_btn"):
+            return
+        now = time.monotonic()
+        active = self.cascade_connected and live.get("yc_active") and now - self.last_rx <= .12
+        ready = active and live.get("yc_ready") and not self.snapshot
+        self.head_move_btn.configure(state="normal" if ready else "disabled")
+        self.head_move_hold.configure(state="normal" if self.cascade_connected else "disabled")
+        def fmt(key):
+            v = live.get(key)
+            return "—" if v is None else f"{v:+.2f}°"
+        self.head_move_info.configure(text=(
+            f"4310 电机角度  {fmt('head_actual_deg')}   指令 {fmt('head_target_deg')}\n"
+            f"ID7 编码器   {fmt('yaw_actual_deg')}   世界 yaw {fmt('yaw_world_deg')}\n"
+            f"IMU pitch    {fmt('imu_pitch_filt_deg')}"))
+        status = "等待连接普通驾驶版串级控制"
+        if self.cascade_connected:
+            status = "等待归位并进入 B 模式" if now - self.last_rx <= .12 else "遥测超时，禁止提交"
+            if live.get("rearm_blocked"):
+                status = "保护锁定，请先检查锁定原因"
+            if active:
+                status = ("可提交 · 保持 S2 上位" if ready else
+                          {1: "联动目标暂存 · 10 秒内 S2 回中位", 2: "正在转动（Yaw+头部）",
+                           3: "已到位", 4: "遥控器接管", 5: "已取消 · 保持当前姿态",
+                           6: "周期运动 · S2 再拨上位或 Esc 停止"}.get(
+                               int(live.get("yc_phase", 0)), "保持中 · S2 上位静止后可提交"))
+        self.head_move_status.configure(text=status)
+
     def display_goal(self, d, now):
+        try:
+            amplitude = number(self.osc_angle.get(), -180, 180, "振幅")
+            period = number(self.osc_period.get(), .5, 120, "周期")
+            if abs(amplitude) < .5:
+                raise ValueError
+            demand, warn = yaw_osc_demand(amplitude, period, d)
+            self.osc_hint.configure(text=demand + ("  " + warn if warn else ""), fg=RED if warn else MUTED)
+        except ValueError:
+            self.osc_hint.configure(text="振幅绝对值 0.5–180°，周期 0.5–120 s", fg=RED)
         active = self.cascade_connected and d.get("yc_active") and now - self.last_rx <= .12
         ready = active and d.get("yc_ready") and not self.snapshot
         for b in self.goal_buttons:
             b.configure(state="normal" if ready else "disabled")
+        if hasattr(self, "osc_btn"):
+            anchored = "yc_osc_center_deg" in d
+            self.osc_btn.configure(state="normal" if ready and anchored else "disabled")
+            if self.cascade_connected and not anchored:
+                self.osc_hint.configure(text="旧版 NUC 会追向世界零度，请更新后往复", fg=RED)
         self.goal_hold.configure(state="normal" if self.cascade_connected else "disabled")
         status, numbers = "等待连接普通驾驶版串级控制", ""
         if self.cascade_connected:
@@ -1076,12 +1513,19 @@ class Scope:
             if active:
                 status = ("可提交目标 · 保持 S2 上位" if ready else
                           {1: "目标暂存 · 10 秒内 S2 回中位", 2: "正在转向", 3: "已到位",
-                           4: "遥控器接管", 5: "已取消 · 保持当前世界角"}.get(int(d["yc_phase"]), "保持中 · S2 上位静止后可提交"))
+                           4: "遥控器接管", 5: "已取消 · 保持当前世界角",
+                           6: "周期运动中 · S2 上位或 Esc 停止"}.get(int(d["yc_phase"]), "保持中 · S2 上位静止后可提交"))
                 if self.snapshot:
                     status += " · 绘图已暂停"
                 numbers = (f"世界角 {d['yaw_world_deg']:+.2f}°   目标 {d['yc_goal_deg']:+.2f}°\n"
                            f"速度误差 {d['yc_rate_error_deg_s']:+.1f}°/s   " +
                            ("力矩限幅" if d.get("yc_saturated") else "纯力矩"))
+                if int(d.get("yc_phase", 0)) in (1, 6) and d.get("yc_osc_period", 0) > 0:
+                    if d["yc_phase"] == 1 and "yc_osc_center_deg" in d:
+                        numbers = f"回中时取当前朝向 {d['yaw_world_deg']:+.1f}°"
+                    numbers += f"\n周期 ±{d.get('yc_osc_amp', 0):g}° / {d['yc_osc_period']:g} s"
+                    if d["yc_phase"] == 6 and "yc_osc_center_deg" in d:
+                        numbers += f"   中心 {d['yc_osc_center_deg']:+.1f}°"
         self.goal_status.configure(text=status)
         self.goal_numbers.configure(text=numbers)
 
@@ -1100,6 +1544,9 @@ class Scope:
             self.log("已请求停止单轮测试，等待确认")
 
     def estop(self):
+        if self.cascade_auto and not self.cascade_auto.done and not self.cascade_auto.stopped:
+            self.cascade_auto.stop(restore=False)
+        self.cascade_auto = None
         self.sweeping = False
         self.running = 0
         if self.sim:
@@ -1170,7 +1617,8 @@ class Scope:
             states = {0: "Free", 1: "Approach", 2: "Hold", 3: "Release"}
             return f"模式 {mode_txt}  ·  颈部 {states.get(int(live.get('neck_state', -1)), '?')}"
         if self.module == "head":
-            return f"模式 {mode_txt}  ·  IMU pitch {live.get('imu_pitch_deg', 0):+.2f}°"
+            return (f"模式 {mode_txt}  ·  电机反馈角度 {live.get('head_actual_deg', 0):+.2f}°"
+                    f"  ·  IMU pitch {live.get('imu_pitch_deg', 0):+.2f}°")
         if self.module == "trigger":
             return f"状态 {live.get('trigger_status', 0):.0f}  ·  fire={live.get('fire', 0):.0f}  摩擦轮达标={live.get('friction_ready', 0):.0f}"
         if self.module == "yaw":
@@ -1187,6 +1635,10 @@ class Scope:
         if live.get("ys_enabled") and live.get("ys_phase") == 0 and live.get("rearm_blocked"):
             return "首次使能将带动头部、颈部和云台归位，请先确认安全。"
         if live.get("rearm_blocked"):
+            if self.module == "yaw" and live.get("lock_yaw_trip_deg_s", 0) > 0:
+                return (f"锁定时 ID7 {live['lock_yaw_velocity_deg_s']:+.1f}°/s  ·  "
+                        f"阈值 {live['lock_yaw_trip_deg_s']:.0f}°/s  ·  "
+                        f"IMU {live['lock_yaw_world_deg_s']:+.1f}°/s")
             return f"{live.get('last_lock_reason') or '请检查车端日志'}   ·   锁定时 ID7 速度 {live['lock_yaw_velocity_deg_s']:+.1f}°/s"
         if live.get("fault"):
             return "整机保护锁定，请检查车端日志和故障原因"
@@ -1197,6 +1649,20 @@ class Scope:
         if self.module == "trigger":
             return f"线圈 {live.get('trigger_temp_rot', 0):.0f}°C / MOS {live.get('trigger_temp_mos', 0):.0f}°C  ·  shoot_allowed={live.get('shoot_allowed', 0):.0f}"
         if self.module == "yaw":
+            cap = yaw_cap(live)
+            if live.get("yc_active") and cap is not None and "yaw_tff_nm" in live:
+                state = "已饱和" if live.get("yc_saturated") else "未饱和"
+                if live.get("yc_torque_scale", 1) < 1:
+                    state = f"同向力矩 {live['yc_torque_scale']:.0%}"
+                if cap == 0:
+                    state = "输出禁用"
+                text = f"指令 {live['yaw_tff_nm']:+.2f} N·m  ·  有效限矩 {cap:g} N·m  ·  {state}"
+                if live.get("yc_phase") == 6 and live.get("yc_osc_period", 0) > 0:
+                    demand, warn = yaw_osc_demand(live.get("yc_osc_amp", 0), live["yc_osc_period"], live)
+                    text += "  ·  " + (warn or demand)
+                else:
+                    text += f"  ·  跟随 {live.get('follow_w_mps', 0):+.3f} m/s"
+                return text
             if live.get("yaw_world_control"):
                 return (f"世界角误差 {live.get('yaw_error_deg', 0):+.2f}°   ·   "
                         f"相对角 {live.get('yaw_rel_deg', 0):+.2f}°   ·   "
@@ -1210,7 +1676,11 @@ class Scope:
         meta = DM_MODULES[self.module]
         live = self.rows[-1] if self.rows else {}
         rows, _ = self.snapshot or (list(self.rows), None)
-        self.title.configure(text=f"{meta['name']}   /   实时波形")
+        diagnostic = self.module == "yaw" and {k for k, v in self.toggles.items() if v.get()} == ID7_DIAGNOSTICS
+        replay = bool(diagnostic and self.yaw_trip_rows and not self.snapshot)
+        if replay:
+            rows = self.yaw_trip_rows
+        self.title.configure(text="ID7   /   锁机回放" if replay else f"{meta['name']}   /   实时波形")
         self.dm_title.configure(text=meta["name"])
         self.dm_sub.configure(text=meta["bus"])
         locked = bool(self.sock and live.get("rearm_blocked"))
@@ -1220,8 +1690,11 @@ class Scope:
                   if locked else "应用前请检查所有标签页。实车确认后写入并读回。"
                   if self.module in ("yaw", "neck", "head") else "应用后将自动读回参数。"))
         if self.module in ("neck", "head") and self.sock and live and not locked:
-            if f"{self.module}_tau_est_nm" not in live:
+            if f"{self.module}_tau_est_nm" not in live or (
+                    self.module == "head" and not {"pitch_plan_deg_s", "head_mit_vel_deg_s"} <= live.keys()):
                 self.dm_hint.configure(text="旧版车端缺少部分通道。缺失值显示为 —，请更新 NUC。", fg=RED)
+        if self.module == "head":
+            self.display_head_move(live)
         if self.module == "yaw":
             self.sweep_display(live)
             self.display_goal(live, now)
@@ -1229,14 +1702,18 @@ class Scope:
                 self.yaw_layout(bool(live.get("yc_enabled")))
             if self.cascade_connected and not locked:
                 if "yaw_rel_trip_deg_s" in live:
-                    state = "松杆减速" if live.get("yaw_release_brake") else "正常"
+                    state = ("松杆减速" if live.get("yaw_release_brake") else
+                             "反打减速" if live.get("yc_reverse_brake") else
+                             "相对速度预限" if live.get("yc_rel_limited") else "正常")
                     hint = (f"世界上限 {live['yaw_rate_limit']:.0f}°/s  ·  {state}\n"
                             f"ID7 相对速度保护 {live['yaw_rel_trip_deg_s']:.0f}°/s")
-                    if live["yaw_rel_trip_deg_s"] > 220:
-                        hint += f"\n超过 220°/s 已持续 {live.get('yaw_over_ms', 0):.0f} / 80 ms"
+                    # Early firmware did not report the base threshold and used 220°/s.
+                    base = live.get("yaw_rel_base_deg_s", 220)
+                    if live.get("yaw_release_brake") and live["yaw_rel_trip_deg_s"] > base:
+                        hint += f"\n超过 {base:.0f}°/s 已持续 {live.get('yaw_over_ms', 0):.0f} / 80 ms"
                     self.dm_hint.configure(text=hint)
                 else:
-                    self.dm_hint.configure(text="世界限速 5–360°/s。旧版车端未上报相对速度保护阈值。")
+                    self.dm_hint.configure(text="旧版车端未上报相对速度保护阈值，请核对车端配置。")
             monitor = self.release_monitor
             self.release_hint.configure(text=monitor.hint if self.sock else "连接普通驾驶版，转向后松杆 2 秒。")
             latest = monitor.results[-1] if monitor.results else None
@@ -1253,23 +1730,41 @@ class Scope:
         for k, flag in self.toggles.items():
             name, unit, color, channel = meta["traces"][k]
             v = rows[-1].get(channel) if rows else None
-            self.readings[k].configure(text="—" if v is None else self._fmt_dm(v, unit))
+            invalid = k == "id7_diff" and rows and not rows[-1].get("yc_id7_diff_valid")
+            self.readings[k].configure(text="—" if v is None or invalid else self._fmt_dm(v, unit))
             if flag.get() and v is not None:
-                dashed = k in ("target", "world_tgt", "cmd") or (
-                    self.module in ("neck", "head") and k in ("plan", "tff", "tau_est"))
+                dashed = k in ("target", "world_tgt", "cmd", "rate", "id7_pred") or (
+                    self.module in ("neck", "head") and k in ("plan", "pitch_plan", "mit_vel", "tff", "tau_est"))
                 series.append((k, name, unit, color, channel, dashed))
-        self.plot.draw_series(rows, series, int(self.window.get().split()[0]))
+        speed_view = None
+        if self.module == "yaw":
+            speed_view = self.speed_view(rows[-1] if rows else {}, series)
+            keys = {s[0] for s in series}
+            if replay:
+                hint = "红点为锁存速度，时间取首帧锁定遥测。解除锁定后恢复实时显示"
+            elif self.yaw_trip_rows and not self.snapshot:
+                hint = "点击「ID7 诊断」回看锁机前 1 秒"
+            elif diagnostic:
+                hint = "蓝线为 ID7 原始反馈，紫色虚线为预测。硬保护使用原始反馈"
+            elif {"rate", "velocity"} <= keys and "gyro" not in keys:
+                gap = rows[-1]["yaw_target_rate_deg_s"] - rows[-1]["yaw_velocity_deg_s"]
+                hint = f"世界目标 − ID7 相对速度 {gap:+.2f}°/s，含底盘转速。看闭环误差请点「速度对比」"
+            else:
+                hint = "世界目标与 IMU 同参考系，ID7 为相对速度。滚轮缩放，双击复位"
+            self.analysis_hint.configure(text=hint)
+        self.plot.draw_series(rows, series, 1 if replay else int(self.window.get().split()[0]), speed_view=speed_view)
         for j, (title, channel, unit) in enumerate(meta["metrics"]):
             self.metric_titles[j].configure(text=title)
             v = rows[-1].get(channel) if rows else None
             self.metrics[j].configure(text="—" if v is None else self._fmt_dm(v, unit))
-        self.advice.configure(text=self._dm_advice(live), fg=RED if locked else TEAL)
+        saturated = self.module == "yaw" and live.get("yc_active") and live.get("yc_saturated")
+        self.advice.configure(text=self._dm_advice(live), fg=RED if locked or saturated else TEAL)
         hz = 0
         if len(rows) > 1:
             count = min(100, len(rows)-1)
             span = rows[-1]["t"] - rows[-count-1]["t"]
             hz = round(count/span) if span > 0 else 0
-        self.rate.configure(text="已冻结" if self.snapshot else (
+        self.rate.configure(text="锁机回放" if replay else "已冻结" if self.snapshot else (
             f"{hz} Hz" if hz and (self.sim or self.sock) else "—"))
 
     def _draw_chassis(self, now):
@@ -1342,6 +1837,15 @@ class Scope:
                 self.log("仿真测试结束，响应分析保留至下次测试")
         else:
             self.receive(now)
+        if self.cascade_auto and self.sweeping:
+            try:
+                self.cascade_auto.tick(now)
+            except (OSError, RuntimeError, ValueError) as exc:
+                self.cascade_auto.stop()
+                self.log(f"串级自动整定中止  {exc}", True)
+            if self.cascade_auto.done or self.cascade_auto.stopped:
+                self.sweeping = False
+                self.sweep_ack = False
         if now - self.last_draw >= 0.045:
             self.draw(now)
             self.last_draw = now

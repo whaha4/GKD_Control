@@ -67,6 +67,14 @@ namespace Gimbal
         float static_dwell_s = 0.f;
         float static_cooldown_s = 0.f;
         float fire_quiet_s = 0.f; // 发射中及结束后 2s：禁止静止对齐、屏蔽 raw 四元数 suspend
+        float pitch_rate_hist[9] = {}; // 发射窗口用 45ms 滑动平均滤掉 ~22Hz 振动
+        int pitch_rate_hist_n = 0;
+        int pitch_rate_hist_i = 0;
+        float fire_gyro_bias_deg_s = 0.f; // 发射窗口内陀螺慢零偏估计（°/s）
+        float fire_enc_pos_rad = 0.f;     // 顶部编码器位置（用于慢速角速度估计，速度反馈太量化）
+        float fire_enc_rate_deg_s = 0.f;  // 编码器位置差分低通后的角速度（°/s）
+        float fire_still_s = 0.f;         // 发射窗口内编码器确认静止的累计时长（s）
+        bool fire_filter_active = false;
         bool static_lp_valid = false;
         float head_vel_lp = 0.f;
         float neck_vel_lp = 0.f;
@@ -123,7 +131,10 @@ namespace Gimbal
         float head_cmd_deg = 0.f;
         float head_target_deg = 0.f;
         float pitch_request_deg_s = 0.f;
+        bool pitch_slow = false;
+        float head_command_kd = 0.f;
         BubinPitch::Target pitch_target;
+        float pitch_target_delta_pending = 0.f; // 来自 yaw 联动命令的头部 pitch 相对变化（°）
         float head_integral = 0.f;
 
         float yaw_target_deg = 0.f;
@@ -140,7 +151,7 @@ namespace Gimbal
         void bubin_apply_controls(float ch0, float ch1, float ch2, float ch3, int s1, int s2, float dt);
         void bubin_homing_step(float dt);
         void bubin_demo_tick(float dt);
-        void bubin_lock(const char *reason, float trip_yaw_deg_s = NAN);
+        void bubin_lock(const char *reason, float trip_yaw_deg_s = NAN, float trip_limit = 0);
         void bubin_log(const char *fmt, ...);
         void bubin_show();
         void bubin_write_csv();

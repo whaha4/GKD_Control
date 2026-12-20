@@ -9,11 +9,49 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from chassis_scope import DEFAULTS, DM_MODULES, REQUIRED, TRACES, Protocol, Response, number
+from chassis_scope import (DEFAULTS, DM_MODULES, REQUIRED, TRACES, Protocol, Response,
+                           number, yaw_cap, yaw_osc_demand)
 from chassis_scope_gui import Scope, set_text, tk
+from chassis_plot import speed_scale, clipped_paths
 
 
 class AnalysisTest(unittest.TestCase):
+    def test_yaw_demand_and_ranges(self):
+        params = DM_MODULES["yaw"]["params"]
+        defaults = {k: spec[1] for k, spec in params.items()}
+        self.assertEqual(yaw_cap(defaults), 10)
+        self.assertEqual(yaw_cap(dict(defaults, yaw_max_torque_nm=3)), 3)
+        self.assertEqual(yaw_osc_demand(30, .5, defaults),
+                         ("需求 377°/s、4737°/s²", "超起速斜坡"))
+        self.assertEqual(yaw_osc_demand(30, .5, dict(defaults, yaw_rate_limit=360)),
+                         ("需求 377°/s、4737°/s²", "超限速、超起速斜坡"))
+        self.assertEqual(yaw_osc_demand(-30, 2, defaults)[1], "")
+        for k in ("yaw_tau_limit", "yaw_max_torque_nm", "yaw_rel_limit_nm"):
+            title, _, low, high = params[k]
+            self.assertEqual(number("10", low, high, title), 10)
+            for invalid in (10.0001,12,"nan","inf"):
+                with self.assertRaises(ValueError):
+                    number(invalid, low, high, title)
+        self.assertEqual(params['yaw_rate_limit'][1:], (420,5,2000))
+        self.assertEqual(params['yaw_rate_kp'][1], 1.5)
+        self.assertEqual(params['yaw_accel_deg_s2'][1], 350)
+        self.assertEqual(params['yaw_accel_deg_s2'][3], 5000)
+        for k, maximum in (("yaw_accel_deg_s2",5000),("yaw_rate_limit",2000),("yaw_speed_deg_s",2000)):
+            title, _, low, high = params[k]
+            self.assertEqual(number(maximum, low, high, title), maximum)
+            with self.assertRaises(ValueError):
+                number(maximum+.01, low, high, title)
+
+    def test_speed_grid_and_clip(self):
+        low, high, step = speed_scale(359.8, 360, 145)
+        self.assertLessEqual(step, .1)
+        self.assertLessEqual(low*step, 359.8)
+        self.assertGreaterEqual(high*step, 360)
+        self.assertEqual(speed_scale(-360, 360, 144, .5, 360), (717, 723, .5))
+        paths = list(clipped_paths([(0, 5), (2, -5), (4, -5), (6, 5)], 0, 10))
+        self.assertEqual(paths, [[(0, 5), (1, 0)], [(5, 0), (6, 5)]])
+        self.assertEqual(list(clipped_paths([(0, -5), (4, 15)], 0, 10)), [[(1, 0), (3, 10)]])
+
     def test_neck_tuning_limits(self):
         for name, expected in (("neck_speed_deg_s", 300), ("neck_accel_deg_s2", 400),
                                ("neck_down_speed_deg_s", 300), ("neck_down_accel_deg_s2", 400)):
@@ -25,10 +63,19 @@ class AnalysisTest(unittest.TestCase):
             for bad in ("-1", "nan", "inf", "-inf", "1e40", "x"):
                 with self.assertRaises(ValueError):
                     number(bad, low, high, text)
-        for name in ("head_jog_speed_deg_s", "head_accel_deg_s2"):
-            text, _, low, high = DM_MODULES["head"]["params"][name]
-            with self.assertRaises(ValueError):
-                number(high + 1, low, high, text)
+
+    def test_head_tuning_limits(self):
+        for name, expected in (("head_jog_speed_deg_s", (230, 0, 300)),
+                               ("head_accel_deg_s2", (4000, 0, 5000)),
+                               ("head_decel_deg_s2", (5000, 1, 5000)),
+                               ("head_vel_ff", (1.0, 0, 1.0))):
+            text, default, low, high = DM_MODULES["head"]["params"][name]
+            self.assertEqual((default, low, high), expected)
+            for valid in (low, default, high):
+                self.assertEqual(number(valid, low, high, text), valid)
+            for bad in (low - 1, high + 1, "nan", "inf"):
+                with self.assertRaises(ValueError):
+                    number(bad, low, high, text)
 
     def test_lock_event_and_yaw_snapshot(self):
         p = Protocol()
@@ -104,10 +151,17 @@ class GuiTest(unittest.TestCase):
                 with patch.object(a.plot, "draw_series", wraps=a.plot.draw_series) as draw:
                     a.draw(time.monotonic())
                 series = draw.call_args.args[1]
-                self.assertEqual({s[4] for s in series}, {key + "_" + n for n in
-                    ("actual_deg", "target_deg", "plan_deg_s", "velocity_deg_s", "tff_nm", "torque")})
+                expected = {key + "_" + n for n in
+                            ("actual_deg", "target_deg", "plan_deg_s", "velocity_deg_s", "tff_nm", "torque")}
+                if key == "head":
+                    expected.update(("pitch_plan_deg_s", "imu_pitch_rate_deg_s", "head_mit_vel_deg_s"))
+                    for metric, channel in zip(a.metrics, ("pitch_plan_deg_s", "imu_pitch_rate_deg_s",
+                                                           "head_mit_vel_deg_s", "head_velocity_deg_s")):
+                        self.assertEqual(metric["text"], a._fmt_dm(keys.index(channel), "°/s"))
+                    self.assertTrue(a.dm_entries["head_decel_deg_s2"].winfo_ismapped())
+                self.assertEqual({s[4] for s in series}, expected)
                 for k, _, unit, _, channel, dashed in series:
-                    self.assertEqual(dashed, k in ("target", "plan", "tff"))
+                    self.assertEqual(dashed, k in ("target", "plan", "tff", "pitch_plan", "mit_vel"))
                     self.assertEqual(a.readings[k]["text"], a._fmt_dm(keys.index(channel), unit))
                 a.toggles["tau_est"].set(True)
                 with patch.object(a.plot, "draw_series", wraps=a.plot.draw_series) as draw:
@@ -142,8 +196,14 @@ class GuiTest(unittest.TestCase):
             params.update(values)
             for module in ("head", "neck"):
                 a.set_module(module)
+                if module == "head":
+                    set_text(a.dm_entries["head_decel_deg_s2"], 0)
+                    confirm.reset_mock()
+                    a.apply()
+                    confirm.assert_not_called()
+                    set_text(a.dm_entries["head_decel_deg_s2"], 4500)
                 tabs = a.dm_param_box.winfo_children()[0]
-                tabs.select(tabs.index("end") - 1)
+                tabs.select(next(tab for tab in tabs.tabs() if tabs.tab(tab, "text") == "运动前馈"))
                 self.root.update()
                 self.assertEqual(tabs.tab(tabs.select(), "text"), "运动前馈")
                 changes = {module + "_gravity_scale": .875, module + "_accel_ff": .0125,
@@ -166,15 +226,21 @@ class GuiTest(unittest.TestCase):
                 confirm.assert_called_once()
                 lines = peer.recv(1024).decode().splitlines()
                 self.assertEqual(lines[-1], "GET")
+                if module == "head":
+                    changes["head_decel_deg_s2"] = 4500
                 self.assertCountEqual(lines[:-1], [f"SET {k} {v:g}" for k,v in changes.items()])
                 params.update(changes)
                 readback()
+                if module == "head":
+                    self.assertIn("B", a.dm_param_rows["head_vel_ff"]["text"])
                 for name, v in changes.items():
                     self.assertEqual(float(a.dm_entries[name].get()), v)
                     del params[name]
                 readback()
                 for name in changes:
                     self.assertEqual(str(a.dm_entries[name]["state"]), "disabled")
+                if module == "head":
+                    self.assertNotIn("B", a.dm_param_rows["head_vel_ff"]["text"])
             for k in ("neck_speed_deg_s", "neck_accel_deg_s2"):
                 self.assertEqual(float(a.dm_entries[k].get()), values.pop(k))
             for k in values:
@@ -260,14 +326,35 @@ class GuiTest(unittest.TestCase):
             data = dict.fromkeys(sorted(REQUIRED), 0)
             data.update(yc_enabled=1, yc_ready=1, yc_active=1, yc_phase=0,
                         yc_goal_deg=179, yaw_world_deg=179, yc_rate_error_deg_s=0,
-                        yaw_release_brake=1, yaw_rel_trip_deg_s=300, yaw_over_ms=15, yaw_rate_limit=360)
+                        yaw_release_brake=1, yaw_rel_trip_deg_s=300, yaw_over_ms=15, yaw_rate_limit=360,
+                        yc_osc_amp=0, yc_osc_period=0, yc_osc_center_deg=0, yc_rel_limited=0,
+                        yc_osc_ff_deg_s=0, yaw_tau_limit=7, yaw_max_torque_nm=10,
+                        yaw_accel_deg_s2=350, yaw_tff_nm=1.8, yc_saturated=0)
             peer.sendall(("CH " + ",".join(data) + "\nD .38 " +
                           " ".join(map(str, data.values())) + "\n").encode())
             a.receive(time.monotonic())
             self.assertTrue(a.cascade_connected)
             a.draw(a.last_rx)
+            self.assertEqual(a.rows[-1]["yc_effective_tau_nm"], 7)
+            self.assertIn("有效限矩 7 N·m", a.advice.cget("text"))
+            self.assertIn("未饱和", a.advice.cget("text"))
+            set_text(a.osc_period, .5)
+            a.display_goal(a.rows[-1], a.last_rx)
+            self.assertIn("4737", a.osc_hint.cget("text"))
+            self.assertIn("超限速", a.osc_hint.cget("text"))
             for label in ("松杆减速", "300°/s", "15 / 80 ms", "360°/s"):
                 self.assertIn(label, a.dm_hint.cget("text"))
+            a.rows[-1].update(yaw_rel_base_deg_s=260)
+            a.draw(a.last_rx)
+            self.assertIn("超过 260°/s", a.dm_hint.cget("text"))
+            a.rows[-1].update(yaw_rel_base_deg_s=550, yaw_rel_trip_deg_s=600, yaw_rate_limit=420)
+            a.draw(a.last_rx)
+            for label in ("世界上限 420°/s", "相对速度保护 600°/s", "超过 550°/s"):
+                self.assertIn(label, a.dm_hint.cget("text"))
+            a.rows[-1].update(yaw_rel_base_deg_s=260, yaw_rate_limit=360)
+            a.rows[-1].update(yaw_release_brake=0, yaw_rel_trip_deg_s=260, yaw_over_ms=0)
+            a.draw(a.last_rx)
+            self.assertNotIn("80 ms", a.dm_hint.cget("text"))
             for k in ("brake", "rel_trip", "over_ms"):
                 self.assertIn(k, a.toggles)
             a.display_goal(a.rows[-1], a.last_rx)
@@ -286,6 +373,37 @@ class GuiTest(unittest.TestCase):
                 a.last_rx = time.monotonic()
                 a.goal_buttons[index].invoke()
                 self.assertEqual(peer.recv(100), f"YGO {kind} {angle} 0.3800\n".encode())
+            self.assertTrue(a.osc_btn.winfo_ismapped())
+            del a.rows[-1]["yc_osc_center_deg"]
+            a.display_goal(a.rows[-1], a.last_rx)
+            self.assertEqual(str(a.osc_btn["state"]), "disabled")
+            a.request_osc()
+            self.assertIn("旧版 NUC", a.osc_hint.cget("text"))
+            a.rows[-1]["yc_osc_center_deg"] = 151.5
+            a.display_goal(a.rows[-1], a.last_rx)
+            self.assertLess(a.osc_btn.winfo_rooty()+a.osc_btn.winfo_height(),
+                            self.root.winfo_rooty()+self.root.winfo_height())
+            for angle, period in (("nan", 4), ("181", 4), ("0", 4), ("30", "nan"),
+                                  ("30", ".4"), ("30", "121")):
+                set_text(a.osc_angle, angle)
+                set_text(a.osc_period, period)
+                a.last_rx = time.monotonic()
+                a.request_osc()
+            set_text(a.osc_angle, 30)
+            set_text(a.osc_period, 4)
+            a.last_rx = time.monotonic()
+            a.osc_btn.invoke()
+            self.assertEqual(peer.recv(100), b"YOSC 30 4 0.3800\n")
+            a.rows[-1].update(yc_phase=6, yc_ready=0, yc_goal_deg=12.5, yc_osc_amp=30, yc_osc_period=4)
+            a.display_goal(a.rows[-1], a.last_rx)
+            self.assertIn("周期运动", a.goal_status.cget("text"))
+            self.assertIn("±30° / 4 s", a.goal_numbers.cget("text"))
+            self.assertIn("中心 +151.5°", a.goal_numbers.cget("text"))
+            a.rows[-1]["yc_rel_limited"] = 1
+            a.draw(a.last_rx)
+            self.assertIn("相对速度预限", a.dm_hint.cget("text"))
+            self.assertEqual(str(a.osc_btn["state"]), "disabled")
+            a.rows[-1].update(yc_phase=0, yc_ready=1, yc_goal_deg=179, yc_osc_amp=0, yc_osc_period=0)
             a.last_rx -= .3
             a.request_goal("REL")
             a.clear()
@@ -294,26 +412,184 @@ class GuiTest(unittest.TestCase):
             tabs.select(0)
             self.root.update()
             self.assertTrue(a.dm_entries["yaw_rate_kp"].winfo_ismapped())
+            for key in ("yaw_angle_ki", "yaw_angle_kd", "yaw_rate_kd"):
+                self.assertTrue(a.dm_entries[key].winfo_ismapped())
             self.assertFalse(a.dm_entries["yaw_pos_kp"].winfo_ismapped())
-            a.wire.all_params = {"yaw_rate_limit": 90, "yaw_tau_limit": 2}
+            a.wire.all_params = {"yaw_rate_limit": 90, "yaw_tau_limit": 2, "yaw_max_torque_nm": 10,
+                                 "yaw_accel_deg_s2": 350}
             a.fill_dm_params()
+            def readback(params, error=""):
+                values = {f"chassis_{k}": v for k, v in DEFAULTS.items()}
+                values.update(params)
+                peer.sendall((error + "PAR " + ",".join(f"{k}={v}" for k,v in values.items()) + "\n").encode())
+                a.last_rx = time.monotonic()
+                a.receive(a.last_rx)
+                self.assertFalse(a.yaw_write)
             speed, torque = a.dm_entries["yaw_rate_limit"], a.dm_entries["yaw_tau_limit"]
             with patch("chassis_scope_gui.messagebox.askokcancel", return_value=True) as confirm:
-                set_text(speed, 361)
+                set_text(speed, 2001)
                 a.apply()
-                set_text(speed, 360)
+                set_text(speed, 2000)
+                set_text(a.dm_entries["yaw_accel_deg_s2"], 5001)
+                a.apply()
+                set_text(a.dm_entries["yaw_accel_deg_s2"], 5000)
                 set_text(torque, 15)
                 a.apply()
                 confirm.assert_not_called()
                 set_text(torque, 2)
                 a.apply()
                 confirm.assert_called_once()
-                self.assertEqual(peer.recv(100), b"SET yaw_rate_limit 360\nGET\n")
+                self.assertIn("绕线", confirm.call_args.args[1])
+                self.assertEqual(peer.recv(100), b"SET yaw_rate_limit 2000\nSET yaw_accel_deg_s2 5000\nGET\n")
+                readback(dict(a.wire.all_params, yaw_rate_limit=2000, yaw_accel_deg_s2=5000))
+                self.assertIn("核对 2 项", a.status["text"])
+                set_text(torque, 7)
+                a.apply()
+                self.assertEqual(peer.recv(100), b"SET yaw_tau_limit 7\nGET\n")
+                readback(dict(a.wire.all_params, yaw_tau_limit=7))
+                self.assertIn("有效限矩 7 N·m", a.status["text"])
+                set_text(torque, 10)
+                a.apply()
+                self.assertEqual(peer.recv(100), b"SET yaw_tau_limit 10\nGET\n")
+                self.assertIn("9.5 N·m", confirm.call_args.args[1])
+                readback(a.wire.all_params, "ERR yaw_tau_limit out of range\n")
+                self.assertIn("请求 10 / 读回 7", a.status["text"])
+                self.assertEqual(torque.get(), "7")
+            a.wire.all_params.update(yaw_angle_kp=5, yaw_angle_ki=0, yaw_angle_kd=0,
+                                     yaw_rate_kp=1.5, yaw_rate_ki=.6, yaw_rate_kd=0)
+            a.fill_dm_params()
+            with patch("chassis_scope_gui.messagebox.askokcancel", return_value=True) as confirm:
+                set_text(a.dm_entries["yaw_angle_ki"], 2)
+                set_text(a.dm_entries["yaw_angle_kd"], 0.5)
+                set_text(a.dm_entries["yaw_rate_kd"], 0.25)
+                a.apply()
+                confirm.assert_called_once()
+                self.assertEqual(peer.recv(200),
+                                 b"SET yaw_angle_ki 2\nSET yaw_angle_kd 0.5\nSET yaw_rate_kd 0.25\nGET\n")
+                readback(dict(a.wire.all_params, yaw_angle_ki=2, yaw_angle_kd=.5, yaw_rate_kd=.25))
+                self.assertIn("核对 3 项", a.status["text"])
+            with patch("chassis_scope_gui.messagebox.askokcancel", return_value=True) as confirm:
+                set_text(a.dm_entries["yaw_angle_ki"], 121)
+                set_text(a.dm_entries["yaw_angle_kd"], 36.1)
+                set_text(a.dm_entries["yaw_rate_kd"], 2.51)
+                a.apply()
+                confirm.assert_not_called()
+                set_text(a.dm_entries["yaw_angle_ki"], 0)
+                set_text(a.dm_entries["yaw_angle_kd"], 0)
+                set_text(a.dm_entries["yaw_rate_kd"], 0)
             a.wire.all_params["yaw_rate_limit"] = 360
             a.fill_dm_params()
             self.assertEqual(speed.get(), "360")
             a.disconnect("离线")
             self.assertFalse(a.cascade_connected)
+
+    def test_yaw_encoder_trip_replay(self):
+        a = self.app
+        self.root.geometry("1070x712")
+        a.sim = None
+        a.clear()
+        a.set_module("yaw")
+        a.rx = b""
+        a.sock, peer = socket.socketpair()
+        a.sock.setblocking(False)
+        with peer:
+            data = dict.fromkeys(sorted(REQUIRED), 0)
+            data.update(yc_enabled=1, yc_active=1, yc_ready=0, yc_phase=4,
+                        yaw_tau_limit=10, yaw_max_torque_nm=10, yc_output_limit_nm=2.5,
+                        yaw_world_rate_deg_s=-230, yaw_velocity_deg_s=-118,
+                        yc_id7_diff_deg_s=0, yc_id7_diff_valid=0, yc_id7_pred_deg_s=-146,
+                        rearm_blocked=0, lock_count=0, lock_yaw_trip_deg_s=0,
+                        lock_yaw_world_deg_s=0, lock_yaw_velocity_deg_s=0,
+                        lock_yaw_diff_deg_s=0, lock_yaw_diff_valid=0, lock_yaw_pred_deg_s=0)
+            peer.sendall(("CH " + ",".join(data) + "\n").encode())
+            def sample(t):
+                peer.sendall((f"D {t} " + " ".join(map(str, data.values())) + "\n").encode())
+                a.receive(time.monotonic())
+            sample(2)
+            a.id7_btn.invoke()
+            self.root.update()
+            a.draw(time.monotonic())
+            self.assertEqual(a.readings["id7_diff"]["text"], "—")
+            self.assertEqual(a.rows[-1]["yc_effective_tau_nm"], 2.5)
+            self.assertTrue(a.curves_btn.winfo_ismapped())
+            self.assertLessEqual(a.speed_tools.winfo_reqwidth(), a.speed_tools.winfo_width())
+            data.update(yc_id7_diff_deg_s=-232, yc_id7_diff_valid=1, yaw_velocity_deg_s=-249.8)
+            sample(2.01)
+            data.update(rearm_blocked=1, lock_count=1, yc_active=0, yc_phase=0,
+                        lock_yaw_trip_deg_s=260, lock_yaw_velocity_deg_s=-285,
+                        lock_yaw_world_deg_s=-237.3, lock_yaw_diff_deg_s=-250,
+                        lock_yaw_diff_valid=1, lock_yaw_pred_deg_s=-310,
+                        yaw_world_rate_deg_s=0, yaw_velocity_deg_s=-15)
+            peer.sendall(b"LOCK 1 ID7 speed limit\n")
+            sample(2.02)
+            sample(3.51)
+            a.draw(time.monotonic())
+            self.assertEqual(a.rows[-2]["yaw_velocity_deg_s"], -15)
+            self.assertEqual(a.yaw_trip_rows[-1]["t"], 2.02)
+            self.assertEqual(len(a.plot.find_withtag("id7_trip")), 1)
+            self.assertEqual(len(a.plot.find_withtag("id7_threshold")), 2)
+            self.assertIn("-285.0", a.advice["text"])
+            self.assertIn("-237.3", a.advice["text"])
+            self.assertIn("锁机回放", a.title["text"])
+            a.pause()
+            a.draw(time.monotonic())
+            self.assertFalse(a.plot.find_withtag("id7_trip"))
+            a.pause()
+            data.update(rearm_blocked=0)
+            sample(3.52)
+            self.assertFalse(a.yaw_trip_rows)
+            a.clear()
+            data.update(rearm_blocked=1)
+            sample(5)
+            self.assertFalse(a.yaw_trip_rows)
+
+    def test_yaw_speed_view(self):
+        a = self.app
+        self.root.geometry("1070x712")
+        a.set_module("yaw")
+        a.rows.clear()
+        rows = [dict(t=i*.01, yaw_target_rate_deg_s=360, yaw_world_rate_deg_s=359.8,
+                     yaw_velocity_deg_s=130, yc_rate_error_deg_s=.2) for i in range(51)]
+        a.rows.extend(r.copy() for r in rows)
+        for k, checked in a.toggles.items():
+            checked.set(k in ("rate","velocity"))
+        a.draw(time.monotonic())
+        self.assertIn("含底盘转速", a.analysis_hint.cget("text"))
+        a.compare_speed()
+        self.root.update()
+        a.draw(time.monotonic())
+        self.assertEqual({k for k, checked in a.toggles.items() if checked.get()}, {"gyro","rate","rate_err"})
+        self.assertGreater(a.plot.winfo_height(), 210)
+        self.assertFalse(a.curve_rows["velocity"].winfo_ismapped())
+        self.assertEqual(set(a.plot.speed_axes), {"°/s","误差"})
+        self.assertLessEqual(a.plot.speed_axes["°/s"][-1], .2)
+        a.speed_div["°/s"].set("1")
+        a.speed_div["误差"].set("0.5")
+        a.draw(time.monotonic())
+        top, base, low, high, step = a.plot.speed_axes["°/s"]
+        self.assertEqual((low+high)*step/2, 360)
+        self.assertEqual(a.plot.speed_axes["误差"][-1], .5)
+        a.plot.event_generate("<MouseWheel>", delta=120, x=200, y=int((top+base)/2))
+        self.assertEqual(a.speed_div["°/s"].get(), "0.5")
+        self.assertEqual(a.speed_div["误差"].get(), "0.5")
+        a.fold_yaw_curves()
+        self.root.update()
+        self.assertTrue(a.curve_rows["velocity"].winfo_ismapped())
+        a.toggles["velocity"].set(True)
+        a.speed_center.set("跟随 ID7")
+        a.draw(time.monotonic())
+        _, _, low, high, step = a.plot.speed_axes["°/s"]
+        self.assertEqual((low+high)*step/2, 130)
+        self.assertTrue(any(a.plot.itemcget(i, "text") == "部分超出显示范围"
+                            for i in a.plot.find_all() if a.plot.type(i) == "text"))
+        a.reset_speed_view()
+        self.assertEqual(a.speed_center.get(), "跟随目标")
+        self.assertTrue(all(v.get() == "自动" for v in a.speed_div.values()))
+        self.assertEqual(list(a.rows), rows)
+        a.rows.clear()
+        a.set_module("chassis")
+        self.root.update()
+        self.assertFalse(a.speed_tools.winfo_ismapped())
 
     def test_yaw_controls(self):
         a = self.app

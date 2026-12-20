@@ -170,6 +170,7 @@ namespace Chassis
         const fp32 dt = static_cast<fp32>(config.ControlTime) * 0.001f;
         int last_test = -1;
         BubinFollow follow;
+        BubinFollow::EncoderAngle follow_angle;
         auto previous = std::chrono::steady_clock::now();
         auto axis = [](int value) -> fp32 {
             const fp32 mag = std::clamp((std::abs(value) - rc_deadband) / (660.0f - rc_deadband), 0.0f, 1.0f);
@@ -193,6 +194,7 @@ namespace Chassis
             fp32 rel_rad = 0.0f;
             bool yaw_world_follow = false;
             bool release_brake = false;
+            float follow_scale = 1.f;
             fp32 rotor_rad_s = 0, target_deg_s = 0;
             const float follow_dt = std::chrono::duration<float>(tic - previous).count();
             previous = tic;
@@ -207,7 +209,8 @@ namespace Chassis
                 yaw_world_follow = robot_set->bubin_yaw_world_control;
                 rotor_rad_s = robot_set->follow_rotor_rad_s;
                 target_deg_s = robot_set->yaw_target_rate_deg_s;
-                release_brake = robot_set->yaw_cascade.release.active();
+                release_brake = robot_set->yaw_cascade.release.active() || robot_set->yaw_cascade.reverse_brake;
+                follow_scale = robot_set->yaw_cascade.follow_scale();
                 robot_set->bubin_chassis_ok = wheels_ok;
                 const auto now = WheelBench::Clock::now();
                 const auto ms = static_cast<uint64_t>(std::chrono::duration_cast<
@@ -222,6 +225,16 @@ namespace Chassis
                     std::min(max_wheel_mps, tune.chassis_max_wheel_mps));
                 bench = robot_set->wheel_bench;
                 if (bench.enabled) active = bench.wheel >= 0;
+                if (!yaw_world_follow || !robot_set->bubin_armed || robot_set->bubin_homing ||
+                    yaw_test || bench.enabled) {
+                    follow_angle = {};
+                } else if (!follow_angle.observe(rel_rad)) {
+                    active = false;
+                    if (!robot_set->bubin_fault) {
+                        robot_set->bubin_fault_reason = "ID7 多圈角反馈不连续，停止底盘跟随";
+                        robot_set->bubin_fault = true;
+                    }
+                }
                 if (yaw_test) {
                     if (robot_set->yaw_sweep.fine) robot_set->yaw_sweep.override_gains(tune);
                     active = active && robot_set->yaw_sweep.allow_follow(now) && !bench.enabled &&
@@ -273,17 +286,19 @@ namespace Chassis
             const fp32 translation_limit = std::clamp(tune.chassis_max_wheel_mps, 0.01f, max_wheel_mps);
             const fp32 x0 = yaw_test ? 0.f : translation_limit * axis(rc.ch3);
             const fp32 y0 = yaw_test ? 0.f : translation_limit * config.lateral_sign * axis(rc.ch2);
-            const fp32 rel = UserLib::rad_format(rel_rad);
-            const fp32 c = std::cos(rel);
-            const fp32 s = std::sin(rel);
+            const fp32 heading = UserLib::rad_format(rel_rad);
+            const fp32 c = std::cos(heading);
+            const fp32 s = std::sin(heading);
             const fp32 x = c * x0 - s * y0;
             const fp32 y = s * x0 + c * y0;
 
             fp32 w_follow = 0.0f;
+            // 仅平移变换和旧整定使用单圈朝向。普通跟随保留 ID7 的圈数和方向。
+            const fp32 follow_error = follow_angle.valid ? follow_angle.radians : heading;
             if (!bench.enabled && yaw_world_follow) {
-                w_follow = follow.step(tune, rel, rotor_rad_s, target_deg_s,
+                w_follow = follow.step(tune, follow_error, rotor_rad_s, target_deg_s,
                                        follow_dt, config.follow_dir, yaw_test,
-                                       release_brake ? follow_release_mps : 0.f);
+                                       release_brake ? follow_release_mps : 0.f) * follow_scale;
             } else {
                 follow.reset();
             }
@@ -357,9 +372,9 @@ namespace Chassis
                     robot_set->wheel_i[i] = bubin_integral[i];
                     robot_set->bubin_chassis_cur[i] = motors[i].give_current;
                 }
-                robot_set->bubin_follow_rel_deg = rel * (180.0f / static_cast<fp32>(M_PIf));
+                robot_set->bubin_follow_rel_deg = follow_error * (180.0f / static_cast<fp32>(M_PIf));
                 robot_set->bubin_follow_w_mps = w_follow;
-                robot_set->follow_ff_mps = follow.ff_mps;
+                robot_set->follow_ff_mps = follow.ff_mps * follow_scale;
             }
             const auto elapsed = std::chrono::steady_clock::now() - tic;
             const auto period = std::chrono::milliseconds(config.ControlTime);

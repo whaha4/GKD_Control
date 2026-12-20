@@ -18,10 +18,15 @@ class Release:
     gains: tuple
 
     def summary(self):
-        kp, ki, damping = self.gains
+        if len(self.gains) == 9:
+            params = "\n".join(f"{name} PID  " + " / ".join(f"{x:g}" for x in self.gains[i:i+3])
+                               for i, name in zip((0, 3, 6), ("位置", "速度", "跟随")))
+        else:
+            kp, ki, damping = self.gains
+            params = f"Kp {kp:g}   Ki {ki:g}   阻尼 {damping:g}"
         settled = ("观察不足 2 秒" if self.length < 2 else
                    "2 秒内未回稳" if self.settling is None else f"回稳 {self.settling:.2f} s")
-        return (f"Kp {kp:g}   Ki {ki:g}   阻尼 {damping:g}\n"
+        return (f"{params}\n"
                 f"目标行程 {self.travel:+.1f}°   峰速 {self.peak_rate:.0f}°/s\n"
                 f"世界误差峰值 {self.error_peak:.2f}°\n"
                 f"反向回摆 {self.rebound:.2f}°   {settled}\n"
@@ -70,17 +75,21 @@ class ReleaseMonitor:
     def push(self, r):
         try:
             t = float(r.get("t", r.get("t_s")))
-            rate, target, error, rel, kp, ki, damp, ch1, ch2, ch3 = values = tuple(
-                float(r[k]) for k in ("yaw_target_rate_deg_s", "yaw_world_target_deg",
-                                      "yaw_error_deg", "yaw_rel_deg", "yaw_pos_kp", "yaw_ki",
-                                      "yaw_damp_nm_s_per_rad", "ch1", "ch2", "ch3"))
+            target, error, rel, ch1, ch2, ch3 = values = tuple(
+                float(r[k]) for k in ("yaw_world_target_deg", "yaw_error_deg", "yaw_rel_deg",
+                                      "ch1", "ch2", "ch3"))
             if float(r.get("yc_enabled", 0)):
-                if not float(r["yc_active"]) or float(r["yc_phase"]) in (1, 2, 3):
+                if not float(r["yc_active"]) or float(r["yc_phase"]) not in (0, 4):
                     return self.reset("等待串级遥控转向，指定角度动作不计入松杆分析")
                 rate = float(r["yc_stick_deg_s"])
-                kp, ki, damp = (float(r[k]) for k in ("yaw_angle_kp", "yaw_rate_ki", "yaw_rate_kp"))
-                values = (*values, rate, kp, ki, damp)
-            if not isfinite(t) or not all(map(isfinite, values)):
+                # Older cascade CSVs used a P/PI controller and lack these terms.
+                gains = tuple(float(r.get(k, 0) if k in ("yaw_angle_ki", "yaw_angle_kd", "yaw_rate_kd") else r[k])
+                              for k in ("yaw_angle_kp", "yaw_angle_ki", "yaw_angle_kd", "yaw_rate_kp",
+                                        "yaw_rate_ki", "yaw_rate_kd", "follow_kp", "follow_ki", "follow_kd"))
+            else:
+                rate = float(r["yaw_target_rate_deg_s"])
+                gains = tuple(float(r[k]) for k in ("yaw_pos_kp", "yaw_ki", "yaw_damp_nm_s_per_rad"))
+            if not all(map(isfinite, (t, *values, rate, *gains))):
                 raise ValueError
             if float(r.get("ys_enabled", 0)) or float(r.get("bench", 0)):
                 return self.reset("当前为专用测试程序，请使用普通驾驶版")
@@ -92,7 +101,6 @@ class ReleaseMonitor:
             return self.reset("缺少有效的世界角、摇杆或参数数据")
         if max(abs(ch1), abs(ch2), abs(ch3)) > 35:
             return self.reset("有平移或俯仰输入，已截断本次观察")
-        gains = (kp, ki, damp)
         if self.previous is not None and (not 0 < t-self.previous[0] <= .16 or gains != self.gains):
             self.reset("数据间断或参数改变，等待下一次转向")
         self.gains = gains

@@ -38,6 +38,29 @@ class ReleaseTest(unittest.TestCase):
                 m.push(r)
             self.assertFalse(m.results)
 
+    def test_cascade_gains(self):
+        rows = list(self.series())
+        for r in rows:
+            v = r["yaw_target_rate_deg_s"]
+            r.update(yc_enabled=1, yc_active=1, yc_phase=4 if v else 0, yc_stick_deg_s=v,
+                     yaw_angle_kp=4.5, yaw_angle_ki=.2, yaw_angle_kd=.1, yaw_rate_kp=1.5,
+                     yaw_rate_ki=.6, yaw_rate_kd=.004, follow_kp=1.2, follow_ki=.0004, follow_kd=25)
+        m = ReleaseMonitor()
+        for r in rows:
+            m.push(r)
+        result, = m.results
+        self.assertEqual(result.gains, (4.5,.2,.1,1.5,.6,.004,1.2,.0004,25))
+        self.assertIn("跟随 PID  1.2 / 0.0004 / 25", result.summary())
+        for key in ("yaw_angle_ki", "yaw_rate_kd", "follow_ki", "yc_phase"):
+            m = ReleaseMonitor()
+            for i, r in enumerate(rows):
+                m.push({**r, key: 6} if i == 7 else r)
+            self.assertFalse(m.results)
+        m = ReleaseMonitor()
+        for r in rows:
+            m.push({k: v for k, v in r.items() if k not in ("yaw_angle_ki", "yaw_angle_kd", "yaw_rate_kd")})
+        self.assertEqual(m.results[0].gains[:6], (4.5,0,0,1.5,.6,0))
+
     def test_short_observation(self):
         m = ReleaseMonitor()
         for i, r in enumerate(self.series()):
