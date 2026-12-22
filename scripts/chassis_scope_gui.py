@@ -394,7 +394,7 @@ class Scope:
             label(feedforward, "MIT 速度比例控制下发的目标速度。\n估算总力矩包含驱动器的速度反馈。",
                   12, MUTED, justify="left").pack(anchor="w", pady=(7, 2))
         elif key == "head":
-            label(motion, "Ki 仅用于 B 模式，设为 0 关闭积分。\n电机 Kd 固定为 1.05 N·m·s/rad。\n实测颈速联动在「颈部」页调节。",
+            label(motion, "Kp 将角度误差换算为目标角速度。\nKi 用于回平和保持，设为 0 关闭积分。\nMIT Kd 协议范围 0～5，0 关闭速度反馈。\n实测颈速联动在「颈部」页调节。",
                   12, MUTED, justify="left").pack(anchor="w", pady=(7, 2))
         if key == "yaw":
             for name, entry in self.dm_entries.items():
@@ -1080,6 +1080,12 @@ class Scope:
                 self.log("参数没有变化")
                 return
             detail = ""
+            if "head_motor_kd" in requested:
+                kd = requested["head_motor_kd"]
+                if kd < 5 / (2 * 4095):
+                    detail += "\nKd 编码为 0，头部只剩力矩前馈，可能下坠。"
+                else:
+                    detail += "\nKd 同时影响回平和手动控制。过高可能引起抖动或限速。"
             if self.module == "yaw" and self.cascade_connected:
                 cap = yaw_cap({**self.wire.all_params, **requested})
                 if cap is not None:

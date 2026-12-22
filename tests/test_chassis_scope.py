@@ -67,8 +67,9 @@ class AnalysisTest(unittest.TestCase):
 
     def test_head_tuning_limits(self):
         expected_params = {"head_jog_speed_deg_s": (230, 0, 230),
-                           "head_imu_kp": (12, 0, 30),
+                           "head_imu_kp": (30, 0, 30),
                            "head_imu_ki": (10, 0, 30),
+                           "head_motor_kd": (1.5, 0, 5),
                            "head_gravity_scale": (1.0, 0, 1.2),
                            "head_max_torque_nm": (5, 0, 5)}
         head = DM_MODULES["head"]
@@ -212,7 +213,7 @@ class GuiTest(unittest.TestCase):
                 if module == "head":
                     self.assertEqual([tabs.tab(tab, "text") for tab in tabs.tabs()], ["俯仰控制", "Yaw 联动"])
                     changes = dict(head_jog_speed_deg_s=210, head_imu_kp=10, head_imu_ki=0,
-                                   head_gravity_scale=.875)
+                                   head_gravity_scale=.875, head_motor_kd=2.5)
                     invalid = ("head_jog_speed_deg_s", 230.01)
                 else:
                     tabs.select(next(tab for tab in tabs.tabs() if tabs.tab(tab, "text") == "运动前馈"))

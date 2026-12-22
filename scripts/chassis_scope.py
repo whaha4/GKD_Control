@@ -105,8 +105,9 @@ DM_MODULES = {
         ],
         "params": {
             "head_jog_speed_deg_s": ("ch1 手动速度 °/s", 230, 0, 230),
-            "head_imu_kp": ("IMU 姿态 Kp", 12, 0, 30),
+            "head_imu_kp": ("IMU 姿态 Kp (s⁻¹)", 30, 0, 30),
             "head_imu_ki": ("IMU 姿态 Ki (s⁻²)", 10, 0, 30),
+            "head_motor_kd": ("MIT 速度 Kd (N·m·s/rad)", 1.5, 0, 5),
             "head_gravity_scale": ("重力补偿比例", 1.0, 0.0, 1.2),
             "head_max_torque_nm": ("力矩上限 N·m", 5, 0, 5),
         },

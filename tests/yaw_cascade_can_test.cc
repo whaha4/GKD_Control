@@ -38,6 +38,10 @@ static void timed_damping(CAN &bus) {
 
     head.set_pos_vel(.25f, -3.8f, .45f, DMMotor::TimedDamping{.75f, deadline});
     expect(deadline - 1ms, .25f, -3.8f, 6.f, .75f, .45f);
+    for (float kd : {0.f, 2.5f, 5.f}) {
+        head.set_pos_vel(.25f, -1.f, .45f, DMMotor::TimedDamping{kd, deadline});
+        expect(deadline - 1ms, .25f, -1.f, 6.f, kd, .45f);
+    }
     // The deadline is exclusive. New feedback alone cannot revive an expired command.
     expect(deadline, 0, 0, 0, 1.5f, 0);
     head.unpack(fb);
@@ -82,7 +86,7 @@ static void follow_position() {
             motor.data_ = {deg * rad, 0, 0};
         };
         feedback(g.neck_motor, g.contact_angle_deg);
-        feedback(g.head_motor, g.contact_angle_deg + encoder_rel_zero_deg);
+        feedback(g.head_motor, 142.2f); // 顶位附近的头轴编码器读数
         feedback(g.yaw_motor, encoder);
         auto &rc = rs.bubin_rc;
         rc.s1 = S1_MIDDLE;
@@ -203,6 +207,17 @@ int main() {
     const auto &gains=rs.bubin_tune;
     using namespace Config::Bubin;
     assert(gains.head_imu_ki == head_imu_ki);
+    assert(gains.head_motor_kd == head_motor_kd);
+    for (auto kd : {0.f, 2.5f, 5.f}) {
+        IO::handle_command("SET head_motor_kd " + std::to_string(kd),rs,reply,now);
+        assert(reply.starts_with("OK SET") && gains.head_motor_kd == kd);
+    }
+    for (auto invalid : {"5.001", "-1", "nan", "inf"}) {
+        IO::handle_command(std::string("SET head_motor_kd ") + invalid,rs,reply,now);
+        assert(reply.starts_with("ERR") && gains.head_motor_kd == 5.f);
+    }
+    IO::handle_command("SET head_motor_kd " + std::to_string(head_motor_kd),rs,reply,now);
+    assert(gains.head_motor_kd == head_motor_kd);
     IO::handle_command("SET head_imu_ki 0",rs,reply,now);
     assert(reply.starts_with("OK SET") && gains.head_imu_ki == 0.f);
     IO::handle_command("SET head_imu_ki 30",rs,reply,now);

@@ -174,39 +174,21 @@ struct NeckGuard {
     }
 };
 
-// 连续制动包络，解 v * delay + v² / (2a) <= room。角度用度，时间用秒。
-inline float stopping_rate(float room, float decel, float delay) {
-    if (room <= 0.f || decel <= 0.f) return 0.f;
-    const float dv = decel * delay;
-    return (2.f * decel * room) / (std::sqrt(dv*dv + 2.f*decel*room) + dv);
-}
-
-// 角度和角速度均在世界系。摇杆回中冻结目标，姿态分歧时停止推进。
+// 手动目标直接积分摇杆；rate 只为遥测记录目标角变化，不参与调速。
 struct Target {
-    float deg = 0.f, rate = 0.f;
+    float deg = 0.f, rate = 0.f, integral_deg_s = 0.f;
     bool suspended = false;
-    float weight = 1.f;
-    float integral_deg_s = 0.f;
-    float last_request = 0.f;
 
-    // 穿过摇杆死区仍记住上次方向。只有反打才进入制动，末端回弹不切断纠偏。
-    bool brake_on_reversal(float request, float encoder_rate, float imu_rate) {
-        if (request == 0.f) return false;
-        const float sign = std::copysign(1.f, request);
-        if (request * last_request < 0.f &&
-            std::min(sign * encoder_rate, sign * imu_rate) < -5.f) return true;
-        last_request = request;
-        return false;
-    }
-
-    void update(float request, float dt, float gap, float lo, float hi) {
-        suspended = gap > (suspended ? 1.5f : 3.f);
-        const float confidence = std::clamp((3.f - gap) / 1.5f, 0.f, 1.f);
-        weight = suspended ? 0.f : std::min(confidence * confidence * (3.f - 2.f * confidence),
-                                             weight + 4.f * dt);
-        const float prev = deg;
-        if (!suspended) deg = std::clamp(deg + request * dt, lo, hi);
-        rate = (deg - prev) / dt;
+    void update(float request, float step, float dt, float measured, float lo, float hi) {
+        // 松杆锁定目标，反打从实测位置开始，不必先走完旧方向误差。
+        rate = 0.f;
+        if (request != 0.f) {
+            if (request * (deg - measured) < 0.f) deg = std::clamp(measured, lo, hi);
+            const float next = std::clamp(deg + request * dt, lo, hi);
+            rate = (next - deg) / dt;
+            deg = next;
+        }
+        if (step != 0.f) deg = std::clamp(deg + step, lo, hi);
     }
 };
 

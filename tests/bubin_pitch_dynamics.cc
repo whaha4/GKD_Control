@@ -19,6 +19,9 @@ constexpr double rad = 0.017453292519943295;
 constexpr double dt = .005;
 constexpr double top = -67.3;
 constexpr double head_at_top = 142.2;
+// 仅用于离线对比原机械行程，控制器不读取这些数值。
+constexpr double reference_zero = 209.7;
+constexpr double reference_travel = 20.;
 constexpr double low = Config::Bubin::neck_min_deg;
 constexpr double kd = 1.5;
 
@@ -98,7 +101,7 @@ struct Rig {
         for(int k=0;k<sub;++k) {
             // Motor-local MIT damping and a first-order torque response.
             nt += (g.neck_tff_log + kd*(nref-nv) - nt)*(ds/(ds+L.tau));
-            ht += (g.head_tff_log + g.head_motor.kd_*(href-hv) - ht)*(ds/(ds+std::min(.006, L.tau)));
+            ht += (g.head_tff_log + g.head_command_kd*(href-hv) - ht)*(ds/(ds+std::min(.006, L.tau)));
             // 可选局部阻力只用于下行末端灵敏度试验，未作实车摩擦标定。
             const double drag = drag_nm == 0. ? 0. : drag_nm *
                 std::exp(-std::pow((n-drag_center)/.135,2)) *
@@ -248,7 +251,7 @@ struct Rig {
         // controller, then center the stick before the measured full stroke.
         const bool half=move==Move::Half;
         const bool interrupt=move==Move::Release || move==Move::Reverse;
-        const double offset=encoder_rel_zero_deg+top-head_at_top;
+        const double offset=reference_zero+top-head_at_top;
         double angle=0., relative=0.;
         auto sample=[&](float stick) {
             tick(S2_MIDDLE,stick);
@@ -256,7 +259,7 @@ struct Rig {
             relative=std::max({relative,std::abs(offset+tick_lo),std::abs(offset+tick_hi)});
             return g.armed && g.mode=='B' && g.neck_state==State::Hold &&
                    tick_lo>=imu_pitch_min_deg && tick_hi<=imu_pitch_max_deg &&
-                   relative<=encoder_rel_limit_deg;
+                   relative<=reference_travel;
         };
         phase="manual_prep";
         bool ok=true;
@@ -321,6 +324,23 @@ struct Rig {
         phase="initial";
         return ok;
     }
+    // 额外阻力矩只做灵敏度检查，不用作实车重力标定。
+    bool loaded_raise() {
+        using namespace Config::Bubin;
+        start_hold();
+        L.raw_tau=.008;
+        head_bias_nm=-.85;
+        double at12=-1,at18=-1;
+        for (int j=0; j<300 && g.armed; ++j) {
+            tick(S2_MIDDLE,660.f);
+            if (tick_hi>imu_pitch_max_deg || tick_lo<imu_pitch_min_deg ||
+                reference_zero+top-head_at_top+tick_hi>reference_travel) return false;
+            if (at12<0 && pitch()>=12.) at12=g.now_s;
+            if (at18<0 && pitch()>=18.) at18=g.now_s;
+        }
+        std::printf("%s loaded_raise 12_to_18_ms=%.0f end=%.2f\n", L.name,1000*(at18-at12),pitch());
+        return g.armed && at12>=0 && at18>=at12 && at18-at12<.15;
+    }
     // 同一机构、同一端点，对比关闭和启用积分。突然卸载后仍要留在世界角限位内。
     bool hold_load(int dir, float ki, double& error, double bias=.40) {
         using namespace Config::Bubin;
@@ -346,12 +366,12 @@ struct Rig {
         double peak=0;
         for (int j=0; j<1400 && g.armed; ++j) {
             tick(S2_MIDDLE,0,stuck_pitch_deg);
-            const double relative=Config::Bubin::encoder_rel_zero_deg+n-h;
+            const double relative=reference_zero+n-h;
             peak=std::max(peak,std::abs(relative));
             if (g.pitch_target.deg!=0.f || !std::isfinite(relative)) return false;
         }
         std::printf("%s stuck=%+.1f encoder_peak=%.3f armed=%d\n", L.name,stuck_pitch_deg,peak,int(g.armed));
-        return g.armed && peak > 18. && peak <= Config::Bubin::encoder_rel_limit_deg;
+        return g.armed && peak > 18. && peak <= reference_travel;
     }
     // Stress the remaining-travel calculation in the model only. These are not presets.
     bool high_request() {
@@ -392,10 +412,12 @@ struct Rig {
         for(float input:{660.f,0.f,-660.f,0.f})
             for(int k=0; k<160 && g.armed; ++k) {
                 tick(S2_MIDDLE,input);
-                peak=std::max(peak,std::abs(pitch()));
+                if(tick_lo<Config::Bubin::imu_pitch_min_deg || tick_hi>Config::Bubin::imu_pitch_max_deg)
+                    return false;
+                peak=std::max({peak,std::abs(tick_lo),std::abs(tick_hi)});
             }
         std::printf("%s manual pitch max=%.2f deg armed=%d\n",L.name,peak,int(g.armed));
-        return g.armed && peak > 13. && peak < 15.;
+        return g.armed && peak > 13.;
     }
 };
 }
@@ -416,6 +438,8 @@ int main(int argc,char **argv) {
         t.neck_accel_deg_s2=450.f;
         t.neck_down_accel_deg_s2=400.f;
         if(!previous.test())ok=false;
+        Rig loaded(l,nullptr);
+        if(!loaded.loaded_raise())ok=false;
         for(int dir : {1,-1}) {
             Rig p(l,nullptr), pi(l,nullptr);
             p.L.raw_tau=pi.L.raw_tau=.008;

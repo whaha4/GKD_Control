@@ -62,6 +62,7 @@ namespace Robot
         t.follow_max_iout = sweep ? .2f : BubinCfg::follow_max_iout;
         t.head_imu_kp = BubinCfg::head_imu_kp;
         t.head_imu_ki = BubinCfg::head_imu_ki;
+        t.head_motor_kd = BubinCfg::head_motor_kd;
         t.head_max_torque_nm = BubinCfg::head_max_torque_nm;
         t.head_jog_speed_deg_s = BubinCfg::head_jog_speed_deg_s;
         t.neck_pos_kp = BubinCfg::neck_pos_kp;
@@ -161,9 +162,11 @@ namespace Robot
         threads.emplace_back(&Config::GimbalType::task, &gimbal);
         threads.emplace_back(&Chassis::Chassis::task, &chassis);
 #ifdef CONFIG_BUBIN
-        // 在线调参/实时曲线 TCP 服务（默认 9001）
+#ifdef GKD_ENABLE_SCOPE
+        // 在线调参/实时曲线 TCP 服务（runmode=gui/debug，端口 9001）
         if (!robot_set->yaw_sweep.local)
             threads.emplace_back(&IO::ScopeServer::task, &scope_server, robot_set);
+#endif
 #endif
 #ifndef CONFIG_BUBIN
         threads.emplace_back(&Device::Dji_referee::task, &referee);

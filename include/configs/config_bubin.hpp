@@ -63,34 +63,24 @@ namespace Config
         inline constexpr float imu_pitch_max_deg = 20.0f;
         inline constexpr float pitch_level_tol_deg = 3.0f;
         inline constexpr float pitch_settle_s = 0.20f;  // 持续回平后才卸预紧
-        inline constexpr float pitch_margin_deg = 0.0f; // 手动目标 ±20°，不扣固定余量
         inline constexpr float neck_approach_timeout_s = 4.0f;
         inline constexpr float neck_stall_timeout_s = 0.8f;
-        static_assert(imu_pitch_min_deg + pitch_margin_deg < 0 &&
-                      imu_pitch_max_deg - pitch_margin_deg > 0);
+        static_assert(imu_pitch_min_deg < 0 && imu_pitch_max_deg > 0);
         inline constexpr float head_enc_soft_min_deg = -360.0f;
         inline constexpr float head_enc_soft_max_deg = 360.0f;
-        // 近水平静止日志估算。相对俯仰 = 零差 + 颈角 - 头角，抬头为正。
-        // 与 IMU 世界角分开约束，启动时不按当前姿态重置零差。
-        inline constexpr float encoder_rel_zero_deg = 209.7f;
-        inline constexpr float encoder_rel_limit_deg = 20.0f;
-        inline constexpr float encoder_rel_margin_deg = 0.5f; // 给惯性和静差留量
-        static_assert(encoder_rel_margin_deg >= 0.f && encoder_rel_margin_deg < encoder_rel_limit_deg);
         inline constexpr float neck_ki = 80.0f;
         inline constexpr float neck_speed_deg_s = 300.0f;
         inline constexpr float neck_accel_deg_s2 = 400.0f;
         inline constexpr float neck_down_speed_deg_s = 300.0f;
         inline constexpr float neck_down_accel_deg_s2 = 400.0f;
         inline constexpr float neck_damp_nm_s_per_rad = 0.0f; // 驱动器自身阻尼之外的软件阻尼
-        // 小 Pitch：手动世界角 PI + 目标速度和实测颈速前馈，电机使用固定 Kd。
+        // 小 Pitch：世界角 PI + 目标速度和实测颈速前馈。MIT Kd 在线可调，指令过期恢复默认阻尼。
         inline constexpr float head_jog_speed_deg_s = 230.f;
-        inline constexpr float head_motor_kd = 1.05f;
-        inline constexpr float head_imu_kp = 12.f;
-        inline constexpr float head_imu_ki = 10.f; // 1/s²，设为 0 关闭手动保持积分
-        inline constexpr float head_imu_i_max_deg_s = 36.f; // 固定 Kd 下约 0.66 N·m
+        inline constexpr float head_motor_kd = 1.5f;
+        inline constexpr float head_imu_kp = 30.f;
+        inline constexpr float head_imu_ki = 10.f; // 1/s²，设为 0 关闭保持与回平积分
+        inline constexpr float head_imu_i_max_deg_s = 36.f; // 默认 Kd 下约 0.94 N·m
         inline constexpr float head_filtered_speed_deg_s = 60.f;
-        inline constexpr float head_response_s = .016f;
-        inline constexpr float head_brake_deg_s2 = 5000.f; // 仅估算停车距离
         // 头部 IMU pitch 互补滤波：陀螺积分快速跟随 + 四元数 pitch 慢速回正，
         // 抑制行驶加减速时 DM IMU 四元数姿态估计的加速度干扰。
         inline constexpr float pitch_comp_tau_s = 2.5f;
@@ -175,9 +165,9 @@ namespace Config
         static_assert(BubinSafety::valid_limit(head_feedback_limit_nm, Hardware::DMProtocol::kDM4310.tmax));
         static_assert(BubinSafety::valid_limit(yaw_feedback_limit_nm, Hardware::DMProtocol::kDM4310.tmax));
         inline constexpr float vel_limit_deg_s = 360.0f; // 颈部与头部 Pitch 的实测超速锁机阈值
+        // MIT 速度指令受运行时力矩上限 / MIT Kd 限速，默认约 191°/s。
         static_assert(head_jog_speed_deg_s < vel_limit_deg_s &&
-                      head_motor_kd > 0 &&
-                      head_motor_kd * head_jog_speed_deg_s * M_PIf / 180.f < head_max_torque_nm);
+                      head_motor_kd > 0 && head_motor_kd <= Hardware::DMProtocol::kDM4310.kd_max);
         // ID7 编码器相对底盘。只提高普通串级 B 模式行驶时的阈值。
         inline constexpr float yaw_vel_limit_deg_s = 420.f;
         inline constexpr float yaw_drive_vel_limit_deg_s = 550.f;

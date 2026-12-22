@@ -103,6 +103,7 @@ namespace IO
             {"trigger_jam_back_speed_rad_s", offsetof(Robot::Robot_set::Bubin_tune, trigger_jam_back_speed_rad_s), 0.0f, 30.0f},
             {"trigger_jam_back_time_s", offsetof(Robot::Robot_set::Bubin_tune, trigger_jam_back_time_s), 0.0f, 1.0f},
             {"head_imu_ki", offsetof(Robot::Robot_set::Bubin_tune, head_imu_ki), 0.0f, 30.0f},
+            {"head_motor_kd", offsetof(Robot::Robot_set::Bubin_tune, head_motor_kd), 0.f, Hardware::DMProtocol::kDM4310.kd_max},
         };
 
         constexpr const char *kChannels[] = {

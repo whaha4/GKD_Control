@@ -137,7 +137,7 @@ namespace Hardware {
         torque_only_ = false;
         position = position >> controller;
         if (!std::isfinite(position) ||
-            (timed && (!(timed->kd >= 0.f && timed->kd <= kd_) ||
+            (timed && (!(timed->kd >= 0.f && timed->kd <= ranges_.kd_max) ||
                        !std::isfinite(velocity) || !std::isfinite(torque_feedforward)))) {
             clear_target_locked();
             return;

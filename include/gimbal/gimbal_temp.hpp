@@ -104,6 +104,7 @@ namespace Gimbal
         float neck_tff_log = 0.f, head_tff_log = 0.f;
         float neck_plan_deg_s = 0.f, head_plan_deg_s = 0.f;
         float neck_mit_vel_rad_s = 0.f, head_mit_vel_rad_s = 0.f;
+        float head_command_kd = 0.f;
         float neck_tau_est_nm = 0.f, head_tau_est_nm = 0.f;
         float neck_model_nm = 0.f, head_model_nm = 0.f;
         float support_blend = 0.f;
