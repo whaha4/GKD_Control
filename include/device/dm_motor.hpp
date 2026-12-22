@@ -291,13 +291,7 @@ namespace Hardware {
         // 电机内部做位置闭环：
         //   力矩 = kp × (目标角度 - 反馈角度) + kd × (前馈速度 - 反馈速度) + 前馈力矩。
         // 前馈力矩的单位是 N·m，默认 0。
-        // 带时限的 MIT 指令只在本次反馈仍新鲜时有效。过期后只保留配置的被动阻尼。
-        struct TimedDamping {
-            float kd;
-            std::chrono::steady_clock::time_point expires;
-        };
-        void set_pos_vel(float position, float velocity, float torque_feedforward = 0.f,
-                         std::optional<TimedDamping> timed = std::nullopt);
+        void set_pos_vel(float position, float velocity, float torque_feedforward = 0.f);
         // One leased MIT torque command. Both internal gains are zero for this
         // command only. A later set_pos_vel restores the configured gains.
         bool set_mit_torque(float nm, std::chrono::steady_clock::time_point sample);
@@ -338,7 +332,6 @@ namespace Hardware {
         float target_ = 0.f;
         float target_velocity_ = 0.f;
         float target_torque_ = 0.f;   // MIT 的前馈力矩 (N·m)
-        std::optional<TimedDamping> timed_;
         bool torque_only_ = false;
         std::chrono::steady_clock::time_point feedback_time_{}, torque_sample_{};
 

@@ -131,8 +131,6 @@ namespace Gimbal
         float head_cmd_deg = 0.f;
         float head_target_deg = 0.f;
         float pitch_request_deg_s = 0.f;
-        bool pitch_slow = false;
-        float head_command_kd = 0.f;
         BubinPitch::Target pitch_target;
         float pitch_target_delta_pending = 0.f; // 来自 yaw 联动命令的头部 pitch 相对变化（°）
         float head_integral = 0.f;

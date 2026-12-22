@@ -51,7 +51,6 @@ struct Rig {
     double impact_v=-1, drop=0;           // first upper-stop speed (deg/s), then largest retreat (deg)
     double stop=top;                      // shift only the physical stop, keep encoder offsets
     double drag_nm=0, drag_center=0;
-    double tick_lo=0, tick_hi=0; // include excursions between feedback samples
     bool legacy=false;
     const char *phase="initial";
     std::FILE *trace;
@@ -73,7 +72,6 @@ struct Rig {
     }
 
     void tick(int sw, float stick=0, float stuck_pitch_deg=0) {
-        tick_lo=tick_hi=pitch();
         feedback(g.neck_motor,n,nv,nt);
         feedback(g.head_motor,h,hv,ht);
         feedback(g.yaw_motor,Config::Bubin::yaw_zero_deg,0,0);
@@ -98,7 +96,7 @@ struct Rig {
         for(int k=0;k<sub;++k) {
             // Motor-local MIT damping and a first-order torque response.
             nt += (g.neck_tff_log + kd*(nref-nv) - nt)*(ds/(ds+L.tau));
-            ht += (g.head_tff_log + g.head_command_kd*(href-hv) - ht)*(ds/(ds+std::min(.006, L.tau)));
+            ht += (g.head_tff_log + kd*(href-hv) - ht)*(ds/(ds+std::min(.006, L.tau)));
             // 可选局部阻力只用于下行末端灵敏度试验，未作实车摩擦标定。
             const double drag = drag_nm == 0. ? 0. : drag_nm *
                 std::exp(-std::pow((n-drag_center)/.135,2)) *
@@ -117,8 +115,6 @@ struct Rig {
                 nv=0;
             }
             if(impact_v>=0) drop=std::max(drop,stop-n);
-            tick_lo=std::min(tick_lo,pitch());
-            tick_hi=std::max(tick_hi,pitch());
             raw += (pitch()-raw)*(ds/(ds+L.raw_tau));
         }
         assert(std::isfinite(n) && std::isfinite(h));
@@ -230,7 +226,8 @@ struct Rig {
                     L.name,torque,center,slow,lowest,final_peak);
         return g.armed && n<-133. && lowest>=low && slow<=.0301 && final_peak<8.;
     }
-    void start_hold() {
+    bool encoder_limit(float stuck_pitch_deg) {
+        // At upper preload with a centered stick, both IMU angles report a fixed value.
         n=top;
         h=head_at_top;
         g.neck_cmd_deg=g.prev_neck_actual_deg=g.contact_angle_deg=n;
@@ -240,83 +237,6 @@ struct Rig {
         g.preload_nm=Config::Bubin::preload_torque_nm;
         g.mode='B';
         g.neck_state=State::Hold;
-    }
-    enum class Move { Half, Full, Release, Reverse };
-    bool manual_motion(int dir, Move move) {
-        using namespace Config::Bubin;
-        start_hold();
-        // Each trial starts independently. Move to the opposite end through the
-        // controller, then center the stick before the measured full stroke.
-        const bool half=move==Move::Half;
-        const bool interrupt=move==Move::Release || move==Move::Reverse;
-        const double offset=encoder_rel_zero_deg+top-head_at_top;
-        double angle=0., relative=0.;
-        auto sample=[&](float stick) {
-            tick(S2_MIDDLE,stick);
-            angle=std::max({angle,std::abs(tick_lo),std::abs(tick_hi)});
-            relative=std::max({relative,std::abs(offset+tick_lo),std::abs(offset+tick_hi)});
-            return g.armed && g.mode=='B' && g.neck_state==State::Hold &&
-                   tick_lo>=imu_pitch_min_deg && tick_hi<=imu_pitch_max_deg &&
-                   relative<=encoder_rel_limit_deg;
-        };
-        phase="manual_prep";
-        bool ok=true;
-        for(int j=0;j<300 && ok;++j)
-            ok=sample(!half && j<240 ? -dir*660.f : 0.f);
-        const double start=pitch();
-        const char *name=half?"half":move==Move::Full?"full":move==Move::Release?"release":"reverse";
-        char label[48];
-        std::snprintf(label,sizeof(label),"manual_%s_%s",name,dir>0?"up":"down");
-        phase=label;
-        double peak=0.,plan=0.,back=0.,torque=0.,estimate=0.,gap=0.;
-        double at=0.,v_at=0.,extra=0.,settled=-1.,stop_s=-1.;
-        int run95=0,longest95=0,run230=0,longest230=0,change=-1,paused=0;
-        for(int j=0;j<400 && ok;++j) {
-            // Switch on the first sample crossing the midpoint while moving.
-            if(interrupt && change<0 && dir*pitch()>=0 && dir*(nv-hv)>0.) {
-                change=j;
-                at=pitch();
-                v_at=dir*(nv-hv)/rad;
-                settled=-1.;
-            }
-            const float stick=change<0 ? dir*660.f : move==Move::Release ? 0.f : -dir*660.f;
-            ok=sample(stick);
-            const double v=dir*(nv-hv)/rad;
-            peak=std::max(peak,v);
-            back=std::max(back,-v);
-            plan=std::max(plan,double(dir*g.pitch_target.rate));
-            torque=std::max(torque,std::abs(ht));
-            estimate=std::max(estimate,std::abs(double(g.head_tau_est_nm)));
-            gap=std::max(gap,std::abs(pitch()-raw));
-            paused+=g.pitch_target.suspended;
-            run95=v>=.95*230. ? run95+1 : 0;
-            run230=v>=230. ? run230+1 : 0;
-            longest95=std::max(longest95,run95);
-            longest230=std::max(longest230,run230);
-            if(change>=0) {
-                extra=std::max(extra,dir*((dir>0?tick_hi:tick_lo)-at));
-                if(stop_s<0. && v<=2.) stop_s=(j+1-change)*dt;
-            }
-            // Start of the final uninterrupted interval within 0.5 deg and 2 deg/s.
-            if(std::abs(v)>2. || std::abs(pitch()-g.pitch_target.deg)>.5) settled=-1.;
-            else if(settled<0.) settled=(j+1-std::max(0,change))*dt;
-        }
-        const bool delayed=L.raw_tau>.020;
-        ok=ok && (half ? std::abs(start)<1. : dir*start < -12.) &&
-           (!interrupt || change>=0) && (delayed || move!=Move::Full || plan>=229.99);
-        std::printf("%s %s %s start=%.2f end=%.2f peak=%.1f back=%.1f plan=%.1f "
-                    "n95=%d n230=%d angle=%.3f encoder=%.3f torque=%.3f est=%.3f "
-                    "gap=%.2f paused=%d switch=%.2f speed=%.1f brake_deg=%.3f stop_s=%.3f "
-                    "settle_s=%.3f end_err=%.3f armed=%d\n",
-                    L.name,label,ok?"OK":"FAIL",start,pitch(),peak,back,plan,longest95,longest230,
-                    angle,relative,torque,estimate,gap,paused,at,v_at,extra,stop_s,settled,
-                    pitch()-g.pitch_target.deg,int(g.armed));
-        phase="initial";
-        return ok;
-    }
-    bool encoder_limit(float stuck_pitch_deg) {
-        // At upper preload with a centered stick, both IMU angles report a fixed value.
-        start_hold();
         double peak=0;
         for (int j=0; j<1400 && g.armed; ++j) {
             tick(S2_MIDDLE,0,stuck_pitch_deg);
@@ -390,15 +310,6 @@ int main(int argc,char **argv) {
         t.neck_accel_deg_s2=450.f;
         t.neck_down_accel_deg_s2=400.f;
         if(!previous.test())ok=false;
-        for(bool lagged : {false,true}) for(int dir : {1,-1})
-            for(auto motion : {Rig::Move::Half,Rig::Move::Full,Rig::Move::Release,Rig::Move::Reverse}) {
-                // Typical manual trace (190427, ~8 ms raw lag) and the original
-                // 25–60 ms stress cases, where the independent 3° pause takes priority.
-                Rig manual(l,lagged ? nullptr : file);
-                if (!lagged) manual.L.raw_tau=.008;
-                if (lagged) std::printf("lagged ");
-                if(!manual.manual_motion(dir,motion))ok=false;
-            }
         // Nominal top, both ends of the recent contact range, and the original rig.
         for(double angle:{-68.71,-68.,-67.8,top}) {
             Rig rise(l,nullptr);

@@ -130,19 +130,15 @@ namespace Hardware {
         has_target_ = true;
     }
 
-    void DMMotor::set_pos_vel(float position, float velocity, const float torque_feedforward,
-                              std::optional<TimedDamping> timed) {
+    void DMMotor::set_pos_vel(float position, float velocity, const float torque_feedforward) {
         std::lock_guard lock(state_mutex_);
         if (!enabled_) return;
         torque_only_ = false;
         position = position >> controller;
-        if (!std::isfinite(position) ||
-            (timed && (!(timed->kd >= 0.f && timed->kd <= kd_) ||
-                       !std::isfinite(velocity) || !std::isfinite(torque_feedforward)))) {
-            clear_target_locked();
+        if (!std::isfinite(position)) {
+            has_target_ = false;
             return;
         }
-        timed_ = timed;
         target_ = std::clamp(position, -ranges_.pmax, ranges_.pmax);
         target_velocity_ = std::isfinite(velocity) ? std::clamp(velocity, -ranges_.vmax, ranges_.vmax) : 0.f;
         target_torque_ = std::isfinite(torque_feedforward) ? std::clamp(torque_feedforward, -ranges_.tmax, ranges_.tmax) : 0.f;
@@ -159,7 +155,6 @@ namespace Hardware {
             clear_target_locked();
             return false;
         }
-        timed_.reset();
         torque_only_ = has_target_ = true;
         torque_sample_ = sample;
         target_ = target_velocity_ = 0;
@@ -183,7 +178,6 @@ namespace Hardware {
     }
 
     void DMMotor::clear_target_locked() {
-        timed_.reset();
         torque_only_ = false;
         has_target_ = false;
         target_ = 0.f;
@@ -215,7 +209,6 @@ namespace Hardware {
     void DMMotor::send_frame(IO::Can_interface &can, const std::chrono::steady_clock::time_point &now) {
         std::lock_guard lock(state_mutex_);
         check_timeout_locked();
-        const auto effective_now = std::max(now, std::chrono::steady_clock::now());
         const bool enabled = enabled_;
         // 未使能时也周期性发送失能帧，让电机在待机时持续回传位置/状态，
         // 对应 Python 版未使能时周期性发送 DISABLE_DATA 轮询反馈的行为。
@@ -236,12 +229,9 @@ namespace Hardware {
             can.send(DMProtocol::encode_velocity(command ? target_velocity_ : 0.f, can_info.can_id_));
             return;
         }
-        if (command && timed_ && effective_now >= timed_->expires) {
-            can.send(DMProtocol::encode_mit(0.f, 0.f, 0.f, kd_, 0.f, can_info.can_id_, ranges_));
-        } else if (command) {
-            const float kd = timed_ ? timed_->kd : kd_;
+        if (command) {
             can.send(DMProtocol::encode_mit(target_, target_velocity_, torque_only_ ? 0.f : kp_,
-                torque_only_ ? 0.f : kd, target_torque_, can_info.can_id_, ranges_));
+                torque_only_ ? 0.f : kd_, target_torque_, can_info.can_id_, ranges_));
         } else {
             can.send(DMProtocol::encode_mit(0.f, 0.f, 0.f, 0.f, 0.f, can_info.can_id_, ranges_));
         }

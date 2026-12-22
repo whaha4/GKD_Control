@@ -27,7 +27,6 @@ namespace Config
         // ---- 遥控 ----
         inline constexpr int rc_deadband = 35;
         inline constexpr uint64_t rc_timeout_ms = 100;
-        inline constexpr uint64_t head_manual_rc_timeout_ms = 35;
         inline constexpr uint64_t neutral_hold_ms = 400;
         inline constexpr float gyro_calib_max_rad_s = 0.15f; // 零偏标定时跳过明显运动的采样
 
@@ -87,19 +86,8 @@ namespace Config
         inline constexpr float neck_down_speed_deg_s = 300.0f;
         inline constexpr float neck_down_accel_deg_s2 = 400.0f;
         inline constexpr float neck_damp_nm_s_per_rad = 0.0f; // 驱动器自身阻尼之外的软件阻尼
-        // B / Hold 手动世界角轨迹。减速度是规划值，需按负载实测制动距离。
-        inline constexpr float head_jog_speed_deg_s = 230.0f;
-        inline constexpr float head_accel_deg_s2 = 4000.0f;
-        inline constexpr float head_decel_deg_s2 = 5000.0f;
-        inline constexpr float head_response_s = .016f;
-        // 归位和颈部跟随保持原速度参考，发射滤波窗口不使用高速档。
-        inline constexpr float head_follow_rate_rad_s = 1.9f;
-        inline constexpr float head_follow_accel_rad_s2 = 16.f;
-        inline constexpr float head_follow_vel_ff = .90f;
-        inline constexpr float head_filtered_speed_deg_s = 60.f;
-        inline constexpr float head_filtered_accel_deg_s2 = 800.f;
-        inline constexpr float head_motor_kd = 1.5f;
-        inline constexpr float head_jog_min_kd = 1.2f;
+        inline constexpr float head_jog_speed_deg_s = 60.0f;
+        inline constexpr float head_accel_deg_s2 = 800.0f;
         inline constexpr float head_damp_nm_s_per_rad = 0.5f; // 软件速度阻尼 N·m·s/rad
         inline constexpr float head_imu_max_deg_s = 50.0f;
         // 融合 pitch 已大幅抑制加速度干扰，外环增益保持 5 左右（阻尼比约 0.8~0.9），
@@ -114,7 +102,7 @@ namespace Config
         inline constexpr float neck_gravity_scale = 1.0f;
         inline constexpr float neck_accel_ff = 0.025f;
         inline constexpr float neck_friction_ff = 0.25f;
-        inline constexpr float head_vel_ff = 1.0f; // B 模式手动速度前馈
+        inline constexpr float head_vel_ff = 0.90f;
         inline constexpr float head_gravity_scale = 1.0f;
         inline constexpr float head_accel_ff = 0.002f;
         inline constexpr float head_friction_ff = 0.05f;
@@ -194,9 +182,6 @@ namespace Config
         static_assert(BubinSafety::valid_limit(head_feedback_limit_nm, Hardware::DMProtocol::kDM4310.tmax));
         static_assert(BubinSafety::valid_limit(yaw_feedback_limit_nm, Hardware::DMProtocol::kDM4310.tmax));
         inline constexpr float vel_limit_deg_s = 360.0f; // 颈部与头部 Pitch 的实测超速锁机阈值
-        static_assert(head_jog_speed_deg_s < vel_limit_deg_s &&
-                      head_jog_min_kd > 0 && head_jog_min_kd <= head_motor_kd &&
-                      head_jog_min_kd * head_jog_speed_deg_s * M_PIf / 180.f < head_max_torque_nm);
         // ID7 编码器相对底盘。只提高普通串级 B 模式行驶时的阈值。
         // The drive threshold is also the reference for the relative-speed
         // budget. The cascade subtracts its measured margin before issuing a
@@ -339,7 +324,7 @@ namespace Config
         .bubin_neck_motor_config = Hardware::DMMotorConfig(
             Hardware::DMMotorType::DM4340, "can1", 2, 0x12, 0.0f, 1.5f),
         .bubin_head_motor_config = Hardware::DMMotorConfig(
-            Hardware::DMMotorType::DM4310, "can1", 5, 0x15, 0.0f, Bubin::head_motor_kd),
+            Hardware::DMMotorType::DM4310, "can1", 5, 0x15, 0.0f, 1.5f),
         .bubin_yaw_motor_config = Hardware::DMMotorConfig(
             Hardware::DMMotorType::DM4310, "can0", 7, 0x17, 0.0f, Bubin::yaw_motor_kd),
     };

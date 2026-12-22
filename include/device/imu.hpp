@@ -32,7 +32,6 @@ namespace Device
             float quat[4] = {1.f, 0.f, 0.f, 0.f};
             float yaw = 0, pitch = 0, roll = 0;
             bool has_quat = false, has_gyro = false;
-            float age_s = 0.f; // 最旧的姿态或角速度样本
         };
         Sample snapshot(float max_age_s) const;
 

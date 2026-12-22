@@ -223,55 +223,44 @@ struct Cascade {
     template<class Tune>
     const char *step(const Tune &p, Time now, const Input &x) {
         using namespace std::chrono;
-        // The cascade runs at 5 ms. A missed sample is a real control fault,
-        // while all tuning limits are checked here before any torque is sent.
         if (!(x.dt > 0 && x.dt < .025f) ||
             (active && (now < last || now - last >= milliseconds(25))))
-            return "ID7 yaw ??????";
-        if (!std::isfinite(x.angle) || !std::isfinite(x.gyro_rad_s) ||
-            !std::isfinite(x.stick) || std::abs(x.stick) > 1.f ||
+            return "ID7 串级控制周期超时";
+        if (!std::isfinite(x.angle) || !std::isfinite(x.gyro_rad_s) || !(std::abs(x.stick) <= 1) ||
             !std::isfinite(x.rotor_deg_s) || !std::isfinite(x.chassis_deg_s) ||
-            !std::isfinite(x.trip_deg_s) || x.trip_deg_s <= 0.f ||
-            !std::isfinite(x.encoder_angle))
-            return "ID7 yaw ????";
+            !std::isfinite(x.trip_deg_s) || x.trip_deg_s <= 0 || !std::isfinite(x.encoder_angle))
+            return "ID7 串级反馈无效";
         last = now;
         world = x.angle;
         const float dt = std::min(.010f, x.dt);
-        // Keep the raw encoder observation for diagnostics and lock reports.
-        // It never participates in the normal command path.
         rotor.observe(x.encoder_stamp, x.encoder_angle, x.rotor_deg_s);
-
         const float vmax = p.yaw_rate_limit;
         const float accel = p.yaw_accel_deg_s2;
-        const float limit = std::min(p.yaw_tau_limit, p.yaw_max_torque_nm);
-        if (!(vmax >= 5.f && vmax <= max_world_rate) ||
-            !(accel >= 10.f && accel <= max_accel) ||
-            !(p.yaw_angle_kp >= 0.f && p.yaw_angle_ki >= 0.f && p.yaw_angle_kd >= 0.f) ||
-            !(p.yaw_rate_kp >= 0.f && p.yaw_rate_ki >= 0.f && p.yaw_rate_kd >= 0.f) ||
-            !(limit > 0.f && limit <= 10.f))
-            return "ID7 yaw ????";
-
+        if (!(vmax >= 5 && vmax <= max_world_rate && accel >= 10 && accel <= max_accel &&
+              p.yaw_angle_kp > 0 && p.yaw_angle_ki >= 0 &&
+              p.yaw_angle_kd >= 0 && p.yaw_rate_kp > 0 && p.yaw_rate_ki >= 0 &&
+              p.yaw_rate_kd >= 0 && p.yaw_tau_limit >= 0 && p.yaw_tau_limit <= 10 &&
+              p.yaw_max_torque_nm >= 0 && p.yaw_max_torque_nm <= 10)) return "ID7 串级参数无效";
         if (!active) {
             active = true;
             was_up = x.up;
             capture(holding);
         }
-
-        const bool still = x.neutral && x.still && x.stick == 0.f &&
-                           std::abs(x.gyro_rad_s) < 4.f * rad;
+        const bool still = x.neutral && x.still && x.stick == 0 && std::abs(x.gyro_rad_s) < 4 * rad;
         const bool abort_wait = phase == waiting &&
             (!still || now >= deadline || (!x.up && !(x.middle && seen_up)));
         const bool abort_turn = (phase == turning || phase == oscillating) &&
             (!x.middle || !x.neutral || (phase == turning && now >= deadline));
         if (stop || abort_wait || abort_turn || (x.up && !was_up)) {
-            inhibit = stop && x.stick != 0.f;
+            inhibit = stop && x.stick != 0;
             stop = false;
             capture(cancelled);
         }
-        if (x.stick == 0.f) inhibit = false;
+        if (x.stick == 0) inhibit = false;
         was_up = x.up;
-
         if (phase == waiting) {
+            planned_accel = 0;
+            // The pre-command switch frame cannot authorize a turn.
             if (x.up && now - requested >= milliseconds(100)) seen_up = true;
             if (x.middle && seen_up) {
                 if (osc_pending) {
@@ -279,134 +268,209 @@ struct Cascade {
                     phase = oscillating;
                     osc_start = now;
                     osc_center = goal = world;
-                    rate = stick_rate = integral = angle_integral = 0.f;
+                    // Bring the phase velocity up from rest, then keep the requested period.
+                    osc_ramp_s = std::clamp(2.f * std::numbers::pi_v<float> * osc_amp / (osc_period * accel),
+                                            .04f, .25f);
+                    rate = stick_rate = integral = 0;
+                    angle_integral = gyro_accel = 0;
                     goal_valid = rate_deriv_valid = false;
-                    osc_ff = 0.f;
+                    pending_pitch = 0;
                     quiet = {};
                 } else {
                     phase = turning;
                     goal = pending;
-                    rate = integral = angle_integral = 0.f;
+                    rate = integral = 0;
+                    angle_integral = gyro_accel = 0;
                     goal_valid = rate_deriv_valid = false;
                     head_pitch_delta = pending_pitch;
-                    pending_pitch = 0.f;
+                    pending_pitch = 0;
                     quiet = {};
                     deadline = now + duration_cast<Clock::duration>(
-                        duration<float>(4.f + 2.f * std::abs(wrap(goal - world)) / vmax +
-                                        vmax / accel));
+                        duration<float>(4 + 2 * std::abs(wrap(goal - world)) / vmax + vmax / accel));
                 }
             }
         }
-
-        // Manual mode is a direct world-rate command. Releasing the stick
-        // immediately captures the measured angle and commands zero rate.
-        bool manual = false;
-        if (!x.up && !inhibit && x.stick != 0.f) {
-            manual = true;
-            if (phase != Phase::manual) capture(Phase::manual);
+        // Manual yaw takes priority. Limit how far the integrated reference
+        // can run ahead of the IMU. On release brake and hold the measured angle.
+        if (!x.up && !inhibit && x.stick != 0) {
+            if (phase != manual) capture(manual);
             const float requested_rate = x.stick * vmax;
-            if (requested_rate * stick_rate < 0.f) stick_rate = 0.f;
-            stick_rate += std::clamp(requested_rate - stick_rate, -accel * dt, accel * dt);
+            if (requested_rate * stick_rate < 0) {
+                const float previous = rate;
+                capture(manual);
+                if (accel > 1000.f) rate = previous;
+                else if (std::abs(x.gyro_rad_s) >= 120 * rad) brake_started = now;
+            }
+            stick_rate += std::clamp(requested_rate - stick_rate, -accel*dt, accel*dt);
             stick_rate = std::clamp(stick_rate, -vmax, vmax);
-            goal = world;
-        } else if (phase == Phase::manual) {
-            capture(Phase::holding);
+            const float lead = wrap(goal + stick_rate * dt - world);
+            goal = wrap(world + std::clamp(lead, -8.f, 8.f));
+        } else if (phase == manual) {
+            const float measured = x.gyro_rad_s / rad;
+            if (x.middle && x.stick == 0 && std::abs(measured) >= 120) {
+                if (measured * stick_rate > 0) release = {now, {}, measured};
+                brake_started = now;
+            }
+            capture(holding);
         }
+        if (phase != holding || !x.middle) release = {};
+        // Slow the base as soon as the operator reverses, even while the
+        // world rate is still ramping down. No release trip exception here.
+        reverse_brake = phase == manual && x.middle && x.stick * x.chassis_deg_s < 0 &&
+                        std::abs(x.chassis_deg_s) > 60.f;
+        output_limit = std::min(p.yaw_tau_limit, p.yaw_max_torque_nm);
+        if (!x.middle || (phase != manual && phase != holding)) brake_started = {};
+        if (brake_started != Time{}) {
+            // Keep the brake transition across a short neutral crossing.
+            // This never carries the release speed exception into manual.
+            const float age = std::max(0.f, duration<float>(now - brake_started).count());
+            const float brake = std::min(4.f, 2.f + 100.f * age) + 100.f * std::max(0.f, age - .12f);
+            output_limit = std::min(output_limit, brake);
+            if (age >= .18f) brake_started = {};
+        }
+        const float limit = output_limit;
 
-        if (phase == Phase::oscillating) {
+        osc_ff = 0;
+        bool slew_braking = false;
+        if (phase == oscillating) {
             const double elapsed_s = duration<double>(now - osc_start).count();
-            const double omega = 2.0 * std::numbers::pi / std::max(.5f, osc_period);
-            goal = wrap(osc_center + osc_amp *
-                static_cast<float>(std::sin(omega * elapsed_s)));
+            const double ramp = std::min(1.0, elapsed_s / osc_ramp_s);
+            const double phase_s = ramp < 1 ? .5 * elapsed_s * ramp : elapsed_s - .5 * osc_ramp_s;
+            const double omega = 2.0 * std::numbers::pi / osc_period;
+            const double theta = omega * phase_s;
+            goal = wrap(osc_center + static_cast<float>(osc_amp * std::sin(theta)));
+            // Lead only the known sinusoid. The 23:09:37 ramp lag was about
+            // 71 deg/s at 2000 deg/s². Never extrapolate stick or IMU samples.
+            constexpr double preview_s = .035;
+            const double ff_peak = std::min(osc_amp * omega, accel / omega);
+            osc_ff = std::clamp(static_cast<float>(ff_peak * ramp *
+                std::cos(theta + omega * preview_s * ramp)), -vmax, vmax);
+            slew_braking = osc_amp * omega * omega <= accel;
         }
-        if (phase == Phase::holding || phase == Phase::cancelled || phase == Phase::settled)
-            goal = world;
-
-        const float gyro_deg_s = x.gyro_rad_s / rad;
         const bool has_prev_goal = goal_valid;
-        const float goal_rate = has_prev_goal
-            ? std::clamp(wrap(goal - prev_goal) / std::max(x.dt, .001f), -vmax, vmax)
-            : 0.f;
+        float goal_rate = 0;
+        if (has_prev_goal) goal_rate = std::clamp(wrap(goal - prev_goal) / x.dt, -vmax, vmax);
         prev_goal = goal;
         goal_valid = true;
         error = wrap(goal - world);
-        if (phase == Phase::turning && std::abs(error) > 175.f && error * direction < 0.f)
+        // Near the antipode, IMU noise must not reverse a requested half turn.
+        if (phase == turning && std::abs(error) > 175 && error * direction < 0)
             error += std::copysign(360.f, direction);
-
-        // Outer position PID produces a world-rate target. Manual mode bypasses
-        // the position error and feeds its stick-rate target directly.
+        // Position PID -> bounded world rate. No queued trajectory.
+        const float gyro_deg_s = x.gyro_rad_s / rad;
+        // On release or cancel, keep the captured speed target at zero for this tick.
         angle_d = has_prev_goal ? p.yaw_angle_kd * (goal_rate - gyro_deg_s) : 0.f;
-        float desired_rate = manual ? stick_rate : p.yaw_angle_kp * error + angle_d;
-        if (!manual && phase == Phase::oscillating)
-            desired_rate += goal_rate;
-        if (!manual && p.yaw_angle_ki > 0.f && phase != Phase::waiting &&
-            phase != Phase::holding && phase != Phase::cancelled) {
-            angle_integral = std::clamp(angle_integral + p.yaw_angle_ki * error * dt,
-                                        -vmax, vmax);
-            desired_rate += angle_integral;
-        } else {
-            angle_integral = 0.f;
+        const float angle_base = stick_rate + osc_ff + p.yaw_angle_kp * error + angle_d;
+        // Project the world command into the ID7 speed budget. The four wheels
+        // estimate base rotation. The encoder cross-check also works during slip.
+        // Never force movement, impede a stop, or use the release exception here.
+        // A single rotor sample used to feed directly back into the target.
+        // At 23:52:23 this moved the target by 81 deg/s in 10 ms. Track the
+        // slower chassis motion separately from short shaft-speed excursions.
+        const float base_sample = gyro_deg_s - x.rotor_deg_s;
+        base_filtered += dt / (.024f + dt) * (base_sample - base_filtered);
+        const float residual = std::abs(base_sample - x.chassis_deg_s);
+        ripple += dt / ((residual > ripple ? .015f : .120f) + dt) * (residual - ripple);
+        const float margin = std::clamp(.012f * accel, 32.f, 60.f) +
+                             std::clamp(ripple - 12.f, 0.f, 72.f);
+        rel_budget = std::max(0.f, x.trip_deg_s - margin);
+        const float upper = std::clamp(rel_budget + std::min(x.chassis_deg_s, base_filtered), 0.f, vmax);
+        const float lower = std::clamp(-rel_budget + std::max(x.chassis_deg_s, base_filtered), -vmax, 0.f);
+        // Only trim a small residual. Do not wind up behind the rate ramp or
+        // the inner torque limiter during a large move or a release.
+        const float angle_cap = std::min(3.f, .1f * vmax);
+        if (p.yaw_angle_ki <= 0 || !limit || x.stick != 0 || phase == manual ||
+            phase == waiting || !x.middle || std::abs(error) > 8.f || std::abs(error) < .1f)
+            angle_integral = 0;
+        else {
+            if (error * angle_integral < 0) angle_integral = 0;
+            angle_integral = std::clamp(angle_integral, -angle_cap, angle_cap);
+            const float raw = angle_base + angle_integral;
+            const float reachable = std::min(raw > 0 ? upper : -lower,
+                (raw * rate > 0 ? std::abs(rate) : 0.f) + accel*dt);
+            if ((!saturated || torque * error < 0) && (std::abs(raw) < reachable || raw * error < 0))
+                angle_integral = std::clamp(angle_integral + p.yaw_angle_ki * error * dt,
+                                            -angle_cap, angle_cap);
         }
-        desired_rate = std::clamp(desired_rate, -vmax, vmax);
-
-        // One acceleration ramp is shared by manual and position commands.
-        if (desired_rate * rate < 0.f) rate = 0.f;
-        rate += std::clamp(desired_rate - rate, -accel * dt, accel * dt);
+        const float desired = std::clamp(angle_base + angle_integral, -vmax, vmax);
+        const float bounded = std::clamp(desired, lower, upper);
+        rel_limited = bounded != desired;
+        if ((phase == manual || phase == turning || phase == oscillating) && accel > 1000.f) {
+            // Ease into the acceleration limit over 25 ms and start tapering
+            // before hitting the speed bound. A reversal never queues a command
+            // in the old direction. Capture/hold and lower limits are immediate.
+            const float delta = bounded - rate;
+            const float requested_accel = std::clamp(delta / .015f, -accel, accel);
+            if (planned_accel * delta < 0) planned_accel = 0;
+            const float change = accel * dt / .025f;
+            planned_accel += std::clamp(requested_accel - planned_accel, -change, change);
+            planned_accel = std::clamp(planned_accel, -accel, accel);
+            const float inc = planned_accel * dt;
+            rate = std::abs(inc) >= std::abs(delta) ? bounded : rate + inc;
+        } else if (slew_braking) {
+            planned_accel = 0;
+            // Slew both halves of a feasible sine. Never queue a reversal
+            // behind a slower ramp. Hold, cancel and release brake immediately.
+            rate += std::clamp(desired - rate, -accel*dt, accel*dt);
+        } else {
+            planned_accel = 0;
+            if (desired * rate < 0) rate = 0;
+            if (std::abs(desired) <= std::abs(rate)) rate = desired;
+            else rate += std::clamp(desired - rate, -accel*dt, accel*dt);
+        }
         rate = std::clamp(rate, -vmax, vmax);
-        stick_rate = manual ? stick_rate : 0.f;
-
-        // Inner world-speed PID. The derivative is taken from measured IMU
-        // acceleration and low-passed once. There is no encoder-derived
-        // pre-limit, prediction, hidden brake or torque scaling in this path.
+        rel_limited = rel_limited || rate > upper || rate < lower;
+        rate = std::clamp(rate, lower, upper);
+        stick_rate = std::clamp(stick_rate, lower, upper);
         rate_error = rate - gyro_deg_s;
+        const float err_rad_s = rate_error * rad;
+        // 20 ms low-pass on measured angular acceleration. The first sample
+        // after a mode switch establishes the baseline without a torque kick.
         if (!rate_deriv_valid) {
-            gyro_accel = 0.f;
+            gyro_accel = 0;
             rate_deriv_valid = true;
         } else {
-            gyro_accel = (.020f * gyro_accel + (x.gyro_rad_s - gyro_prev)) /
-                         (.020f + std::max(x.dt, .001f));
+            gyro_accel = (.020f * gyro_accel + (x.gyro_rad_s - gyro_prev)) / (.020f + x.dt);
         }
         gyro_prev = x.gyro_rad_s;
-        rate_d_nm = -p.yaw_rate_kd * gyro_accel;
-        rate_d_nm = std::clamp(rate_d_nm, -limit, limit);
-        const float proportional = p.yaw_rate_kp * rate_error * rad;
-        const float raw = proportional + rate_d_nm + integral;
-        if (p.yaw_rate_ki > 0.f && std::abs(rate) >= 1.f &&
-            (std::abs(raw) < limit || raw * rate_error < 0.f)) {
-            integral = std::clamp(integral + p.yaw_rate_ki * rate_error * rad * dt,
-                                  -limit, limit);
-        } else if (std::abs(rate) < 1.f || phase == Phase::holding || phase == Phase::cancelled) {
-            integral = 0.f;
+        const float proportional = p.yaw_rate_kp * err_rad_s;
+        const float d_cap = std::min(.25f, .2f * limit);
+        rate_d_nm = std::clamp(-p.yaw_rate_kd * gyro_accel, -d_cap, d_cap);
+        const float cap = std::min(.25f, limit);
+        const float peak = std::max(std::abs(x.rotor_deg_s), std::abs(rotor.predicted));
+        const float drive_scale = std::clamp((x.trip_deg_s - 15.f - peak) / 55.f, 0.f, 1.f);
+        if (p.yaw_rate_ki == 0 || !limit || std::abs(rate) < 1) integral = 0;
+        else {
+            if (rate * integral < 0) integral = 0;
+            integral = std::clamp(integral, -cap, cap);
+            const float raw = proportional + rate_d_nm + integral;
+            const bool clipped = drive_scale < 1 && raw * x.rotor_deg_s > 0;
+            if ((!clipped && std::abs(raw) < limit) || raw * err_rad_s < 0)
+                integral = std::clamp(integral + p.yaw_rate_ki * err_rad_s * dt, -cap, cap);
         }
         torque = std::clamp(proportional + rate_d_nm + integral, -limit, limit);
         saturated = std::abs(proportional + rate_d_nm + integral) >= limit;
-        output_limit = limit;
-        planned_accel = 0.f;
-        base_filtered = ripple = 0.f;
-        rel_budget = x.trip_deg_s;
-        rel_limited = false;
-        torque_scale = 1.f;
-        reverse_brake = false;
-        brake_started = {};
-        osc_ff = 0.f;
-        rate_ff_nm = 0.f;
-        if (!std::isfinite(torque)) return "ID7 yaw ????";
-
-        const bool at_rest = still && std::abs(error) <= .5f && std::abs(rate) < 1.f;
-        if (phase == Phase::turning) {
+        // Remove only drive torque in the direction of a predicted overspeed.
+        // Do not suppress braking or use a prediction to relax the raw trip.
+        torque_scale = 1;
+        if (torque * x.rotor_deg_s > 0) {
+            torque_scale = drive_scale;
+            torque *= torque_scale;
+            saturated = saturated || torque_scale < 1;
+            rel_limited = rel_limited || torque_scale < 1;
+        }
+        if (!std::isfinite(torque)) return "ID7 串级输出无效";
+        const bool at_rest = still && std::abs(error) <= .5f;
+        if (phase == turning) {
             if (!at_rest) quiet = {};
             else if (quiet == Time{}) quiet = now;
             else if (now - quiet >= milliseconds(200)) {
                 phase = settled;
                 from_tcp = false;
             }
-        } else if (phase == Phase::settled && !at_rest) {
-            phase = holding;
-        }
-        if (!at_rest || !x.up || phase == waiting || !limit)
-            stationary = {};
-        else if (stationary == Time{})
-            stationary = now;
+        } else if (phase == settled && !at_rest) phase = holding;
+        if (!at_rest || !x.up || phase == waiting || !limit) stationary = {};
+        else if (stationary == Time{}) stationary = now;
         ready = stationary != Time{} && now - stationary >= milliseconds(300);
         return nullptr;
     }

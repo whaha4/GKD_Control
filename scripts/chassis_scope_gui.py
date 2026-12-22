@@ -372,7 +372,7 @@ class Scope:
                     continue
                 parent = pages[2 if name.startswith("follow_") else 1 if name.startswith("yaw_rel_") else 0]
             elif key in ("neck", "head"):
-                if name.endswith(("_vel_ff", "_gravity_scale", "_accel_ff", "_friction_ff", "_trigger_ff")):
+                if name.endswith(("_vel_ff", "_gravity_scale", "_accel_ff", "_friction_ff")):
                     parent = feedforward
                 elif key == "neck" and (name in ("neck_pos_kp", "neck_ki", "neck_max_torque_nm",
                                                  "neck_default_gravity_nm") or name.startswith("neck_hold_")):
@@ -387,9 +387,8 @@ class Scope:
             entry.pack(side="right", ipady=2)
             self.dm_entries[name] = entry
         if key in ("neck", "head"):
-            self.ff_hint = label(feedforward, "MIT 速度比例控制下发的目标速度。\n估算总力矩包含驱动器的速度反馈。",
-                                 12, MUTED, justify="left")
-            self.ff_hint.pack(anchor="w", pady=(7, 2))
+            label(feedforward, "MIT 速度比例控制下发的目标速度。\n估算总力矩包含驱动器的速度反馈。",
+                  12, MUTED, justify="left").pack(anchor="w", pady=(7, 2))
         if key == "yaw":
             for name, entry in self.dm_entries.items():
                 entry.bind("<FocusIn>", lambda e, name=name: self.yaw_range_hint(name))
@@ -407,13 +406,6 @@ class Scope:
             for key in ("neck_speed_deg_s", "neck_accel_deg_s2"):
                 title = meta["params"][key][0]
                 self.dm_param_rows[key].configure(text=title.replace("抬升", "升降") if shared else title)
-        if self.module == "head":
-            legacy = self.sock and values and "head_decel_deg_s2" not in values
-            self.dm_param_rows["head_vel_ff"].configure(
-                text="MIT 速度比例" if legacy else meta["params"]["head_vel_ff"][0])
-            self.ff_hint.configure(text=("旧版车端共用 MIT 速度比例。" if legacy else
-                                         "此比例仅用于 B 模式手动俯仰。") +
-                                        "\n估算总力矩包含驱动器的速度反馈。")
         for name, entry in self.dm_entries.items():
             _, default, _, _ = meta["params"][name]
             entry.configure(state="normal")
@@ -454,7 +446,7 @@ class Scope:
         self.analysis_hint.configure(text=self.chassis_hint if key == "chassis" else
             "世界目标与 IMU 同参考系，ID7 编码器测相对底盘速度" if key == "yaw" else
             "实线为反馈，虚线为目标或估算值  ·  目标速度取升降规划" if key == "neck" else
-            "世界目标对照 IMU，MIT 指令对照电机反馈  ·  两组速度方向可能相反" if key == "head" else "")
+            "实线为反馈，虚线为目标或估算值  ·  目标速度取指令角变化率" if key == "head" else "")
         self._style_module_buttons()
         if key == "chassis":
             self.dm_panel.pack_forget()
@@ -1690,8 +1682,7 @@ class Scope:
                   if locked else "应用前请检查所有标签页。实车确认后写入并读回。"
                   if self.module in ("yaw", "neck", "head") else "应用后将自动读回参数。"))
         if self.module in ("neck", "head") and self.sock and live and not locked:
-            if f"{self.module}_tau_est_nm" not in live or (
-                    self.module == "head" and not {"pitch_plan_deg_s", "head_mit_vel_deg_s"} <= live.keys()):
+            if f"{self.module}_tau_est_nm" not in live:
                 self.dm_hint.configure(text="旧版车端缺少部分通道。缺失值显示为 —，请更新 NUC。", fg=RED)
         if self.module == "head":
             self.display_head_move(live)
@@ -1734,7 +1725,7 @@ class Scope:
             self.readings[k].configure(text="—" if v is None or invalid else self._fmt_dm(v, unit))
             if flag.get() and v is not None:
                 dashed = k in ("target", "world_tgt", "cmd", "rate", "id7_pred") or (
-                    self.module in ("neck", "head") and k in ("plan", "pitch_plan", "mit_vel", "tff", "tau_est"))
+                    self.module in ("neck", "head") and k in ("plan", "tff", "tau_est"))
                 series.append((k, name, unit, color, channel, dashed))
         speed_view = None
         if self.module == "yaw":

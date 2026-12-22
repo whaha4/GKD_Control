@@ -63,19 +63,10 @@ class AnalysisTest(unittest.TestCase):
             for bad in ("-1", "nan", "inf", "-inf", "1e40", "x"):
                 with self.assertRaises(ValueError):
                     number(bad, low, high, text)
-
-    def test_head_tuning_limits(self):
-        for name, expected in (("head_jog_speed_deg_s", (230, 0, 300)),
-                               ("head_accel_deg_s2", (4000, 0, 5000)),
-                               ("head_decel_deg_s2", (5000, 1, 5000)),
-                               ("head_vel_ff", (1.0, 0, 1.0))):
-            text, default, low, high = DM_MODULES["head"]["params"][name]
-            self.assertEqual((default, low, high), expected)
-            for valid in (low, default, high):
-                self.assertEqual(number(valid, low, high, text), valid)
-            for bad in (low - 1, high + 1, "nan", "inf"):
-                with self.assertRaises(ValueError):
-                    number(bad, low, high, text)
+        for name in ("head_jog_speed_deg_s", "head_accel_deg_s2"):
+            text, _, low, high = DM_MODULES["head"]["params"][name]
+            with self.assertRaises(ValueError):
+                number(high + 1, low, high, text)
 
     def test_lock_event_and_yaw_snapshot(self):
         p = Protocol()
@@ -151,17 +142,10 @@ class GuiTest(unittest.TestCase):
                 with patch.object(a.plot, "draw_series", wraps=a.plot.draw_series) as draw:
                     a.draw(time.monotonic())
                 series = draw.call_args.args[1]
-                expected = {key + "_" + n for n in
-                            ("actual_deg", "target_deg", "plan_deg_s", "velocity_deg_s", "tff_nm", "torque")}
-                if key == "head":
-                    expected.update(("pitch_plan_deg_s", "imu_pitch_rate_deg_s", "head_mit_vel_deg_s"))
-                    for metric, channel in zip(a.metrics, ("pitch_plan_deg_s", "imu_pitch_rate_deg_s",
-                                                           "head_mit_vel_deg_s", "head_velocity_deg_s")):
-                        self.assertEqual(metric["text"], a._fmt_dm(keys.index(channel), "°/s"))
-                    self.assertTrue(a.dm_entries["head_decel_deg_s2"].winfo_ismapped())
-                self.assertEqual({s[4] for s in series}, expected)
+                self.assertEqual({s[4] for s in series}, {key + "_" + n for n in
+                    ("actual_deg", "target_deg", "plan_deg_s", "velocity_deg_s", "tff_nm", "torque")})
                 for k, _, unit, _, channel, dashed in series:
-                    self.assertEqual(dashed, k in ("target", "plan", "tff", "pitch_plan", "mit_vel"))
+                    self.assertEqual(dashed, k in ("target", "plan", "tff"))
                     self.assertEqual(a.readings[k]["text"], a._fmt_dm(keys.index(channel), unit))
                 a.toggles["tau_est"].set(True)
                 with patch.object(a.plot, "draw_series", wraps=a.plot.draw_series) as draw:
@@ -196,12 +180,6 @@ class GuiTest(unittest.TestCase):
             params.update(values)
             for module in ("head", "neck"):
                 a.set_module(module)
-                if module == "head":
-                    set_text(a.dm_entries["head_decel_deg_s2"], 0)
-                    confirm.reset_mock()
-                    a.apply()
-                    confirm.assert_not_called()
-                    set_text(a.dm_entries["head_decel_deg_s2"], 4500)
                 tabs = a.dm_param_box.winfo_children()[0]
                 tabs.select(next(tab for tab in tabs.tabs() if tabs.tab(tab, "text") == "运动前馈"))
                 self.root.update()
@@ -226,21 +204,15 @@ class GuiTest(unittest.TestCase):
                 confirm.assert_called_once()
                 lines = peer.recv(1024).decode().splitlines()
                 self.assertEqual(lines[-1], "GET")
-                if module == "head":
-                    changes["head_decel_deg_s2"] = 4500
                 self.assertCountEqual(lines[:-1], [f"SET {k} {v:g}" for k,v in changes.items()])
                 params.update(changes)
                 readback()
-                if module == "head":
-                    self.assertIn("B", a.dm_param_rows["head_vel_ff"]["text"])
                 for name, v in changes.items():
                     self.assertEqual(float(a.dm_entries[name].get()), v)
                     del params[name]
                 readback()
                 for name in changes:
                     self.assertEqual(str(a.dm_entries[name]["state"]), "disabled")
-                if module == "head":
-                    self.assertNotIn("B", a.dm_param_rows["head_vel_ff"]["text"])
             for k in ("neck_speed_deg_s", "neck_accel_deg_s2"):
                 self.assertEqual(float(a.dm_entries[k].get()), values.pop(k))
             for k in values:

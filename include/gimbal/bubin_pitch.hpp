@@ -189,25 +189,6 @@ struct NeckGuard {
     }
 };
 
-// 连续制动包络，解 v * delay + v² / (2a) <= room。角度用度，时间用秒。
-inline float stopping_rate(float room, float decel, float delay) {
-    if (room <= 0.f || decel <= 0.f) return 0.f;
-    const float dv = decel * delay;
-    return (2.f * decel * room) / (std::sqrt(dv*dv + 2.f*decel*room) + dv);
-}
-
-struct HeadTravel {
-    float positive, negative;
-
-    float limit(float direction) const { return direction > 0.f ? positive : negative; }
-
-    // 姿态和机械行程分别留出响应距离。接近速度已经超过包络时提前减小推力。
-    static float cap(float room, float closing, float decel, float delay) {
-        const float allowed = stopping_rate(room, decel, delay);
-        return std::max(0.f, allowed - std::max(0.f, closing - allowed));
-    }
-};
-
 // 角度和速度均使用世界系的度、度/秒。这里不做电机方向转换。
 struct Target {
     float deg = 0, rate = 0;
@@ -215,8 +196,7 @@ struct Target {
     float weight = 1.f;
 
     float advance(float request, float accel, float dt, float lo, float hi,
-                  float pitch, float raw, float margin, float decel = 0.f,
-                  float speed_cap = INFINITY) {
+                  float pitch, float raw, float margin) {
         // 快速转向时两个估计可能差数度。暂停推进目标和外环，恢复时保留原目标。
         const float gap = std::abs(pitch - raw);
         suspended = gap > (suspended ? 1.5f : 3.0f);
@@ -224,23 +204,20 @@ struct Target {
         const float confidence = std::clamp((3.f - gap) / 1.5f, 0.f, 1.f);
         const float target = confidence * confidence * (3.f - 2.f * confidence);
         weight = suspended ? 0.f : std::min(target, weight + 4.f * std::max(0.f, dt));
-        if (suspended || request == 0 || accel <= 0 || dt <= 0 || dt > .020f ||
-            request * rate < 0.f || speed_cap <= 0.f) {
+        if (suspended || request == 0 || accel <= 0 || dt <= 0) {
             rate = 0;
             return 0;
         }
         const float lower = lo + margin, upper = hi - margin;
         const float room = request > 0 ? upper - std::max({deg, pitch, raw})
                                        : std::min({deg, pitch, raw}) - lower;
-        if (decel <= 0.f) decel = accel;
-        const float braking = std::min(speed_cap, stopping_rate(room, decel, dt * .5f));
-        const float dv = (std::abs(request) > std::abs(rate) ? accel : decel) * dt;
-        rate += std::clamp(request - rate, -dv, dv);
+        const float braking = std::sqrt(2.f * accel * std::max(0.f, room));
+        if (request * rate < 0) rate = 0;
+        rate += std::clamp(request - rate, -accel * dt, accel * dt);
         rate = std::clamp(rate, -braking, braking);
         const float prev = deg;
         deg = std::clamp(deg + rate * dt, lower, upper);
-        if (deg == upper || deg == lower) rate = (deg - prev) / dt;
-        return rate;
+        return (deg - prev) / dt;
     }
 };
 

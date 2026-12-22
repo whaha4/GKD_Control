@@ -67,7 +67,6 @@ namespace Robot
         t.head_max_torque_nm = BubinCfg::head_max_torque_nm;
         t.head_jog_speed_deg_s = BubinCfg::head_jog_speed_deg_s;
         t.head_accel_deg_s2 = BubinCfg::head_accel_deg_s2;
-        t.head_decel_deg_s2 = BubinCfg::head_decel_deg_s2;
         t.head_damp_nm_s_per_rad = BubinCfg::head_damp_nm_s_per_rad;
         t.neck_pos_kp = BubinCfg::neck_pos_kp;
         t.neck_ki = BubinCfg::neck_ki;

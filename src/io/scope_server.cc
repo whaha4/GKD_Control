@@ -62,7 +62,6 @@ namespace IO
             {"head_max_torque_nm", offsetof(Robot::Robot_set::Bubin_tune, head_max_torque_nm), 0.0f, 5.0f},
             {"head_jog_speed_deg_s", offsetof(Robot::Robot_set::Bubin_tune, head_jog_speed_deg_s), 0.0f, 300.0f},
             {"head_accel_deg_s2", offsetof(Robot::Robot_set::Bubin_tune, head_accel_deg_s2), 0.0f, 5000.0f},
-            {"head_decel_deg_s2", offsetof(Robot::Robot_set::Bubin_tune, head_decel_deg_s2), 1.0f, 5000.0f},
             {"head_damp_nm_s_per_rad", offsetof(Robot::Robot_set::Bubin_tune, head_damp_nm_s_per_rad), 0.0f, 5.0f},
             {"neck_pos_kp", offsetof(Robot::Robot_set::Bubin_tune, neck_pos_kp), 0.0f, 300.0f},
             {"neck_ki", offsetof(Robot::Robot_set::Bubin_tune, neck_ki), 0.0f, 500.0f},
@@ -173,7 +172,6 @@ namespace IO
             "yc_torque_scale", "yc_output_limit_nm", "yc_reverse_brake", "yc_follow_scale",
             "lock_yaw_trip_deg_s", "lock_yaw_world_deg_s", "lock_yaw_pred_deg_s",
             "lock_yaw_diff_deg_s", "lock_yaw_diff_valid",
-            "pitch_plan_deg_s", "head_mit_vel_deg_s",
         };
 
         bool send_all(int fd, const std::string &data) {
@@ -422,8 +420,6 @@ namespace IO
                 add(rs.lock_yaw_pred_deg_s);
                 add(rs.lock_yaw_diff_deg_s);
                 addi(rs.lock_yaw_diff_valid);
-                add(rs.pitch_plan_deg_s);
-                add(rs.head_mit_vel_deg_s);
             }
             if (event) {
                 for (char &c : line) if (c == '\n' || c == '\r') c = ' ';

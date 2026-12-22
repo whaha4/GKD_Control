@@ -14,39 +14,6 @@ bool Can_interface::send(const can_frame &f) { frames.push_back(f); return true;
 bool Can_interface::task() { return false; }
 }
 
-static void timed_damping(CAN &bus) {
-    using namespace Hardware;
-    using namespace std::chrono;
-    // A nonzero configured Kp makes it possible to detect a stale position loop.
-    DMMotor head(DMMotorConfig(DMMotorType::DM4310, "mock", 5, 0x15, 6.f, 1.5f));
-    head.enable();
-    assert(head.registered());
-    can_frame fb{};
-    fb.can_id = 0x15;
-    fb.len = 8;
-    fb.data[0] = 0x15;
-    head.unpack(fb);
-    const auto deadline = head.feedback().received + 16ms;
-    auto expect = [&](steady_clock::time_point at, float pos, float vel, float kp, float kd, float ff) {
-        const auto count = frames.size();
-        head.send_frame(bus, at);
-        assert(frames.size() > count);
-        const auto &frame = frames.back();
-        const auto expected = DMProtocol::encode_mit(pos, vel, kp, kd, ff, 5, head.ranges_);
-        assert(frame.can_id == 5 && frame.len == 8 && !std::memcmp(frame.data, expected.data, 8));
-    };
-
-    head.set_pos_vel(.25f, -3.8f, .45f, DMMotor::TimedDamping{.75f, deadline});
-    expect(deadline - 1ms, .25f, -3.8f, 6.f, .75f, .45f);
-    // The deadline is exclusive. New feedback alone cannot revive an expired command.
-    expect(deadline, 0, 0, 0, 1.5f, 0);
-    head.unpack(fb);
-    expect(deadline + 1ms, 0, 0, 0, 1.5f, 0);
-    assert(!head.faulted());
-    head.set_pos_vel(-.1f, 1.2f, -.3f);
-    expect(deadline + 2ms, -.1f, 1.2f, 6.f, 1.5f, -.3f);
-}
-
 // Exercise the actual B-mode path between the Scope command and outgoing frame.
 // This binary only links the fake CAN methods above. No robot threads or ports.
 static void follow_position() {
@@ -159,7 +126,6 @@ int main() {
     using Clock = Trial::Clock;
     CAN bus("mock");
     IO::io<CAN>.insert(bus);
-    timed_damping(bus);
     DMMotor motor(DMMotorConfig(DMMotorType::DM4310, "mock", 7, 0x17, 0.f, 1.5f));
     motor.enable();
     assert(!motor.set_mit_torque(0,Clock::now()));
