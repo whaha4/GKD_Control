@@ -3,6 +3,7 @@
 
 #include <deque>
 #include <memory>
+#include <mutex>
 
 #include "chassis/chassis_config.hpp"
 #include "controller.hpp"
@@ -14,6 +15,19 @@
 #include "logger/logger.hpp"
 namespace Chassis
 {
+    // 供遥测线程读取的底盘运动一致性快照。
+    // 电流为 C620 原始值，约 [-16384, 16384] 对应 [-20A, 20A]。
+    struct ChassisTelemetry
+    {
+        fp32 vx_set = 0.f;                // m/s，底盘系
+        fp32 vy_set = 0.f;                // m/s，底盘系
+        fp32 wz_set = 0.f;                // rad/s
+        fp32 wheel_speed_set[4] = {};     // m/s，限速后的目标轮速
+        fp32 wheel_speed_actual[4] = {};  // m/s，输出轴反馈
+        int16_t wheel_current_cmd[4] = {};
+        int16_t wheel_current_fb[4] = {};
+    };
+
     class Chassis
     {
        public:
@@ -24,6 +38,7 @@ namespace Chassis
         void decomposition_speed(); //速度分解
         [[noreturn]] void task();
         void power_daemon(void* pvParam);
+        void get_telemetry(ChassisTelemetry& out) const;
 
        public:
         // chassis set vertical speed,positive means forward,unit m/s.底盘设定速度 前进方向
@@ -57,6 +72,11 @@ namespace Chassis
 
         std::deque<Hardware::DJIMotor> motors;
         std::shared_ptr<Robot::Robot_set> robot_set;
+
+        void publish_telemetry();
+
+        mutable std::mutex telemetry_mutex_;
+        ChassisTelemetry telemetry_{};
     };
 }  // namespace Chassis
 

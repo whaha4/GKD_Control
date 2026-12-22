@@ -1,7 +1,6 @@
 #pragma once
 #include <memory>
 #include <thread>
-
 #include "chassis/chassis.hpp"
 #include "device/super_cap.hpp"
 #include "gimbal/gimbal_sentry.hpp"
@@ -14,10 +13,8 @@
 #include "shoot.hpp"
 #include "socket_interface.hpp"
 #include "logger.hpp"
-
 namespace Robot
 {
-
     class Robot_ctrl
     {
        public:
@@ -29,6 +26,7 @@ namespace Robot
         void init_join();
         void start();
         void join();
+        void vofa_task();
 
        public:
         std::vector<std::jthread> threads;
@@ -40,7 +38,7 @@ namespace Robot
         Chassis::Chassis chassis;
         Config::GimbalType gimbal;
         IFDEF(CONFIG_SENTRY, Gimbal::GimbalT gimbal_sentry);
-
+        
         Device::Super_Cap super_cap;
     };
 

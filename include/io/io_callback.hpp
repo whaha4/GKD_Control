@@ -5,6 +5,8 @@
 
 #include "functional"
 #include "map"
+#include "mutex"
+#include "vector"
 
 namespace IO {
 
@@ -16,16 +18,22 @@ namespace IO {
     template<typename ...Args>
     class CallbackBase;
 
+    // 同一种数据包允许挂多个订阅者：hero 的 yaw/pitch 两个 IMU 共用
+    // /dev/IMU_HERO、同一种 ReceivePacket_IMU，二者都需要收到回调。
+    // 旧实现每种类型只存一个 std::function，后注册的会覆盖先注册的。
+    // mutex 只保护注册与分发（注册仅发生在初始化阶段）。
     template<typename Head, typename ...Args>
     class CallbackBase<Head, Args...> : public CallbackBase<Args...> {
        public:
-        std::function<void(const Head &)> callback_fun;
+        std::vector<std::function<void(const Head &)>> callback_list;
+        std::mutex callback_mutex;
     };
 
     template<typename Head>
     class CallbackBase<Head> {
        public:
-        std::function<void(const Head &)> callback_fun;
+        std::vector<std::function<void(const Head &)>> callback_list;
+        std::mutex callback_mutex;
     };
 
     /** callback element define **/
@@ -61,15 +69,20 @@ namespace IO {
        public:
         template<typename T>
         void register_callback(const std::function<void(const T &)> &fun) {
-            ((ListType <T> &) callback_set).callback_fun = fun;
+            auto &slot = (ListType<T> &) callback_set;
+            std::lock_guard<std::mutex> lock(slot.callback_mutex);
+            slot.callback_list.push_back(fun);
         }
 
        protected:
         template<typename T>
         void callback(const T &val) {
-            auto &fun = ((ListType <T> &) callback_set).callback_fun;
-            if (fun) {
-                fun(val);
+            auto &slot = (ListType<T> &) callback_set;
+            std::lock_guard<std::mutex> lock(slot.callback_mutex);
+            for (auto &fun : slot.callback_list) {
+                if (fun) {
+                    fun(val);
+                }
             }
         }
 
@@ -86,22 +99,28 @@ namespace IO {
        public:
         template<class T>
         void register_callback(const std::function<void(const T &)> &fun) {
-            callback_fun = fun;
+            std::lock_guard<std::mutex> lock(callback_mutex);
+            callback_list.emplace_back(fun);
         }
 
         void register_callback(const std::function<void(const Head &)> &fun) {
-            callback_fun = fun;
+            std::lock_guard<std::mutex> lock(callback_mutex);
+            callback_list.push_back(fun);
         }
 
        protected:
         void callback(const Head &val) {
-            if (callback_fun) {
-                callback_fun(val);
+            std::lock_guard<std::mutex> lock(callback_mutex);
+            for (auto &fun : callback_list) {
+                if (fun) {
+                    fun(val);
+                }
             }
         }
 
        private:
-        std::function<void(const Head &)> callback_fun;
+        std::vector<std::function<void(const Head &)>> callback_list;
+        std::mutex callback_mutex;
     };
 
     /** callback key define**/

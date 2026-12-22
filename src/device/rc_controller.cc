@@ -1,4 +1,7 @@
 #include "device/rc_controller.hpp"
+
+#include <chrono>
+
 #include "io.hpp"
 #include "serial_interface.hpp"
 #include "types.hpp"
@@ -26,7 +29,14 @@ namespace Device
         static bool wz_key_pressed_last = false;
         static bool friction_key_pressed_last = false;
 
-       
+        // 任何一帧遥控数据都说明链路存活。
+        // 必须放在 use_key 提前 return 之前，否则键盘模式下时间戳不再刷新。
+        robot_set->rc_last_update_ms = static_cast<uint32_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch())
+                .count());
+        update_time();
+
         if (pkg.s1 == S1_DOWN && pkg.s2 == S2_DOWN && pkg.ch4 == ROLL_UP_MAX) {
             inited = true;
         } 
@@ -172,7 +182,7 @@ namespace Device
                     robot_set->sentry_follow_gimbal = true;
                     robot_set->friction_open = true;
                     if (pkg.ch4 == ROLL_DOWN_MAX)
-                        robot_set->shoot_open = SHOOT_PERMISSION_GIMBAL1s;
+                        robot_set->shoot_open = SHOOT_PERMISSION_GIMBAL1;
                     else
                         robot_set->shoot_open = SHOOT_PERMISSION_NONE;
                 } else {
@@ -180,6 +190,5 @@ namespace Device
                     robot_set->friction_open = false;
                 })
         }
-        update_time();
     }
 }  // namespace Device

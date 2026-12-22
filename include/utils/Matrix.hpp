@@ -11,9 +11,12 @@
 //TODO:优化矩阵乘法
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
-#include <array>
+#include <type_traits>
+#include <utility>
 
 namespace Power
 {
@@ -283,7 +286,7 @@ public:
     constexpr friend Matrix<_rows, cols2, T> operator*(const Matrix<_rows, _cols, T> &mat1,
                                                        const Matrix<_cols, cols2, T> &mat2)
     {
-        Matrix<_rows, cols2, T> res;
+        Matrix<_rows, cols2, T> res;  // data{} 保证零初始化，下面的累加才安全
 
         for (int i = 0; i < _rows; i++)
             for (int k = 0; k < _cols; k++)
@@ -307,8 +310,9 @@ public:
     {
         Matrix<rows, cols, T> res;
         for (int i = 0; i < rows; i++)
+            // 注意：res 是另一个模板特化，不能访问其私有 data，只能走 operator[]
             std::copy(data[i + start_row].begin() + start_col, data[i + start_row].begin() + start_col + cols,
-                      res.data[i].begin());
+                      res[i].begin());
         return res;
     }
 
@@ -319,7 +323,7 @@ public:
      */
     constexpr Matrix<1, _cols, T> row(int row) const
     {
-        return block<1, _cols, T>(row, 0);
+        return block<1, _cols>(row, 0);
     }
 
     /**
@@ -329,7 +333,7 @@ public:
      */
     constexpr Matrix<_rows, 1, T> col(int col) const
     {
-        return block<_rows, 1, T>(0, col);
+        return block<_rows, 1>(0, col);
     }
 
     /**
@@ -366,7 +370,7 @@ public:
     constexpr T trace() const
     {
         T res = 0;
-        for (int i = 0; i < fmin(_rows, _cols); i++)
+        for (int i = 0; i < std::min(_rows, _cols); i++)
             res += data[i][i];
         return res;
     }
@@ -378,24 +382,43 @@ public:
      */
     constexpr Matrix inv() const
     {
-        Matrix res = Matrix::eye();
         static_assert(_cols == _rows, "Matrix must be square");
 
-        // 创建一个临时矩阵用于 LU 分解
+        Matrix res = Matrix::eye();
         Matrix temp = this->clone();
 
-        // 高斯-约当消元法
-        for (int k = 0; k < _cols; k++)
+        // 高斯-约当消元法（列主元）
+        for (int k = 0; k < _rows; k++)
         {
-            // 检查主元是否为 0
-            if (temp[k][k] == 0.0f)
+            // 选主元：在 k 行及以下找绝对值最大的元素，避免主元为 0 或数值不稳定
+            int pivotRow = k;
+            T pivotAbs = std::abs(temp[k][k]);
+            for (int i = k + 1; i < _rows; i++)
+            {
+                T absVal = std::abs(temp[i][k]);
+                if (absVal > pivotAbs)
+                {
+                    pivotAbs = absVal;
+                    pivotRow = i;
+                }
+            }
+
+            // 整列都是 0，矩阵奇异，无逆
+            if (pivotAbs == T(0))
             {
                 return zeros();
             }
 
+            // 交换主元行（增广矩阵的左右两侧同步交换）
+            if (pivotRow != k)
+            {
+                std::swap(temp[k], temp[pivotRow]);
+                std::swap(res[k], res[pivotRow]);
+            }
+
             // 归一化当前行
             T pivot = temp[k][k];
-            for (int j = 0; j < _rows; j++)
+            for (int j = 0; j < _cols; j++)
             {
                 temp[k][j] /= pivot;
                 res[k][j] /= pivot;
@@ -404,14 +427,19 @@ public:
             // 消去其他行的当前列
             for (int i = 0; i < _rows; i++)
             {
-                if (i != k)
+                if (i == k)
                 {
-                    T factor = temp[i][k];
-                    for (int j = 0; j < _rows; j++)
-                    {
-                        temp[i][j] -= factor * temp[k][j];
-                        res[i][j] -= factor * res[k][j];
-                    }
+                    continue;
+                }
+                T factor = temp[i][k];
+                if (factor == T(0))
+                {
+                    continue;
+                }
+                for (int j = 0; j < _cols; j++)
+                {
+                    temp[i][j] -= factor * temp[k][j];
+                    res[i][j] -= factor * res[k][j];
                 }
             }
         }
@@ -466,7 +494,7 @@ public:
      * @param vec The diagnoal entries
      * @retval The diagnoanl matrix
      */
-    static constexpr Matrix diag(Matrix<_rows, 1> vec)
+    static constexpr Matrix diag(const Matrix<_rows, 1> &vec)
     {
         Matrix res = Matrix::zeros();
         for (int i = 0; i < std::min(_rows, _cols); i++)
@@ -477,7 +505,8 @@ public:
     }
 
 private:
-    std::array<std::array<T, _cols>, _rows> data;
+    // 默认初始化为 0：任何默认构造的矩阵（尤其乘法中的累加结果）都是确定的
+    std::array<std::array<T, _cols>, _rows> data{};
 
 };
 

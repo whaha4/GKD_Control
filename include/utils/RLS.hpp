@@ -31,13 +31,15 @@ namespace Power
                   delta(delta_),
                   lastUpdate(0),
                   updateCnt(0),
-                  defaultParamsVector(Matrixf<dim, 1>::zeros()) {
+                  defaultParamsVector(Matrixf<dim, 1>::zeros()),
+                  output(0.0f) {
                 this->reset();
                 this->validate();
             }
 
             constexpr RLS(float delta_, float lambda_, Matrixf<dim, 1> initParam) : RLS(delta_, lambda_) {
-                defaultParamsVector = initParam;
+                // 初始参数必须同时写进 paramsVector，否则传入的初值不会生效
+                setParamVector(initParam);
             }
 
             /**
@@ -47,7 +49,8 @@ namespace Power
             void reset() {
                 transMatrix = Matrixf<dim, dim>::eye() * delta;
                 gainVector = Matrixf<dim, 1>::zeros();
-                paramsVector = Matrixf<dim, 1>::zeros();
+                paramsVector = defaultParamsVector;
+                output = 0.0f;
             }
 
             /**
@@ -56,7 +59,7 @@ namespace Power
              * @param actualOutput The actual feedback real output
              * @retval paramsVector
              */
-            const Matrixf<dim, 1> &update(Matrixf<dim, 1> &sampleVector, float actualOutput) {
+            const Matrixf<dim, 1> &update(const Matrixf<dim, 1> &sampleVector, float actualOutput) {
                 gainVector = (transMatrix * sampleVector) /
                              (1.0f + (sampleVector.trans() * transMatrix * sampleVector)[0][0] / lambda) /
                              lambda;  // Get gain vector
@@ -64,6 +67,9 @@ namespace Power
                     gainVector * (actualOutput - (sampleVector.trans() * paramsVector)[0][0]);  // Get params vector
                 transMatrix =
                     (transMatrix - gainVector * sampleVector.trans() * transMatrix) / lambda;  // Get transferred matrix
+
+                // 估计输出 y_hat = phi^T * theta，用更新后的参数计算
+                output = (sampleVector.trans() * paramsVector)[0][0];
 
                 updateCnt++;
                 lastUpdate = clock();
@@ -75,7 +81,7 @@ namespace Power
              * @param updatedParams
              * @retval None
              */
-            void setParamVector(const Matrixf<dim, 1> &updatedParams) {
+            constexpr void setParamVector(const Matrixf<dim, 1> &updatedParams) {
                 paramsVector = updatedParams;
                 defaultParamsVector = updatedParams;
             }
@@ -84,7 +90,7 @@ namespace Power
              * @param None
              * @retval paramsVector
              */
-            constexpr Matrixf<dim, 1> &getParamsVector() const {
+            const Matrixf<dim, 1> &getParamsVector() const {
                 return paramsVector;
             }
 
@@ -104,7 +110,8 @@ namespace Power
              * @retval None
              */
             void validate() const {
-                configASSERT(lambda >= 0.0f || lambda <= 1.0f);
+                // 遗忘因子必须在 (0, 1] 内；原来的 ">= 0 || <= 1" 恒为真，断言形同虚设
+                configASSERT(lambda > 0.0f && lambda <= 1.0f);
                 configASSERT(delta > 0);
             }
 
