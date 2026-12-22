@@ -19,13 +19,13 @@ int main() {
                 assert(j.retries == 0 && !j.fault && !j.just_tripped);
             }
         }
-        // 卡弹：低速 + 力矩高，持续 detect_time 后判定并立即反转。
+        // 卡弹：力矩高，持续 detect_time 后判定并立即反转（不再要求低速）。
         {
             TriggerJam j;
             float cmd = forward;
             bool tripped = false;
             for (int i = 0; i < 200; ++i) {
-                cmd = j.step(cfg, forward, 0.1f, 5.0f, dt);
+                cmd = j.step(cfg, forward, 0.1f, 13.0f, dt);
                 if (j.just_tripped) {
                     tripped = true;
                     break;
@@ -37,13 +37,13 @@ int main() {
             assert(cmd == -std::copysign(cfg.back_speed, forward));
             // 反转期间持续输出反向速度。
             for (int i = 0; i < 100 && j.state == State::Reverse; ++i) {
-                cmd = j.step(cfg, forward, 0.1f, 5.0f, dt);
+                cmd = j.step(cfg, forward, 0.1f, 13.0f, dt);
                 assert(cmd == -std::copysign(cfg.back_speed, forward));
             }
             assert(j.state == State::Cooldown);
             // 反转结束后恢复前进，并有一段不判卡的恢复窗口。
             for (int i = 0; i < 100 && j.state == State::Cooldown; ++i) {
-                cmd = j.step(cfg, forward, 0.1f, 5.0f, dt);
+                cmd = j.step(cfg, forward, 0.1f, 13.0f, dt);
                 assert(cmd == forward && !j.just_tripped);
             }
             assert(j.state == State::Feed);
@@ -56,15 +56,35 @@ int main() {
             }
             assert(cleared && j.retries == 0);
         }
-        // 瞬间经过低速但力矩不高（启停/推弹）不判卡。
+        // 判卡只看力矩：即使速度正常，力矩持续高于阈值也判卡。
+        {
+            TriggerJam j;
+            bool tripped = false;
+            for (int i = 0; i < 200; ++i) {
+                const float cmd = j.step(cfg, forward, forward * 0.99f, 13.0f, dt);
+                if (j.just_tripped) {
+                    tripped = true;
+                    assert(j.state == State::Reverse);
+                    assert(cmd == -std::copysign(cfg.back_speed, forward));
+                    break;
+                }
+                assert(cmd == forward);
+            }
+            assert(tripped && j.retries == 1);
+        }
+        // 力矩低于阈值，或超过阈值但未持续 detect_time，不判卡。
         {
             TriggerJam j;
             for (int i = 0; i < 200; ++i) {
                 assert(j.step(cfg, forward, 0.0f, 2.0f, dt) == forward);
                 assert(j.state == State::Feed && !j.just_tripped);
             }
+            for (int i = 0; i < 20; ++i) {  // 0.10 s < detect_time 0.15 s
+                assert(j.step(cfg, forward, 0.0f, 13.0f, dt) == forward);
+                assert(j.state == State::Feed && !j.just_tripped);
+            }
             for (int i = 0; i < 200; ++i) {
-                assert(j.step(cfg, forward, forward, 9.0f, dt) == forward);
+                assert(j.step(cfg, forward, 0.0f, 5.0f, dt) == forward);
                 assert(j.state == State::Feed && !j.just_tripped);
             }
         }
@@ -78,7 +98,7 @@ int main() {
         bool faulted = false;
         for (int cycle = 0; cycle < 10 && !faulted; ++cycle) {
             for (int i = 0; i < 1000; ++i) {
-                const float cmd = j.step(cfg, forward, 0.0f, 5.0f, dt);
+                const float cmd = j.step(cfg, forward, 0.0f, 13.0f, dt);
                 if (j.fault) {
                     faulted = true;
                     assert(cmd == 0.0f);
@@ -91,7 +111,7 @@ int main() {
             }
             if (faulted) break;
             for (int i = 0; i < 1000 && j.state != State::Feed; ++i)
-                j.step(cfg, forward, 0.0f, 5.0f, dt);
+                j.step(cfg, forward, 0.0f, 13.0f, dt);
             assert(j.state == State::Feed);
         }
         assert(faulted && trips == cfg.max_retries && j.retries == cfg.max_retries);
@@ -100,7 +120,7 @@ int main() {
     // 零目标/非法输入：复位且不反转。
     {
         TriggerJam j;
-        for (int i = 0; i < 100 && !j.just_tripped; ++i) j.step(cfg, -10.f, 0.0f, 5.0f, dt);
+        for (int i = 0; i < 100 && !j.just_tripped; ++i) j.step(cfg, -10.f, 0.0f, 13.0f, dt);
         assert(j.state == State::Reverse);
         assert(j.step(cfg, 0.0f, 0.0f, 0.0f, dt) == 0.0f);
         assert(j.state == State::Feed && j.retries == 0 && j.timer == 0.0f);

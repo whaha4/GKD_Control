@@ -76,6 +76,7 @@ int main() {
         static_assert(neck_speed_deg_s == 300.f && neck_down_speed_deg_s == 300.f);
         static_assert(neck_accel_deg_s2 == 400.f && neck_down_accel_deg_s2 == 400.f);
         const Robot::Robot_set::Bubin_tune defaults{};
+        assert(defaults.head_imu_ki == head_imu_ki && head_imu_ki > 0.f);
         assert(defaults.neck_speed_deg_s == neck_speed_deg_s &&
                defaults.neck_down_speed_deg_s == neck_down_speed_deg_s &&
                defaults.neck_accel_deg_s2 == neck_accel_deg_s2 &&
@@ -654,6 +655,90 @@ int main() {
         r.step(S2_MIDDLE,before,-dir*660.f);
         assert(dir*target.rate<0);
     }
+    for (float dir : {-1.f,1.f}) {
+        Rig r(-67.3f);
+        r.contact();
+        auto& g = r.g;
+        auto& target = g.pitch_target;
+        auto& tune = g.robot_set->bubin_tune;
+        const float end = dir * (imu_pitch_max_deg - pitch_margin_deg);
+        target.deg = end;
+        // 满杆不变，复现末端回弹。旧逻辑把反向的实测速度当成打反杆。
+        r.step(S2_MIDDLE,end,dir*660);
+        r.head_speed = dir*15.f;
+        for (int i=0;i<30;++i) {
+            r.step(S2_MIDDLE,end-dir*(.5f+.05f*i),dir*660,-dir*15.f);
+            assert(target.deg == end && !target.rate && !target.integral_deg_s);
+            assert(dir*g.head_plan_deg_s < -5.f);
+        }
+        r.head_speed = 0.f;
+        const auto hold = [&](float stick=0.f) { r.step(S2_MIDDLE,end-dir*2.f,stick); };
+        hold(dir*660.f);
+        assert(std::abs(target.integral_deg_s-dir*head_imu_ki*2*dt)<.001f);
+        for (int i=0;i<600;++i) hold(dir*660.f);
+        assert(dir*target.integral_deg_s == head_imu_i_max_deg_s);
+        hold();
+        assert(dir*target.integral_deg_s == head_imu_i_max_deg_s);
+        assert(std::abs(g.head_plan_deg_s+dir*(head_imu_kp*2.f+head_imu_i_max_deg_s))<.01f);
+        r.step(S2_MIDDLE,end+dir*.3f);
+        assert(!target.integral_deg_s && dir*g.head_plan_deg_s>0.f);
+        hold();
+        // 四元数角还没赶上，保护参考已越过目标，不能继续按原方向累加。
+        r.step(S2_MIDDLE,end+dir*.3f,0,0,-dir*.4f);
+        assert(!target.integral_deg_s);
+
+        // 速度受限、MIT 合成力矩受限和大误差时，不增加同向积分。
+        tune.head_jog_speed_deg_s=10.f;
+        hold();
+        assert(!target.integral_deg_s);
+        tune.head_jog_speed_deg_s=head_jog_speed_deg_s;
+        tune.head_gravity_scale=0.f;
+        tune.head_max_torque_nm=.2f;
+        hold();
+        assert(!target.integral_deg_s);
+        tune.head_max_torque_nm=head_max_torque_nm;
+        r.step(S2_MIDDLE,0.f);
+        assert(!target.integral_deg_s);
+        hold();
+        assert(dir*target.integral_deg_s>0.f);
+        tune.head_imu_ki=0.f;
+        hold();
+        assert(!target.integral_deg_s && std::abs(g.head_plan_deg_s+dir*head_imu_kp*2.f)<.01f);
+        tune.head_imu_ki=head_imu_ki;
+        hold();
+        assert(dir*target.integral_deg_s>0.f);
+        g.sample.age_s=.02f;
+        hold();
+        assert(!target.integral_deg_s && !g.head_plan_deg_s);
+        g.sample.age_s=0.f;
+        hold();
+        assert(dir*target.integral_deg_s>0.f);
+        // 中途穿过死区再打反杆。旧方向惯性消失前一直制动。
+        r.head_speed=-dir*90.f;
+        for (int i=0;i<3;++i) {
+            r.step(S2_MIDDLE,end-dir*2.f,-dir*660.f,dir*90.f);
+            assert(!target.integral_deg_s && !target.rate && !g.head_plan_deg_s);
+        }
+        r.head_speed=0.f;
+        r.step(S2_MIDDLE,end,-dir*660.f);
+        assert(dir*target.rate<0.f && dir*g.head_plan_deg_s>0.f);
+    }
+    for (int scenario=0; scenario<6; ++scenario) {
+        Rig r(-67.3f);
+        r.contact();
+        auto& g = r.g;
+        for (int j=0;j<50;++j) r.step(S2_MIDDLE,-2.f);
+        assert(g.pitch_target.integral_deg_s>0.f);
+        switch (scenario) {
+        case 0: r.step(S2_MIDDLE,-2.f,0,0,3.2f); break;
+        case 1: r.head -= encoder_rel_limit_deg; r.step(S2_MIDDLE,-2.f); break;
+        case 2: r.step(S2_MIDDLE,imu_pitch_max_deg+.1f); break;
+        case 3: r.step(S2_DOWN,-2.f); break;
+        case 4: g.pitch_target_delta_pending=1.f; r.step(S2_MIDDLE,-2.f); break;
+        case 5: g.bubin_lock("test"); break;
+        }
+        assert(!g.pitch_target.integral_deg_s);
+    }
     for (float dir : {-1.f,1.f}) for (bool use_encoder : {false,true}) {
         // Give only one guard a short stopping distance. It must limit both
         // target advance and the resulting motor request in the same tick.
@@ -795,23 +880,23 @@ int main() {
         tick(0, .530f, 0);
         tick(.09, .530f, 0);
         assert(g.homing);
-        tick(.095, .61f, 0);
+        tick(.095, 1.01f, 0);
         assert(g.yaw_settled_s < 0);
         tick(.10, .53f, 0);
         tick(.18, .53f, 5.1f);
         assert(g.yaw_settled_s < 0);
         tick(.19, .53f, 0, .40f);
         assert(g.yaw_settled_s < 0);
-        for (int i=0; i<20; ++i) tick(.20 + i * .005, .530f, 1.259f);
+        for (int i=0; i<20; ++i) tick(.20 + i * .005, .689f, .420f);
         assert(g.homing);
-        tick(.305, .530f, 1.259f);
+        tick(.305, .689f, .420f);
         assert(g.armed && !g.homing);
         g.homing = true;
         g.homing_step = G::HomingStep::YawZero;
         g.yaw_settled_s = -1;
-        tick(3.01, .63f, 0);
+        tick(3.01, 1.03f, 0);
         assert(!g.armed && g.rearm.blocked);
-        assert(g.robot_set->last_lock_reason.find("0.630") != std::string::npos);
+        assert(g.robot_set->last_lock_reason.find("1.030") != std::string::npos);
     }
     std::puts("Bubin pitch offline checks passed");
 }

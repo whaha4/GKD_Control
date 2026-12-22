@@ -22,9 +22,10 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual(yaw_cap(defaults), 10)
         self.assertEqual(yaw_cap(dict(defaults, yaw_max_torque_nm=3)), 3)
         self.assertEqual(yaw_osc_demand(30, .5, defaults),
-                         ("需求 377°/s、4737°/s²", "超起速斜坡"))
+                         ("需求 377°/s、4737°/s²", ""))
         self.assertEqual(yaw_osc_demand(30, .5, dict(defaults, yaw_rate_limit=360)),
-                         ("需求 377°/s、4737°/s²", "超限速、超起速斜坡"))
+                         ("需求 377°/s、4737°/s²", "超限速"))
+        self.assertIn("超起速斜坡", yaw_osc_demand(30, .5, dict(defaults, yaw_accel_deg_s2=350))[1])
         self.assertEqual(yaw_osc_demand(-30, 2, defaults)[1], "")
         for k in ("yaw_tau_limit", "yaw_max_torque_nm", "yaw_rel_limit_nm"):
             title, _, low, high = params[k]
@@ -34,7 +35,7 @@ class AnalysisTest(unittest.TestCase):
                     number(invalid, low, high, title)
         self.assertEqual(params['yaw_rate_limit'][1:], (420,5,2000))
         self.assertEqual(params['yaw_rate_kp'][1], 1.5)
-        self.assertEqual(params['yaw_accel_deg_s2'][1], 350)
+        self.assertEqual(params['yaw_accel_deg_s2'][1], 5000)
         self.assertEqual(params['yaw_accel_deg_s2'][3], 5000)
         for k, maximum in (("yaw_accel_deg_s2",5000),("yaw_rate_limit",2000),("yaw_speed_deg_s",2000)):
             title, _, low, high = params[k]
@@ -67,6 +68,7 @@ class AnalysisTest(unittest.TestCase):
     def test_head_tuning_limits(self):
         expected_params = {"head_jog_speed_deg_s": (230, 0, 230),
                            "head_imu_kp": (12, 0, 30),
+                           "head_imu_ki": (10, 0, 30),
                            "head_gravity_scale": (1.0, 0, 1.2),
                            "head_max_torque_nm": (5, 0, 5)}
         head = DM_MODULES["head"]
@@ -209,7 +211,8 @@ class GuiTest(unittest.TestCase):
                 tabs = a.dm_param_box.winfo_children()[0]
                 if module == "head":
                     self.assertEqual([tabs.tab(tab, "text") for tab in tabs.tabs()], ["俯仰控制", "Yaw 联动"])
-                    changes = dict(head_jog_speed_deg_s=210, head_imu_kp=10, head_gravity_scale=.875)
+                    changes = dict(head_jog_speed_deg_s=210, head_imu_kp=10, head_imu_ki=0,
+                                   head_gravity_scale=.875)
                     invalid = ("head_jog_speed_deg_s", 230.01)
                 else:
                     tabs.select(next(tab for tab in tabs.tabs() if tabs.tab(tab, "text") == "运动前馈"))
@@ -398,6 +401,20 @@ class GuiTest(unittest.TestCase):
             self.assertTrue(a.osc_btn.winfo_ismapped())
             del a.rows[-1]["yc_osc_center_deg"]
             a.display_goal(a.rows[-1], a.last_rx)
+            a.rows[-1].update(yc_simple=1, yaw_rate_limit=420, yaw_rel_trip_deg_s=550,
+                              yc_rel_limited=0, yaw_release_brake=0)
+            a.draw(a.last_rx)
+            self.assertIn("简化串级 PID", a.dm_hint.cget("text"))
+            self.assertIn("达到 550°/s 锁机", a.dm_hint.cget("text"))
+            a.diagnose_id7()
+            self.assertFalse(a.toggles["id7_pred"].get())
+            self.assertTrue(a.toggles["id7_diff"].get())
+            a.fold_yaw_curves()
+            self.assertFalse(a.curve_rows["rel_budget"].grid_info())
+            self.assertTrue(a.curve_rows["rel_trip"].grid_info())
+            a.rows[-1].update(yc_simple=0, yaw_rate_limit=360, yaw_rel_trip_deg_s=260)
+            a.draw(a.last_rx)
+            self.assertTrue(a.curve_rows["rel_budget"].grid_info())
             self.assertEqual(str(a.osc_btn["state"]), "disabled")
             a.request_osc()
             self.assertIn("旧版 NUC", a.osc_hint.cget("text"))
@@ -553,6 +570,13 @@ class GuiTest(unittest.TestCase):
             self.assertIn("-285.0", a.advice["text"])
             self.assertIn("-237.3", a.advice["text"])
             self.assertIn("锁机回放", a.title["text"])
+            # New firmware keeps the original trip capture, without a prediction trace.
+            a.rows[-1]["yc_simple"] = 1
+            a.diagnose_id7()
+            a.draw(time.monotonic())
+            self.assertFalse(a.toggles["id7_pred"].get())
+            self.assertEqual(len(a.plot.find_withtag("id7_trip")), 1)
+            self.assertEqual(len(a.plot.find_withtag("id7_threshold")), 2)
             a.pause()
             a.draw(time.monotonic())
             self.assertFalse(a.plot.find_withtag("id7_trip"))

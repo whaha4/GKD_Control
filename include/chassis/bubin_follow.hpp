@@ -32,7 +32,7 @@ struct BubinFollow {
 
     template<class Tune>
     float step(const Tune &p, float rel, float rotor, float target_deg_s,
-               float dt, float direction, bool sweep, float release_limit = 0) {
+               float dt, float direction, bool sweep) {
         if (!std::isfinite(rel) || !std::isfinite(rotor) ||
             !std::isfinite(target_deg_s) || !std::isfinite(dt) || dt <= 0) {
             reset();
@@ -41,40 +41,37 @@ struct BubinFollow {
         constexpr float nominal = .002f;
         if (dt > .020f) reset();
         dt = std::min(dt, .010f);
-        // The encoder already reports velocity. Do not differentiate a held
-        // 5 ms angle sample at the chassis loop rate.
+        // ID7 already reports velocity. A single low-pass keeps encoder ripple
+        // out of the derivative term without adding a second state machine.
         speed += dt / (.020f + dt) * (rotor - speed);
         float limit = std::min(p.follow_max_out, p.chassis_max_wheel_mps);
-        if (sweep) limit = std::min(limit, .12f);
-        // In ordinary B mode rel retains full turns. P, I and feedforward must
-        // all use the same signed error, including while catching up on release.
+        if (sweep) limit = std::min(limit, .12f); // Dedicated legacy bench only.
+        if (!(limit > 0.f)) {
+            reset();
+            return 0;
+        }
+        // rel is deliberately multi-turn and signed. The same error drives P,
+        // I and the optional rate feedforward, so a reversal cannot select the
+        // faster side by accident.
         const float prop = p.follow_kp * rel;
         const float deriv = p.follow_kd * nominal * speed;
-        // Pure-turn logs give about 270 deg/s per m/s of common wheel speed.
-        // Feedforward may use the full wheel limit, but still scales with the P
-        // term so there is no independent wheel command at zero error or on reversal.
+        // Fade the feedforward with position error to avoid a step at alignment.
         const float bound = std::min(limit, std::abs(prop));
-        const bool braking = !sweep && release_limit > 0;
-        const float ff = !braking && target_deg_s * rel > 0 ?
-            std::clamp(p.follow_rate_ff * target_deg_s / 270.f, -bound, bound) : 0.f;
+        const float ff = target_deg_s * rel > 0.f
+            ? std::clamp(p.follow_rate_ff * target_deg_s / 270.f, -bound, bound)
+            : 0.f;
         ff_mps = -direction * ff;
-        // Only the rotational request changes. Wheel acceleration and mixed
-        // translation still go through the normal chassis ramp.
-        if (braking) {
-            limit = std::min(limit, release_limit);
-            integral = 0;
+        const float cap = std::min(limit, std::max(0.f, p.follow_max_iout));
+        if (p.follow_ki > 0.f && std::abs(rel) < .20f && std::abs(rel) > .0035f) {
+            if (integral * rel < 0.f) integral = 0.f;
+            const float raw = prop + deriv + ff + integral;
+            if (std::abs(raw) < limit || raw * rel < 0)
+                integral += p.follow_ki * rel * dt / nominal;
+            integral = std::clamp(integral, -cap, cap);
+        } else {
+            integral = 0.f;
         }
-        const float cap = std::min(limit, p.follow_max_iout);
-        // Accumulate only near alignment. A long saturated turn must not
-        // leave a wheel request after the chassis crosses the gimbal heading.
-        const bool trim = !braking && p.follow_ki > 0 && std::abs(rel) < .20f &&
-                          std::abs(rel) > .0035f;
-        integral = trim && integral * rel > 0 ? std::clamp(integral, -cap, cap) : 0.f;
-        const float base = prop + deriv + ff;
-        const float raw = base + integral;
-        if (trim && (std::abs(raw) < limit || raw * rel <= 0))
-            integral = std::clamp(integral + p.follow_ki * rel * dt / nominal, -cap, cap);
-        return -direction * std::clamp(base + integral, -limit, limit);
+        return -direction * std::clamp(prop + deriv + ff + integral, -limit, limit);
     }
 };
 }  // namespace Chassis

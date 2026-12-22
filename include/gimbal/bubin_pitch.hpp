@@ -186,6 +186,18 @@ struct Target {
     float deg = 0.f, rate = 0.f;
     bool suspended = false;
     float weight = 1.f;
+    float integral_deg_s = 0.f;
+    float last_request = 0.f;
+
+    // 穿过摇杆死区仍记住上次方向。只有反打才进入制动，末端回弹不切断纠偏。
+    bool brake_on_reversal(float request, float encoder_rate, float imu_rate) {
+        if (request == 0.f) return false;
+        const float sign = std::copysign(1.f, request);
+        if (request * last_request < 0.f &&
+            std::min(sign * encoder_rate, sign * imu_rate) < -5.f) return true;
+        last_request = request;
+        return false;
+    }
 
     void update(float request, float dt, float gap, float lo, float hi) {
         suspended = gap > (suspended ? 1.5f : 3.f);

@@ -22,7 +22,7 @@ done
 printf '%s\n' "${sources[@]}" | xargs -P "${JOBS:-4}" -I@ "${CXX:-g++}" "${flags[@]}" -c @ -o "$out/@.o"
 "${CXX:-g++}" "${flags[@]}" src/main.cc "${objects[@]}" -o "$out/bubin_link_only"
 echo 'bubin linked (not executed)'
-for t in yaw_cascade bubin_yaw yaw_sweep yaw_fine yaw_local wheel_bench bubin_safety; do
+for t in yaw_cascade yaw_simple bubin_yaw yaw_sweep yaw_fine yaw_local wheel_bench bubin_safety; do
     "${CXX:-g++}" "${flags[@]}" "tests/${t}_test.cc" -o "$out/$t"
     "$out/$t"
     echo "$t passed"
@@ -43,13 +43,14 @@ with open('build/cascade_checks/feedback_test.csv', encoding='utf-8', newline=''
 assert len(rows) == 7 and all(len(row) == len(fields) for row in rows)
 assert len(fields)==len(set(fields))
 lock = dict(zip(fields,rows[-1]))
-assert float(lock['lock_yaw_trip_deg_s'])==600 and float(lock['lock_yaw_velocity_deg_s'])>600
+assert float(lock['lock_yaw_trip_deg_s'])==550 and 550 < float(lock['lock_yaw_velocity_deg_s']) < 600
 assert abs(float(lock['lock_yaw_world_deg_s'])+340.803)<.01 and float(lock['lock_count'])==1
 step = dict(zip(fields, rows[3]))
 assert float(step['yc_goal_deg']) == -179 and float(step['yaw_error_deg']) == 2
 assert float(step['yc_active']) == 1 and float(step['yaw_tff_nm']) > 0
 assert float(step['yaw_tau_limit']) == 10 and float(step['yaw_max_torque_nm']) == 10
-assert abs(float(step['yc_rate_error_deg_s']) - 1.75) < .001
+assert abs(float(step['yc_rate_error_deg_s']) - 9.002) < .001
+assert float(step['yc_simple']) == 1 and float(step['yaw_accel_deg_s2']) == 5000
 assert float(step['yaw_rel_trip_deg_s']) == float(step['yaw_rel_base_deg_s']) == 550
 assert float(step['yaw_over_ms']) == 0
 assert all(float(step[k]) == 0 for k in ('yc_osc_center_deg','yc_osc_ff_deg_s','yc_rel_limited','yc_osc_amp','yc_osc_period'))
@@ -57,7 +58,8 @@ assert float(dict(zip(fields, rows[5]))['yaw_rel_trip_deg_s']) == 420
 assert float(step['yaw_release_brake']) == 0 and float(step['follow_w_mps']) == 0
 assert float(step['yc_output_limit_nm'])==10 and float(step['yc_torque_scale'])==1
 assert float(step['yc_follow_scale'])==1 and float(step['yc_reverse_brake'])==0
-for prefix, expected in [('yaw_angle', [4.5,.2,.1]), ('yaw_rate', [1.5,.6,.004]), ('follow', [1.2,.0004,25])]:
+assert float(step['head_imu_ki']) == 10 and float(step['pitch_i_deg_s']) == 0
+for prefix, expected in [('yaw_angle', [4.5,.2,.2]), ('yaw_rate', [1.5,.6,.008]), ('follow', [1.2,.0004,25])]:
     assert [float(step[prefix+'_k'+term]) for term in 'pid'] == expected
 print('Cascade CSV header, units and values passed')
 PY

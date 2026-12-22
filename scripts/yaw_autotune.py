@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """NUC-local, supervised auto-tuning for the normal ID7 cascade.
 
 The running bubin process stays in the normal cascade mode.  This helper only
@@ -207,22 +207,33 @@ def motion_score(rows: list[dict[str, float]]) -> float:
             0.25 * rms(torque) + 4.0 * limited + 0.15 * p2p(error))
 
 
+def in_trial(row, phase):
+    if not row.get("yc_active"):
+        return False
+    if phase == 0:
+        return row.get("s2") == 1 and row.get("yc_phase") in (0, 5)
+    return row.get("s2") == 3 and row.get("yc_phase") == phase
+
+
 def collect_window(client: ScopeClient, seconds: float, settle: float,
                    phase: int, initial_lock: float) -> list[dict[str, float]]:
     client.wait(lambda: bool(client.latest()), 3.0, "遥测")
-    time.sleep(settle)
     start = client.row_count()
-    deadline = time.monotonic() + seconds
+    deadline = time.monotonic() + settle + seconds
     while time.monotonic() < deadline:
         row = client.latest()
-        if finite(row.get("lock_count")) != initial_lock or finite(row.get("fault")) > 0.5:
+        if (finite(row.get("lock_count")) != initial_lock or row.get("fault") or
+                row.get("rearm_blocked")):
             raise TuneError("车端已锁定或故障，停止整定")
-        if phase >= 0 and finite(row.get("yc_phase")) != phase:
-            raise TuneError(f"控制阶段变化为 {int(finite(row.get('yc_phase')))}")
+        if not in_trial(row, phase):
+            raise TuneError("串级控制阶段或 S2 档位已改变")
         time.sleep(.02)
     rows = client.rows_since(start)
-    if phase >= 0:
-        rows = [row for row in rows if finite(row.get("yc_phase")) == phase]
+    if rows:
+        cutoff = rows[0]["t"] + settle
+        rows = [r for r in rows if r["t"] >= cutoff and in_trial(r, phase)]
+    if len(rows) < (40 if phase == 0 else 80):
+        raise TuneError("有效遥测样本不足")
     return rows
 
 
@@ -259,8 +270,7 @@ def run(args: argparse.Namespace) -> int:
         print("已连接普通串级版本。S1 中位、摇杆居中，S2 上位并等待 yc_ready=1。", flush=True)
         client.wait(lambda: (lambda row: finite(row.get("yc_ready")) > .5 and
                              finite(row.get("s2")) == 1 and
-                             finite(row.get("ch0")) == 0 and finite(row.get("ch1")) == 0 and
-                             finite(row.get("ch2")) == 0 and finite(row.get("ch3")) == 0)(client.latest()),
+                             all(abs(finite(row.get(f"ch{i}"))) <= 35 for i in range(4)))(client.latest()),
                     args.ready_timeout, "静止就绪")
 
         kp0, kd0 = original["yaw_rate_kp"], original["yaw_rate_kd"]
@@ -289,8 +299,12 @@ def run(args: argparse.Namespace) -> int:
         latest = client.latest()
         stamp = finite(latest.get("t"), 0.0)
         client.command(f"YOSC {args.amplitude:.6g} {args.period:.6g} {stamp:.6f}", "OK YOSC", 3.0)
+        client.wait(lambda: client.latest().get("yc_phase") == 1, 1.0, "车端暂存往复")
+        time.sleep(.11)
+        if client.latest().get("yc_phase") != 1:
+            raise TuneError("往复已取消或提前确认")
         print("往复目标已暂存。确认场地和急停后，只把 S2 从上位拨到中位。", flush=True)
-        client.wait(lambda: finite(client.latest().get("yc_phase")) == 6, 15.0, "小角度往复开始")
+        client.wait(lambda: in_trial(client.latest(), 6), 10.0, "小角度往复开始")
 
         angle0, angled0 = original["yaw_angle_kp"], original["yaw_angle_kd"]
         motion_candidates = []
