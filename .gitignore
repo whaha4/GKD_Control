@@ -10,3 +10,13 @@ cmake-build-debug
 .venv
 scripts/*.png
 log/*.txt
+
+# NUC local outputs
+__pycache__/
+*.py[cod]
+*.csv
+*.log
+/log/
+/.pitch-backups/
+/.pitch-source-version
+/3rdparty/src-serial/imgui.ini

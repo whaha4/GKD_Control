@@ -21,7 +21,7 @@ constexpr double top = -67.3;
 constexpr double head_at_top = 142.2;
 // 仅用于离线对比原机械行程，控制器不读取这些数值。
 constexpr double reference_zero = 209.7;
-constexpr double reference_travel = 20.;
+
 constexpr double low = Config::Bubin::neck_min_deg;
 constexpr double kd = 1.5;
 
@@ -258,8 +258,7 @@ struct Rig {
             angle=std::max({angle,std::abs(tick_lo),std::abs(tick_hi)});
             relative=std::max({relative,std::abs(offset+tick_lo),std::abs(offset+tick_hi)});
             return g.armed && g.mode=='B' && g.neck_state==State::Hold &&
-                   tick_lo>=imu_pitch_min_deg && tick_hi<=imu_pitch_max_deg &&
-                   relative<=reference_travel;
+                   tick_lo>=imu_pitch_min_deg && tick_hi<=imu_pitch_max_deg;
         };
         phase="manual_prep";
         bool ok=true;
@@ -333,8 +332,7 @@ struct Rig {
         double at12=-1,at18=-1;
         for (int j=0; j<300 && g.armed; ++j) {
             tick(S2_MIDDLE,660.f);
-            if (tick_hi>imu_pitch_max_deg || tick_lo<imu_pitch_min_deg ||
-                reference_zero+top-head_at_top+tick_hi>reference_travel) return false;
+            if (tick_hi>imu_pitch_max_deg || tick_lo<imu_pitch_min_deg) return false;
             if (at12<0 && pitch()>=12.) at12=g.now_s;
             if (at18<0 && pitch()>=18.) at18=g.now_s;
         }
@@ -360,18 +358,23 @@ struct Rig {
                     L.name,dir,ki,bias,error,peak,pitch());
         return g.armed && dir*g.pitch_target.deg>13.99f && peak<=imu_pitch_max_deg;
     }
-    bool encoder_limit(float stuck_pitch_deg) {
+    bool stuck_imu(float stuck_pitch_deg) {
         // At upper preload with a centered stick, both IMU angles report a fixed value.
         start_hold();
-        double peak=0;
+        double peak=0.;
         for (int j=0; j<1400 && g.armed; ++j) {
             tick(S2_MIDDLE,0,stuck_pitch_deg);
-            const double relative=reference_zero+n-h;
-            peak=std::max(peak,std::abs(relative));
-            if (g.pitch_target.deg!=0.f || !std::isfinite(relative)) return false;
+            if (g.pitch_target.deg!=0.f || !std::isfinite(pitch())) return false;
+            // Stop at the first true excursion. Motion beyond a physical stop is not modelled.
+            peak=std::max({peak,std::abs(tick_lo),std::abs(tick_hi)});
+            if (tick_lo<Config::Bubin::imu_pitch_min_deg || tick_hi>Config::Bubin::imu_pitch_max_deg) {
+                std::printf("%s stuck=%+.1f FAIL true_peak=%.3f t=%.3f armed=%d\n",
+                            L.name, stuck_pitch_deg, peak, g.now_s, int(g.armed));
+                return false;
+            }
         }
-        std::printf("%s stuck=%+.1f encoder_peak=%.3f armed=%d\n", L.name,stuck_pitch_deg,peak,int(g.armed));
-        return g.armed && peak > 18. && peak <= reference_travel;
+        std::printf("%s stuck=%+.1f true_peak=%.3f armed=%d\n", L.name,stuck_pitch_deg,peak,int(g.armed));
+        return true;
     }
     // Stress the remaining-travel calculation in the model only. These are not presets.
     bool high_request() {
@@ -473,7 +476,7 @@ int main(int argc,char **argv) {
         if(!stress.high_request())ok=false;
         for(float reading : {-2.f,2.f,-10.f,10.f}) {
             Rig fault(l,nullptr);
-            if (!fault.encoder_limit(reading)) ok=false;
+            if (!fault.stuck_imu(reading)) ok=false;
         }
     }
     if(file) std::fclose(file);

@@ -150,7 +150,7 @@ def report(marks):
     levels = [p for k, p in marks if k == "5"]
     offsets = [p.head_minus_neck_deg for p in levels]
     span = max(offsets)-min(offsets)
-    lines.append(f"encoder_rel_zero_deg 候选 {zero:.3f}°（相对原 {OLD_ZERO}° 变化 {zero-OLD_ZERO:+.3f}°）"
+    lines.append(f"水平零差（仅供测量） {zero:.3f}°（相对原 {OLD_ZERO}° 变化 {zero-OLD_ZERO:+.3f}°）"
                  f"  水平点 {len(levels)} 次，极差 {span:.3f}°")
     if len(levels) == 1:
         lines.append("仅一次水平测量，建议在不同颈高复测 5。")
@@ -165,7 +165,7 @@ def report(marks):
         if lo < 0 < hi:
             lines.append(f"相对跨度 {hi-lo:.3f}°，两侧较短行程 {min(-lo,hi):.3f}°（未扣制动余量）")
             if min(-lo,hi) < 20:
-                lines.append("注意：本次较短行程不足 20°，不能据此确认原 ±20° 相对限位安全。")
+                lines.append("注意：本次较短行程不足 20°，IMU ±20° 不能保证头颈机械行程安全。")
         else:
             lines.append("警告：水平点不在头部上下端之间或方向异常，请复核 3、4、5。")
     return "\n".join(lines)

@@ -27,7 +27,8 @@ struct Rig {
     G g{Config::gimbal_config};
     float neck, head, torque = 2.5f, neck_speed = 0.f, head_speed = 0.f;
 
-    explicit Rig(float start) : neck(start), head(start + Config::Bubin::encoder_rel_zero_deg) {
+    // Nominal mounting offset for the simulated joint only.
+    explicit Rig(float start) : neck(start), head(start + 209.7f) {
         g.robot_set = std::make_shared<Robot::Robot_set>();
         g.armed = true;
         g.sample.has_quat = g.sample.has_gyro = true;
@@ -251,9 +252,9 @@ int main(int argc, char** argv) {
             assert(std::abs(g.pitch_target.rate)<=230.001f);
             assert(std::abs(g.head_tau_est_nm)<=5.001f && std::abs(g.head_tff_log)<=5.001f);
             r.follow_head();
-            assert(std::abs(center-r.head)<=encoder_rel_limit_deg-encoder_rel_margin_deg+.001f);
+            assert(std::abs(center-r.head)<=imu_pitch_max_deg+.001f);
         }
-        assert(std::abs(g.pitch_target.deg-dir*(encoder_rel_limit_deg-encoder_rel_margin_deg))<.01f);
+        assert(std::abs(g.pitch_target.deg-dir*(imu_pitch_max_deg))<.01f);
         // At a world limit the motor may only stop or recover inwards,
         // even with the stick still held outwards.
         r.step(S2_MIDDLE,dir*(imu_pitch_max_deg+.1f),dir*660.f);
@@ -338,10 +339,11 @@ int main(int argc, char** argv) {
             float measured = -3.6f - (r.head - initial_head);
             r.step(S2_MIDDLE, measured, i >= 250 && i < 450 ? 660 : 0,-r.head_speed);
             r.follow_head();
-            assert(std::abs(measured) <= imu_pitch_max_deg);
+            // Ideal tracking can cross by a fraction of a millidegree in one integration step.
+            assert(std::abs(measured) <= imu_pitch_max_deg+.001f);
             if (i == 249) assert(std::abs(measured) < .05f);
         }
-        const float reachable = encoder_rel_limit_deg - encoder_rel_margin_deg - 3.6f;
+        const float reachable = imu_pitch_max_deg;
         assert(std::abs(r.g.pitch_target.deg - reachable) < .01f);
         assert(std::abs(-3.6f - (r.head - initial_head) - reachable) < .05f);
         r.step(S2_MIDDLE, imu_pitch_max_deg+.4f, 660);
@@ -527,9 +529,9 @@ int main(int argc, char** argv) {
         r.step(S2_MIDDLE,0);
         assert(g.neck_plan_deg_s > 0.f && !g.head_mit_vel_rad_s);
         r.neck_speed = 12.f;
-        r.head = r.neck + encoder_rel_zero_deg + encoder_rel_limit_deg + .1f;
+        r.head += 21.f;  // Head offset alone must not pause the approach.
         r.step(S2_MIDDLE,0);
-        assert(g.level_paused && g.head_mit_vel_rad_s<=0.f && !g.neck_mit_vel_rad_s);
+        assert(!g.level_paused && g.head_mit_vel_rad_s>0.f && g.neck_mit_vel_rad_s>0.f);
     }
     {
         // 实测或指令任一先到最后 1° 都要减速，标称顶位处不再给 MIT 速度。
@@ -766,7 +768,7 @@ int main(int argc, char** argv) {
         assert(g.pitch_target.integral_deg_s>0.f);
         switch (scenario) {
         case 0: r.step(S2_MIDDLE,-2.f,0,0,3.2f); break;
-        case 1: r.head -= encoder_rel_limit_deg; r.step(S2_MIDDLE,-2.f); break;
+        case 1: r.head = head_enc_soft_min_deg - .1f; r.step(S2_MIDDLE,-2.f); break;
         case 2: r.step(S2_MIDDLE,imu_pitch_max_deg+.1f); break;
         case 3: r.step(S2_DOWN,-2.f); break;
         case 4: g.pitch_target_delta_pending=1.f; r.step(S2_MIDDLE,-2.f); break;
@@ -780,7 +782,7 @@ int main(int argc, char** argv) {
         r.contact();
         constexpr float room = 1.5f;
         const float angle = use_encoder ? 0.f : dir * (imu_pitch_max_deg-room);
-        if (use_encoder) r.head -= dir*(encoder_rel_limit_deg-encoder_rel_margin_deg-room);
+        if (use_encoder) r.head = dir>0 ? head_enc_soft_min_deg+room : head_enc_soft_max_deg-room;
         r.g.pitch_target.deg = angle;
         r.step(S2_MIDDLE, angle, dir*660.f);
         assert(std::abs(dir*r.g.pitch_target.rate - head_jog_speed_deg_s)<.01f);
@@ -834,19 +836,19 @@ int main(int argc, char** argv) {
         assert(g.neck_mit_vel_rad_s >= 0.f && g.neck_tff_log >= 0.f);
     }
     {
-        // 真实启动低头约 34.7°。只允许平滑回正，即使 IMU 误报水平也不能低头更深。
+        // 启动时依赖 IMU 回平。头轴偏置本身不触发暂停。
         Rig r(-96.53f);
         auto& g = r.g;
         g.homing = true;
         g.homing_step = G::HomingStep::Raise;
         r.head = 147.90f;
         r.step(S2_MIDDLE,0.f);
-        assert(g.armed && g.neck_cmd_deg == r.neck && g.level_paused);
+        assert(g.armed && !g.level_paused);
         assert(g.head_mit_vel_rad_s <= 0.f && g.head_tff_log <= 0.f);
         r.step(S2_MIDDLE,-34.39f);
         assert(g.head_mit_vel_rad_s < 0.f && -g.head_mit_vel_rad_s*dt/rad < .26f);
         assert(g.head_tff_log <= 0.f);
-        r.head = r.neck + encoder_rel_zero_deg + 19.f;
+        r.head -= 15.f;
         r.step(S2_MIDDLE,-19.f);
         assert(g.head_plan_deg_s < 0.f && g.head_plan_deg_s >= -50.001f);
     }
@@ -881,38 +883,25 @@ int main(int argc, char** argv) {
         assert(g.pitch_target.deg == held);
     }
     for (float sign : {-1.f,1.f}) {
-        // 已有一拍向外纠偏；编码器到界后必须立即撤掉主动向外指令。
+        // The same IMU error must produce the same correction past the old relative boundary.
         Rig r(-67.3f);
         r.contact();
         auto& g = r.g;
-        const float center = r.neck + encoder_rel_zero_deg;
         r.step(S2_MIDDLE,-sign * 2.f);
-        assert(sign * g.head_mit_vel_rad_s < 0.f);
-        r.head = center - sign * (encoder_rel_limit_deg + .1f);
+        const float first = g.head_mit_vel_rad_s;
+        r.head -= sign * 21.f;
         r.step(S2_MIDDLE,-sign * 2.f);
         assert(g.armed && g.neck_state == Neck::Hold && g.neck_tff_log > 0.f);
+        assert(sign * first < 0.f && sign * g.head_mit_vel_rad_s <= sign * first);
+        assert(sign * g.pitch_target.integral_deg_s > 0.f);
+        // The independent head encoder still forbids outward velocity and torque.
+        r.head = sign > 0 ? head_enc_soft_min_deg - .1f : head_enc_soft_max_deg + .1f;
+        r.step(S2_MIDDLE,-sign * 2.f);
         assert(sign * g.head_mit_vel_rad_s >= 0.f && sign * g.head_tff_log >= 0.f);
         r.step(S2_MIDDLE,sign * 2.f);
         assert(sign * g.head_mit_vel_rad_s > 0.f);
-        // IMU 和编码器要求相反时，两侧均不得主动向外驱动。
         r.step(S2_MIDDLE,-sign * (imu_pitch_max_deg+1.f));
         assert(g.head_mit_vel_rad_s == 0.f && g.head_tff_log == 0.f);
-        assert(g.head_plan_deg_s == 0.f);
-    }
-    for (float sign : {-1.f,1.f}) {
-        Rig r(-67.3f);
-        r.contact();
-        auto& g = r.g;
-        const float center = encoder_rel_zero_deg + r.neck;
-        // 回中状态下 IMU 持续偏低或偏高，编码器限位须单独起效。
-        for (int j=0;j<1800;++j) {
-            r.step(S2_MIDDLE,-sign * 2.f);
-            r.follow_head();
-            assert(g.armed && g.pitch_target.deg == 0.f);
-            assert(std::abs(center - r.head) <= encoder_rel_limit_deg - encoder_rel_margin_deg + .001f);
-        }
-        assert(sign * (center - r.head) > encoder_rel_limit_deg - 1.f);
-        assert(std::abs(g.head_mit_vel_rad_s) < .001f);
     }
     // Yaw homing follows neck contact. Exercise the actual gate without enabling any motor.
     for (float sign : {-1.f, 1.f}) {

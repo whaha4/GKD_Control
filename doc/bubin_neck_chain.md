@@ -24,7 +24,7 @@
 │                                              bubin_demo_tick(dt)                             │
 │  ┌──────────────────────────────────────────────────────────────────────────────────────┐    │
 │  │ ① 电机反馈保护(offline/status/力矩/速度/温度) ───────────────┐                        │    │
-│  │ ② 取 neck/head 实测角速度、相对角、IMU pitch、计算 stale/age  │                        │    │
+│  │ ② 取 neck/head 实测角速度、IMU pitch、计算 stale/age  │                        │    │
 │  │ ③ 头部(small pitch)有限幅/目标/输出                          │                        │    │
 │  │ ④ 计算 level_ok / still_level / settled ◀────────────────────┘                        │    │
 │  │ ⑤ NeckState 状态机: Free / Approach / Hold / Release                                  │    │
@@ -199,9 +199,8 @@ moving_up = key_active && dir>0 ; descending = key_active && dir<0
 desired_vel = key_active ? dir × (moving_up? neck_speed_300 : neck_down_speed_300) : 0
 
 前置门控（成立才允许动）：
-  ├─ level_ok：头已回平(±3°，raw+filter 都满足)、未 suspended、未碰相对角限位、非 stale
+  ├─ level_ok：头已回平(±3°，raw+filter 都满足)、未 suspended、非 stale
   ├─ !stale
-  ├─ !encoder_at_min && !encoder_at_max（相对角 ±20° 边界）
   ├─ !neck_recovering 或允许向内
   └─ key_active && !level_ok → desired_vel=0（level_paused，暂停等回平）
 
@@ -374,10 +373,7 @@ mit_command(内部)：
    ├─ neck_actual <= neck_low_trip_deg(-137°) 且 !neck_recovering → lock
    ├─ neck_actual >= neck_min → neck_recovering=false
    └─ 非有限 angle/vel/dt≤0 → lock
-④ 相对角：
-   encoder_relative = 209.7 + neck_actual - head_now
-   encoder_at_min = relative <= -20° ; encoder_at_max = relative >= +20°
-   → 进 level_ok 门控；Free 停 vel；Head 限幅用 19.5°
+④ 小 Pitch 按 IMU 世界角和头轴自身行程限位，不按头颈角度差暂停升降。
 ⑤ NeckGuard 超时：
    ├─ approach 状态持续 4s（neck_approach_timeout_s）→ lock
    └─ tracking && |cmd-actual|≥4° && |vel|<2°/s 持续 0.8s → lock
@@ -396,8 +392,7 @@ mit_command(内部)：
 ```text
 小 Pitch 侧产生：
   pitch_now（IMU 四元数世界pitch）、pitch_guard（互补滤波pitch）、pitch_rate_deg_s
-  head 实测编码器 → 算 encoder_relative
-  level_ok = !stale && !pitch_suspended && !encoder_at_min/max
+  level_ok = !stale && !pitch_suspended
              && |pitch_now| ≤ 3° && |pitch_guard| ≤ 3°
   still_level = level_ok && |pitch_rate| ≤ 5°/s
   settled = (mode=='A' && Hold) && still_level 持续 0.2s
@@ -416,4 +411,4 @@ mit_command(内部)：
 
 ---
 
-整体结构就是：**开关/归位 → NeckState 四状态 → Free/Approach 用规划器 + 前馈模型 → Hold/Release 用预紧 + 模型 → 统一 mit_command 限幅下发**，每个环节都被 `level_ok`（头回平）、相对角限位和独立保护看住；出错一律 `bubin_lock()` 全失能。
+整体结构就是：**开关/归位 → NeckState 四状态 → Free/Approach 用规划器 + 前馈模型 → Hold/Release 用预紧 + 模型 → 统一 mit_command 限幅下发**，每个环节都被 `level_ok`（头回平）和独立保护看住；出错一律 `bubin_lock()` 全失能。
