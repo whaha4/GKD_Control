@@ -193,8 +193,6 @@ namespace Chassis
             WheelBench bench;
             fp32 rel_rad = 0.0f;
             bool yaw_world_follow = false;
-            bool release_brake = false;
-            float follow_scale = 1.f;
             fp32 rotor_rad_s = 0, target_deg_s = 0;
             const float follow_dt = std::chrono::duration<float>(tic - previous).count();
             previous = tic;
@@ -209,8 +207,6 @@ namespace Chassis
                 yaw_world_follow = robot_set->bubin_yaw_world_control;
                 rotor_rad_s = robot_set->follow_rotor_rad_s;
                 target_deg_s = robot_set->yaw_target_rate_deg_s;
-                release_brake = robot_set->yaw_cascade.release.active() || robot_set->yaw_cascade.reverse_brake;
-                follow_scale = robot_set->yaw_cascade.follow_scale();
                 robot_set->bubin_chassis_ok = wheels_ok;
                 const auto now = WheelBench::Clock::now();
                 const auto ms = static_cast<uint64_t>(std::chrono::duration_cast<
@@ -297,8 +293,7 @@ namespace Chassis
             const fp32 follow_error = follow_angle.valid ? follow_angle.radians : heading;
             if (!bench.enabled && yaw_world_follow) {
                 w_follow = follow.step(tune, follow_error, rotor_rad_s, target_deg_s,
-                                       follow_dt, config.follow_dir, yaw_test,
-                                       release_brake ? follow_release_mps : 0.f) * follow_scale;
+                                       follow_dt, config.follow_dir, yaw_test);
             } else {
                 follow.reset();
             }
@@ -374,7 +369,7 @@ namespace Chassis
                 }
                 robot_set->bubin_follow_rel_deg = follow_error * (180.0f / static_cast<fp32>(M_PIf));
                 robot_set->bubin_follow_w_mps = w_follow;
-                robot_set->follow_ff_mps = follow.ff_mps * follow_scale;
+                robot_set->follow_ff_mps = follow.ff_mps;
             }
             const auto elapsed = std::chrono::steady_clock::now() - tic;
             const auto period = std::chrono::milliseconds(config.ControlTime);

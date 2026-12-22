@@ -6,15 +6,15 @@
 
 namespace Shoot {
 // bubin 拨弹 DM4310（速度模式）卡弹检测与短暂反转脱困。
-// 前进指令下速度长时间很低而力矩偏高，判定为卡弹：反向转一段“back_time”
+// 前进指令下力矩长时间高于阈值即判定为卡弹（不再看速度）：反向转一段“back_time”
 // 把挤住的弹丸退开，然后恢复前进。连续多次反转仍卡住则报故障，交给外部锁定。
 struct TriggerJam {
     enum class State : uint8_t { Feed = 0, Reverse = 1, Cooldown = 2 };
 
     struct Config {
-        float speed_threshold = 1.0f;   // rad/s：|反馈速度| 低于此值视为堵转
-        float torque_threshold = 3.0f;  // N·m：|反馈力矩| 高于此值视为受阻
-        float detect_time = 0.15f;      // s：堵转持续该时间才判定卡弹
+        float speed_threshold = 1.0f;   // rad/s：|反馈速度| 高于此值视为恢复正常转动（清零重试计数用）
+        float torque_threshold = 10.0f; // N·m：|反馈力矩| 高于此值视为受阻（判卡唯一条件）
+        float detect_time = 0.15f;      // s：受阻持续该时间才判定卡弹
         float back_speed = 4.0f;        // rad/s：反转脱困速度（方向与前进相反）
         float back_time = 0.15f;        // s：反转持续时间（约 back_speed*back_time 弧度）
         float cooldown_time = 0.10f;    // s：反转后恢复前进、暂不判卡的窗口
@@ -63,8 +63,7 @@ struct TriggerJam {
                 } else {
                     clear_timer = 0.0f;
                 }
-                const bool stalled = std::abs(velocity) < p.speed_threshold &&
-                                     std::abs(torque) > p.torque_threshold;
+                const bool stalled = std::abs(torque) > p.torque_threshold;
                 timer = stalled ? timer + dt : 0.0f;
                 if (timer >= p.detect_time) {
                     timer = 0.0f;

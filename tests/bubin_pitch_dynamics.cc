@@ -51,6 +51,7 @@ struct Rig {
     double impact_v=-1, drop=0;           // first upper-stop speed (deg/s), then largest retreat (deg)
     double stop=top;                      // shift only the physical stop, keep encoder offsets
     double drag_nm=0, drag_center=0;
+    double head_bias_nm=0;
     double tick_lo=0, tick_hi=0; // include excursions between feedback samples
     bool legacy=false;
     const char *phase="initial";
@@ -60,7 +61,7 @@ struct Rig {
         return L.gravity*(-.67-1.10*std::cos(n*rad)-2.25*std::sin(n*rad));
     }
     double hload() const {
-        return L.gravity*(-1.05+.26*std::cos(n*rad)-.42*std::sin(n*rad));
+        return L.gravity*(-1.05+.26*std::cos(n*rad)-.42*std::sin(n*rad)) + head_bias_nm;
     }
     explicit Rig(Load load, std::FILE *file) : L(load),trace(file) {
         g.robot_set = std::make_shared<Robot::Robot_set>();
@@ -320,6 +321,25 @@ struct Rig {
         phase="initial";
         return ok;
     }
+    // 同一机构、同一端点，对比关闭和启用积分。突然卸载后仍要留在世界角限位内。
+    bool hold_load(int dir, float ki, double& error, double bias=.40) {
+        using namespace Config::Bubin;
+        start_hold();
+        g.robot_set->bubin_tune.head_imu_ki=ki;
+        double peak=0.;
+        for (int j=0; j<1800 && g.armed; ++j) {
+            if (j==200) head_bias_nm=-dir*bias;
+            if (j==1400) {
+                error=std::abs(g.pitch_target.deg-pitch());
+                head_bias_nm=0.;
+            }
+            tick(S2_MIDDLE, dir*660.f);
+            peak=std::max({peak, std::abs(tick_lo), std::abs(tick_hi)});
+        }
+        std::printf("%s hold dir=%d Ki=%.1f bias=%.2f loaded_err=%.3f peak=%.3f end=%.3f\n",
+                    L.name,dir,ki,bias,error,peak,pitch());
+        return g.armed && dir*g.pitch_target.deg>13.99f && peak<=imu_pitch_max_deg;
+    }
     bool encoder_limit(float stuck_pitch_deg) {
         // At upper preload with a centered stick, both IMU angles report a fixed value.
         start_hold();
@@ -396,6 +416,17 @@ int main(int argc,char **argv) {
         t.neck_accel_deg_s2=450.f;
         t.neck_down_accel_deg_s2=400.f;
         if(!previous.test())ok=false;
+        for(int dir : {1,-1}) {
+            Rig p(l,nullptr), pi(l,nullptr);
+            p.L.raw_tau=pi.L.raw_tau=.008;
+            double before=0., after=0.;
+            if (!p.hold_load(dir,0.f,before) ||
+                !pi.hold_load(dir,Config::Bubin::head_imu_ki,after) ||
+                after>.25 || after>=before) ok=false;
+            // 保留 25–60 ms 的长延迟，检查大偏载、高 Ki 突然卸载的最坏行程。
+            Rig delayed(l,nullptr);
+            if (!delayed.hold_load(dir,30.f,after,.60)) ok=false;
+        }
         for(bool lagged : {false,true}) for(int dir : {1,-1})
             for(auto motion : {Rig::Move::Half,Rig::Move::Full,Rig::Move::Release,Rig::Move::Reverse}) {
                 // Typical manual trace (190427, ~8 ms raw lag) and the original

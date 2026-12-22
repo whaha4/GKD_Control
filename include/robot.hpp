@@ -127,6 +127,7 @@ namespace Robot
             float follow_max_iout = .04f;
 
             float head_imu_kp = 12.f;
+            float head_imu_ki = 10.f;
             float head_max_torque_nm = 5.0f;
             float head_jog_speed_deg_s = 230.0f;
 
@@ -156,7 +157,7 @@ namespace Robot
             float yaw_ki = 0.0f;
             float yaw_max_torque_nm = 10.f;
             float yaw_speed_deg_s = 200.0f;
-            float yaw_accel_deg_s2 = 350.0f;
+            float yaw_accel_deg_s2 = 5000.0f;
             float yaw_rel_kp = 12.0f;
             float yaw_rel_damp = 0.0f;
             float yaw_rel_limit_nm = 1.2f;
@@ -168,7 +169,7 @@ namespace Robot
             float friction_ready_ratio = 0.95f;
             float trigger_speed_rad_s = 10.0f;
             float trigger_jam_speed_rad_s = 1.0f;
-            float trigger_jam_torque_nm = 3.0f;
+            float trigger_jam_torque_nm = 10.0f;
             float trigger_jam_detect_s = 0.15f;
             float trigger_jam_back_speed_rad_s = 4.0f;
             float trigger_jam_back_time_s = 0.15f;

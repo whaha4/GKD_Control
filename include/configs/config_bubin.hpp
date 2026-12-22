@@ -59,11 +59,11 @@ namespace Config
         // ---- 颈部/头部/yaw（角度均为度）----
         inline constexpr float neck_min_deg = -134.0f;
         inline constexpr float neck_max_deg = -68.71f;
-        inline constexpr float imu_pitch_min_deg = -15.0f;
-        inline constexpr float imu_pitch_max_deg = 15.0f;
+        inline constexpr float imu_pitch_min_deg = -20.0f;
+        inline constexpr float imu_pitch_max_deg = 20.0f;
         inline constexpr float pitch_level_tol_deg = 3.0f;
         inline constexpr float pitch_settle_s = 0.20f;  // 持续回平后才卸预紧
-        inline constexpr float pitch_margin_deg = 1.0f; // 手动目标留出动态制动余量
+        inline constexpr float pitch_margin_deg = 0.0f; // 手动目标 ±20°，不扣固定余量
         inline constexpr float neck_approach_timeout_s = 4.0f;
         inline constexpr float neck_stall_timeout_s = 0.8f;
         static_assert(imu_pitch_min_deg + pitch_margin_deg < 0 &&
@@ -82,10 +82,12 @@ namespace Config
         inline constexpr float neck_down_speed_deg_s = 300.0f;
         inline constexpr float neck_down_accel_deg_s2 = 400.0f;
         inline constexpr float neck_damp_nm_s_per_rad = 0.0f; // 驱动器自身阻尼之外的软件阻尼
-        // 小 Pitch：世界角 P + 目标速度和实测颈速前馈，电机使用固定 Kd。
+        // 小 Pitch：手动世界角 PI + 目标速度和实测颈速前馈，电机使用固定 Kd。
         inline constexpr float head_jog_speed_deg_s = 230.f;
         inline constexpr float head_motor_kd = 1.05f;
         inline constexpr float head_imu_kp = 12.f;
+        inline constexpr float head_imu_ki = 10.f; // 1/s²，设为 0 关闭手动保持积分
+        inline constexpr float head_imu_i_max_deg_s = 36.f; // 固定 Kd 下约 0.66 N·m
         inline constexpr float head_filtered_speed_deg_s = 60.f;
         inline constexpr float head_response_s = .016f;
         inline constexpr float head_brake_deg_s2 = 5000.f; // 仅估算停车距离
@@ -133,18 +135,19 @@ namespace Config
         inline constexpr float neck_hold_trim_max_nm = 0.8f;     // Hold 位置修正上限（有界，不累积）
         inline constexpr float neck_default_gravity_nm = 2.45f;  // 没有有效基准时的保守重力力矩
 
-        inline constexpr float yaw_zero_deg = -93.16f;
+        inline constexpr float yaw_zero_deg = -17.781f;
         // can0 ID7 DM4310. B 模式世界角跟踪；松杆后立即停止推进世界目标。
         inline constexpr float yaw_speed_deg_s = 200.0f;
-        inline constexpr float yaw_accel_deg_s2 = 350.0f;
+        inline constexpr float yaw_accel_deg_s2 = 5000.0f;
+        inline constexpr float yaw_bench_accel_deg_s2 = 350.f; // 旧整定和单轮台架使用原斜坡
         inline constexpr float yaw_pos_kp = 20.0f;
         // B 模式世界角 PID → 世界角速度 PID → ID7 MIT 纯力矩。原世界角参数仅供旧整定模式。
         inline constexpr float yaw_angle_kp = 4.5f; // (deg/s) / deg
         inline constexpr float yaw_angle_ki = .2f; // (deg/s) / (deg·s)
-        inline constexpr float yaw_angle_kd = .1f; // (deg/s) / (deg/s)
+        inline constexpr float yaw_angle_kd = .2f; // (deg/s) / (deg/s)
         inline constexpr float yaw_rate_kp = 1.5f;  // Nm / (rad/s)
         inline constexpr float yaw_rate_ki = .6f;   // Nm / rad
-        inline constexpr float yaw_rate_kd = .004f; // Nm / (rad/s²)
+        inline constexpr float yaw_rate_kd = .008f; // Nm / (rad/s²)
         inline constexpr float yaw_rate_limit = 420.f; // B 模式世界角速度指令上限，deg/s
         inline constexpr float yaw_tau_limit = Hardware::DMProtocol::kDM4310.tmax; // 普通 B 模式串级限矩，N·m
         inline constexpr float yaw_ki = 0.0f;
@@ -154,7 +157,7 @@ namespace Config
         inline constexpr float yaw_rate_ff = 0.6f;
         // A 模式和归位。编码器环不积分，默认只使用电机内部的 MIT 阻尼。
         inline constexpr float yaw_home_speed_deg_s = 30.0f;
-        inline constexpr float yaw_home_tolerance_deg = 0.60f; // 仅判断 ID7 归零完成，不移动机械零点
+        inline constexpr float yaw_home_tolerance_deg = 1.00f; // 仅判断 ID7 归零完成，不移动机械零点
         inline constexpr float yaw_rel_kp = 12.0f;
         inline constexpr float yaw_rel_damp = 0.0f;
         inline constexpr float yaw_rel_limit_nm = 1.2f;
@@ -176,20 +179,13 @@ namespace Config
                       head_motor_kd > 0 &&
                       head_motor_kd * head_jog_speed_deg_s * M_PIf / 180.f < head_max_torque_nm);
         // ID7 编码器相对底盘。只提高普通串级 B 模式行驶时的阈值。
-        // The drive threshold is also the reference for the relative-speed
-        // budget. The cascade subtracts its measured margin before issuing a
-        // command, so it must remain above the desired 420 deg/s target.
         inline constexpr float yaw_vel_limit_deg_s = 420.f;
         inline constexpr float yaw_drive_vel_limit_deg_s = 550.f;
-        inline constexpr float yaw_release_trip_deg_s = 600.f;
         inline constexpr float yaw_rel_base(bool cascade_drive) {
             return cascade_drive ? yaw_drive_vel_limit_deg_s : yaw_vel_limit_deg_s;
         }
-        inline constexpr float follow_release_mps = .35f; // 只约束松杆后的底盘自转需求
         static_assert(yaw_vel_limit_deg_s < yaw_drive_vel_limit_deg_s &&
-                      yaw_drive_vel_limit_deg_s < yaw_release_trip_deg_s &&
-                      yaw_release_trip_deg_s < Hardware::DMProtocol::kDM4310.vmax * 57.29578f);
-        static_assert(follow_release_mps > 0 && follow_release_mps < follow_wheel_limit_mps);
+                      yaw_drive_vel_limit_deg_s < Hardware::DMProtocol::kDM4310.vmax * 57.29578f);
         inline constexpr int temp_limit_c = 80;
         inline constexpr float feedback_timeout_s = 0.15f;
         inline constexpr float imu_timeout_s = 0.20f;
@@ -218,9 +214,9 @@ namespace Config
         inline constexpr float trigger_guard_torque = 11.0f;
         inline constexpr float trigger_timeout_s = 0.10f;
         inline constexpr float trigger_enable_timeout_s = 0.50f;
-        // 拨弹卡弹检测与反转脱困：前进时速度长时间很低而力矩偏高，反转一小段再恢复。
-        inline constexpr float trigger_jam_speed_rad_s = 1.0f;      // |速度|低于此值视为堵转
-        inline constexpr float trigger_jam_torque_nm = 3.0f;        // |力矩|高于此值视为受阻
+        // 拨弹卡弹检测与反转脱困：前进时力矩长时间高于阈值即判定卡弹，反转一小段再恢复。
+        inline constexpr float trigger_jam_speed_rad_s = 1.0f;      // |速度|高于此值视为恢复正常转动（清零重试计数）
+        inline constexpr float trigger_jam_torque_nm = 10.0f;       // |力矩|高于此值视为受阻（判卡只看力矩）
         inline constexpr float trigger_jam_detect_s = 0.15f;        // 受阻持续多久判定卡弹
         inline constexpr float trigger_jam_back_speed_rad_s = 4.0f; // 脱困反转速度（rad/s）
         inline constexpr float trigger_jam_back_time_s = 0.15f;     // 脱困反转时长（s），约 0.6 rad

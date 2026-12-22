@@ -115,16 +115,15 @@ static void follow_position() {
     assert(reply == "OK YGO\n");
     m.requested -= 110ms;
     tick(S2_UP, yaw_zero_deg, 0);
-    tick(S2_MIDDLE, yaw_zero_deg, 1.75f);
+    tick(S2_MIDDLE, yaw_zero_deg, 2 * yaw_angle_kp + 2 * yaw_angle_ki * .005f);
     assert(m.torque>0);
     assert(rs.yaw_error_deg == 2 && rs.bubin_yaw_world_target_deg == -179);
     // Chassis motion changes the encoder while the IMU still reports 0.5° error.
     g.yaw_world_deg = -179.5f;
-    tick(S2_MIDDLE, yaw_zero_deg - .3f, .5f * yaw_angle_kp + .5f * yaw_angle_ki * .005f);
+    tick(S2_MIDDLE, yaw_zero_deg - .3f, .5f * yaw_angle_kp + 2.5f * yaw_angle_ki * .005f);
     tick(S2_UP, yaw_zero_deg - .3f, 0);
     assert(m.phase == Trial::cancelled && rs.yaw_error_deg == 0);
-    // Exercise the real GimbalT guard without a CAN device. Match the
-    // measured release and then inject a hard trip within the same window.
+    // A measured release is subject to the same direct trip in either direction.
     g.bubin_state = G::BubinState::Drive;
     g.yaw_rate_sensor.filtered = -340.803f * rad;
     g.yaw_motor.data_ = {(yaw_zero_deg-80.317f)*rad,-109.555f*rad,0};
@@ -132,23 +131,19 @@ static void follow_position() {
     assert(m.phase == Trial::manual);
     g.yaw_motor.data_.velocity = -(yaw_drive_vel_limit_deg_s-1.f)*rad;
     g.bubin_demo_tick(.005f);
-    assert(g.armed && m.drive_guard && !m.release.active());
+    assert(g.armed && m.drive_guard && m.rate == -25.f);
     g.yaw_motor.data_.velocity = -109.555f*rad;
     g.bubin_apply_controls(0,0,0,0,S1_MIDDLE,S2_MIDDLE,.005f);
     g.bubin_demo_tick(.005f);
-    assert(g.armed && m.release.active());
-    m.release.started -= 182ms;
-    g.yaw_motor.data_ = {(yaw_zero_deg-66.574f)*rad,222.047f*rad,0};
+    assert(g.armed && m.rate == 0 && m.output_limit == 10 && m.torque > 8);
+    g.yaw_motor.data_ = {(yaw_zero_deg-66.574f)*rad,549.f*rad,0};
     g.bubin_demo_tick(.005f);
-    assert(g.armed && m.release.closing && !m.release.over_ms);
-    g.yaw_motor.data_.velocity = (yaw_drive_vel_limit_deg_s+20.f)*rad;
+    assert(g.armed && m.drive_guard);
+    g.yaw_motor.data_.velocity = 551.f*rad;
     g.bubin_demo_tick(.005f);
-    assert(g.armed && m.release.over_since != Trial::Time{});
-    g.yaw_motor.data_.velocity = (yaw_release_trip_deg_s+1.f)*rad;
-    g.bubin_demo_tick(.005f);
-    assert(!g.armed && !rs.bubin_drive && !m.release.active() && rs.rearm_blocked);
-    assert(rs.lock_yaw_velocity_deg_s > 600 && rs.last_lock_reason.find("ID7") != std::string::npos);
-    assert(rs.lock_yaw_trip_deg_s==600 && std::abs(rs.lock_yaw_world_deg_s+340.803f)<.01f);
+    assert(!g.armed && !rs.bubin_drive && rs.rearm_blocked);
+    assert(rs.lock_yaw_velocity_deg_s > 550 && rs.last_lock_reason.find("ID7") != std::string::npos);
+    assert(rs.lock_yaw_trip_deg_s == 550 && std::abs(rs.lock_yaw_world_deg_s+340.803f)<.01f);
     g.bubin_write_csv();
 }
 
@@ -202,20 +197,18 @@ int main() {
     rs.wheel_bench.enabled = false;
     static_assert(Config::Bubin::yaw_rate_limit == 420.f);
     static_assert(Config::Bubin::yaw_rel_base(true)==550 && Config::Bubin::yaw_rel_base(false)==420);
-    static_assert(Config::Bubin::yaw_release_trip_deg_s==600);
-    for (float sign : {-1.f, 1.f}) {
-        Trial::ReleaseBrake guard;
-        assert(!guard.trip(sign*550,550,600));
-        assert(guard.trip(sign*551,550,600));
-        guard.started = now;
-        guard.turn = -sign;
-        guard.observe(now, -sign*60, sign*570, 550);
-        assert(!guard.trip(sign*570,550,600) && guard.trip(sign*600,550,600));
-        guard.observe(now+std::chrono::milliseconds(80), -sign*40, sign*570, 550);
-        assert(guard.trip(sign*570,550,600));
-    }
+    static_assert(Config::Bubin::yaw_accel_deg_s2 == 5000);
+    static_assert(Config::Bubin::yaw_bench_accel_deg_s2 == 350);
+    assert(rs.bubin_tune.yaw_accel_deg_s2 == Config::Bubin::yaw_accel_deg_s2);
     const auto &gains=rs.bubin_tune;
     using namespace Config::Bubin;
+    assert(gains.head_imu_ki == head_imu_ki);
+    IO::handle_command("SET head_imu_ki 0",rs,reply,now);
+    assert(reply.starts_with("OK SET") && gains.head_imu_ki == 0.f);
+    IO::handle_command("SET head_imu_ki 30",rs,reply,now);
+    assert(reply.starts_with("OK SET") && gains.head_imu_ki == 30.f);
+    IO::handle_command("SET head_imu_ki 30.1",rs,reply,now);
+    assert(reply.starts_with("ERR") && gains.head_imu_ki == 30.f);
     assert(gains.yaw_angle_kp==yaw_angle_kp && gains.yaw_angle_ki==yaw_angle_ki && gains.yaw_angle_kd==yaw_angle_kd);
     assert(gains.yaw_rate_kp==yaw_rate_kp && gains.yaw_rate_ki==yaw_rate_ki && gains.yaw_rate_kd==yaw_rate_kd);
     assert(gains.follow_kp==follow_kp && gains.follow_ki==follow_ki && gains.follow_kd==follow_kd);
@@ -286,7 +279,7 @@ int main() {
     ch = IO::build_channels_line();
     data = IO::build_data_line(rs,0,locks);
     assert(ch.find("yc_osc_period") != std::string::npos);
-    for (auto key : {"yc_osc_center_deg", "yc_osc_ff_deg_s", "yc_rel_limited", "yc_id7_diff_deg_s",
+    for (auto key : {"yc_simple","yc_osc_center_deg", "yc_osc_ff_deg_s", "yc_rel_limited", "yc_id7_diff_deg_s",
                      "yc_id7_diff_valid", "yc_id7_pred_deg_s", "yc_rel_budget_deg_s", "yc_torque_scale",
                      "yc_output_limit_nm", "yc_reverse_brake", "yc_follow_scale", "lock_yaw_trip_deg_s",
                      "lock_yaw_world_deg_s","lock_yaw_pred_deg_s","lock_yaw_diff_deg_s","lock_yaw_diff_valid"})

@@ -96,6 +96,8 @@ class CascadeAutoTune:
         self.initial_lock = finite(app.rows[-1].get("lock_count")) if app.rows else 0
         self.confirm_by = 0.0
         self.confirm_sent = False
+        self.waiting_since = None
+        self.can_confirm = False
         self.report_path = None
         missing = [key for key in REQUIRED if key not in app.wire.all_params]
         if missing:
@@ -145,8 +147,14 @@ class CascadeAutoTune:
         duration = self.static_seconds if self.phase == "static" else self.motion_seconds
         self.collect_t = time.monotonic() + self.settle + duration
 
-    def _rows(self):
-        return [row for row in self.app.rows if row.get("t", -1) >= self.start_t]
+    def _samples(self):
+        stationary = self.phase == "static"
+        phases, s2 = ((0, 5), 1) if stationary else ((6,), 3)
+        rows = [r for r in self.app.rows if r["t"] >= self.start_t + self.settle and
+                r.get("yc_active") and r.get("yc_phase") in phases and r.get("s2") == s2]
+        if len(rows) < (40 if stationary else 80):
+            raise RuntimeError("有效遥测样本不足")
+        return rows
 
     def _record(self, rows, score):
         candidate = dict(self.candidates[self.index])
@@ -158,8 +166,7 @@ class CascadeAutoTune:
         return candidate
 
     def _advance_static(self, now):
-        rows = [row for row in self._rows() if row.get("yc_phase") == 0]
-        usable = [row for row in rows if row.get("t", 0) >= self.start_t + self.settle]
+        usable = self._samples()
         score = static_score(usable)
         candidate = self._record(usable, score)
         self.app.log(f"静止 {self.index + 1}/{len(self.candidates)} 组  score={score:.4f}")
@@ -171,9 +178,6 @@ class CascadeAutoTune:
             self._apply_next()
             return
         self._send_params({"yaw_rate_kp": self.best["yaw_rate_kp"], "yaw_rate_kd": self.best["yaw_rate_kd"]})
-        # Reproduce the user's fast 30 deg / 0.5 s run.  The normal binary
-        # default is intentionally lower after a restart, so set the test
-        # motion limits explicitly and keep them if the run succeeds.
         self._send_params({"yaw_rate_limit": 420.0, "yaw_accel_deg_s2": 5000.0})
         self.best.update({"yaw_rate_limit": 420.0, "yaw_accel_deg_s2": 5000.0})
         self.phase = "confirm"
@@ -181,8 +185,7 @@ class CascadeAutoTune:
         self.confirm_by = now + 10
 
     def _advance_motion(self):
-        rows = [row for row in self._rows() if row.get("yc_phase") == 6]
-        usable = [row for row in rows if row.get("t", 0) >= self.start_t + self.settle]
+        usable = self._samples()
         score = motion_score(usable)
         candidate = self._record(usable, score)
         self.app.log(f"{('位置环' if self.phase == 'motion' else '跟随')} "
@@ -195,6 +198,8 @@ class CascadeAutoTune:
             self._apply_next()
             return
         if self.phase == "motion":
+            self._send_params({k: self.best[k] for k in ("yaw_angle_kp", "yaw_angle_kd")})
+            self.best_motion = float("inf")
             self._set_follow_candidates()
             self.phase = "follow"
             self._apply_next()
@@ -202,8 +207,10 @@ class CascadeAutoTune:
             self._finish()
 
     def _finish(self):
-        self.app.send("YHOLD")
+        if not self.app.send("YHOLD"):
+            raise RuntimeError("保持指令发送失败")
         self._send_params(self.best)
+        self.app.send("GET")
         report = {"started": time.strftime("%Y-%m-%d %H:%M:%S"),
                   "amplitude_deg": self.amplitude, "period_s": self.period,
                   "original": self.original, "best": self.best,
@@ -218,7 +225,7 @@ class CascadeAutoTune:
             self.report_path = None
         self.done = True
         self.phase = "done"
-        self.app.log("串级自动整定完成，最佳参数已写入当前进程" +
+        self.app.log("串级自动整定完成，已发送最佳参数，请核对读回值" +
                      (f"，结果 {path}" if self.report_path else ""))
 
     def stop(self, restore=True):
@@ -229,64 +236,75 @@ class CascadeAutoTune:
         if restore:
             try:
                 self._send_params(self.original)
+                self.app.send("GET")
             except RuntimeError:
-                pass
-        self.app.log("串级自动整定已停止" + ("，已恢复原参数" if restore else ""), True)
+                self.app.log("整定已停止，恢复参数发送失败，请重连核对", True)
+                return
+        self.app.log("串级自动整定已停止" + ("，已请求恢复原参数" if restore else ""), True)
+
+    def _confirm(self, now, live):
+        phase, s2 = live.get("yc_phase"), live.get("s2")
+        if now >= self.confirm_by:
+            raise RuntimeError("等待往复就绪或 S2 确认超时")
+        if self.confirm_sent and phase == 6 and s2 == 3:
+            self.phase = "motion"
+            self._set_motion_candidates()
+            self._apply_next()
+            return
+        if s2 != 1:
+            raise RuntimeError("往复确认前 S2 离开上位")
+        if self.confirm_sent and phase == 1:
+            if self.waiting_since is None:
+                self.waiting_since = live["t"]
+            if not self.can_confirm and live["t"] - self.waiting_since >= .1:
+                self.can_confirm = True
+                self.app.log("高速往复目标已暂存。确认安全后，只把 S2 从上位拨到中位")
+            return
+        if phase not in (0, 5) or self.waiting_since is not None:
+            raise RuntimeError("车端已取消往复")
+        if not self.confirm_sent and live.get("yc_ready"):
+            if not self.app.send(f"YOSC {self.amplitude:.7g} {self.period:.7g} {live['t']:.4f}"):
+                raise RuntimeError("往复请求发送失败")
+            self.confirm_sent = True
+            self.confirm_by = now + 10
 
     def tick(self, now):
         if self.done or self.stopped:
             return
-        if not self.app.sock or not self.app.rows:
+        try:
+            if not self.app.sock or not self.app.rows or now - self.app.last_rx > .5:
+                raise RuntimeError("遥测中断")
+            live = self.app.rows[-1]
+            if (not live.get("yc_active") or live.get("fault") or live.get("rearm_blocked") or
+                    finite(live.get("lock_count")) != self.initial_lock):
+                raise RuntimeError("串级控制退出或车端锁定")
+            if self.phase == "confirm":
+                self._confirm(now, live)
+            elif self.phase == "static":
+                # S2 上拨取消旧目标后，车端以阶段 5 保持，直到接收下一条指令。
+                if live.get("yc_phase") not in (0, 5) or live.get("s2") != 1:
+                    raise RuntimeError("静止保持已退出")
+                if now >= self.collect_t:
+                    self._advance_static(now)
+            else:
+                if live.get("yc_phase") != 6 or live.get("s2") != 3:
+                    raise RuntimeError("往复已退出")
+                if now >= self.collect_t:
+                    self._advance_motion()
+        except RuntimeError as exc:
             self.stop()
-            return
-        live = self.app.rows[-1]
-        if (live.get("fault") or live.get("rearm_blocked") or
-                finite(live.get("lock_count")) != self.initial_lock):
-            self.stop()
-            self.app.log("检测到车端保护或锁定，自动整定已停止", True)
-            return
-        if self.phase == "static":
-            if live.get("yc_phase") != 0 or live.get("s2") != 1:
-                self.stop()
-                return
-            if now >= self.collect_t:
-                if len([row for row in self._rows() if row.get("t", 0) >= self.start_t + self.settle]) < 40:
-                    self.stop()
-                    self.app.log("静止整定遥测样本不足，已停止", True)
-                    return
-                self._advance_static(now)
-            return
-        if self.phase == "confirm":
-            if not self.confirm_sent:
-                stamp = live.get("t", 0.0)
-                if not self.app.send(f"YOSC {self.amplitude:.7g} {self.period:.7g} {stamp:.4f}"):
-                    self.stop()
-                    return
-                self.confirm_sent = True
-                self.app.log("高速往复目标已暂存。确认安全后，只把 S2 从上位拨到中位")
-            if live.get("yc_phase") == 6:
-                self.phase = "motion"
-                self._set_motion_candidates()
-                self._apply_next()
-            elif now > self.confirm_by:
-                self.stop()
-                self.app.log("等待 S2 中位确认超时", True)
-            return
-        if self.phase in ("motion", "follow") and now >= self.collect_t:
-            if len([row for row in self._rows() if row.get("t", 0) >= self.start_t + self.settle]) < 80:
-                self.stop()
-                self.app.log("往复整定遥测样本不足，已停止", True)
-                return
-            self._advance_motion()
+            self.app.log(f"串级自动整定中止  {exc}", True)
 
     def status(self, live):
         if self.done:
-            return "完成 · 最佳参数已写入当前进程"
+            return "完成 · 请核对最佳参数读回值"
         if self.stopped:
-            return "已停止 · 原参数已恢复"
+            return "已停止 · 请核对车端参数"
         if self.phase == "static":
             return f"静止速度环 {self.index + 1}/{len(self.candidates)} 组 · S2 保持上位"
         if self.phase == "confirm":
-            return "高速往复已暂存 · 确认安全后只拨 S2 上位到中位"
+            if self.can_confirm:
+                return "高速往复已暂存 · 确认安全后只拨 S2 上位到中位"
+            return "等待车端确认往复 · S2 保持上位"
         title = "位置环" if self.phase == "motion" else "底盘跟随"
         return f"{title} {self.index + 1}/{len(self.candidates)} 组 · 30° / 0.5 s"

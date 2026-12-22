@@ -102,6 +102,7 @@ namespace IO
             {"trigger_jam_detect_s", offsetof(Robot::Robot_set::Bubin_tune, trigger_jam_detect_s), 0.02f, 1.0f},
             {"trigger_jam_back_speed_rad_s", offsetof(Robot::Robot_set::Bubin_tune, trigger_jam_back_speed_rad_s), 0.0f, 30.0f},
             {"trigger_jam_back_time_s", offsetof(Robot::Robot_set::Bubin_tune, trigger_jam_back_time_s), 0.0f, 1.0f},
+            {"head_imu_ki", offsetof(Robot::Robot_set::Bubin_tune, head_imu_ki), 0.0f, 30.0f},
         };
 
         constexpr const char *kChannels[] = {
@@ -162,7 +163,7 @@ namespace IO
             "yc_torque_scale", "yc_output_limit_nm", "yc_reverse_brake", "yc_follow_scale",
             "lock_yaw_trip_deg_s", "lock_yaw_world_deg_s", "lock_yaw_pred_deg_s",
             "lock_yaw_diff_deg_s", "lock_yaw_diff_valid",
-            "pitch_plan_deg_s", "head_mit_vel_deg_s", "pitch_target_deg",
+            "pitch_plan_deg_s", "head_mit_vel_deg_s", "yc_simple", "pitch_target_deg",
         };
 
         bool send_all(int fd, const std::string &data) {
@@ -383,9 +384,10 @@ namespace IO
                 add(t.yaw_rate_ki);
                 add(t.yaw_rate_limit);
                 add(t.yaw_tau_limit);
-                addi(c.release.active());
-                add(c.release.limit(Config::Bubin::yaw_rel_base(c.drive_guard), Config::Bubin::yaw_release_trip_deg_s));
-                addi(c.release.over_ms);
+                // Legacy channels remain in place for old scope clients.
+                addi(0); // yaw_release_brake
+                add(Config::Bubin::yaw_rel_base(c.drive_guard));
+                addi(0); // yaw_over_ms
                 add(c.osc_amp);
                 add(c.osc_period);
                 add(t.yaw_angle_ki);
@@ -397,15 +399,15 @@ namespace IO
                 add(Config::Bubin::yaw_rel_base(c.drive_guard));
                 add(c.osc_center);
                 add(c.osc_ff);
-                addi(c.rel_limited);
+                addi(0); // yc_rel_limited
                 add(c.rotor.diff);
                 addi(c.rotor.diff_valid);
-                add(c.rotor.predicted);
-                add(c.rel_budget);
-                add(c.torque_scale);
+                add(rs.yaw_velocity_deg_s); // yc_id7_pred_deg_s mirrors raw feedback
+                add(0); // yc_rel_budget_deg_s
+                add(1); // yc_torque_scale
                 add(c.output_limit);
-                addi(c.reverse_brake);
-                add(c.follow_scale());
+                addi(0); // yc_reverse_brake
+                add(1); // yc_follow_scale
                 add(rs.lock_yaw_trip_deg_s);
                 add(rs.lock_yaw_world_deg_s);
                 add(rs.lock_yaw_pred_deg_s);
@@ -413,6 +415,7 @@ namespace IO
                 addi(rs.lock_yaw_diff_valid);
                 add(rs.pitch_plan_deg_s);
                 add(rs.head_mit_vel_deg_s);
+                addi(1); // yc_simple
                 add(rs.pitch_target_deg);
             }
             if (event) {

@@ -17,25 +17,21 @@ int main() {
     C c;
     Tune p;
     C::Time t{1s};
-    C::RotorMotion motion;
-    motion.observe(t, 179, 90);
-    motion.observe(t, 0, 999); // same CAN packet
-    assert(!motion.diff_valid && motion.predicted == 90);
-    motion.observe(t+10ms, -179, 210);
-    assert(motion.diff_valid && std::abs(motion.diff-200)<.01f && motion.predicted==290);
-    motion.observe(t+20ms, 179, -160);
-    assert(std::abs(motion.diff+200)<.01f && motion.predicted==-240);
-    motion.observe(t+25ms, 178, -140);
-    assert(motion.predicted==-140);
-    motion.observe(t+50ms, 177, 0);
-    assert(!motion.diff_valid && motion.predicted==0);
-    for (float measured : {-307.676f,-281.652f,-260.7f,-284.2f,-285.f})
-        assert(c.release.trip(measured,260,300));
+    C::EncoderDifference motion;
+    motion.observe(t, 179);
+    motion.observe(t, 0); // same CAN packet
+    assert(!motion.diff_valid);
+    motion.observe(t+10ms, -179);
+    assert(motion.diff_valid && std::abs(motion.diff-200)<.01f);
+    motion.observe(t+20ms, 179);
+    assert(std::abs(motion.diff+200)<.01f);
+    motion.observe(t+50ms, 177);
+    assert(!motion.diff_valid);
     C::Input x{};
     auto step = [&] { t += 5ms; return c.step(p,t,x); };
     auto prepare = [&] {
         c.reset();
-        x = {179,0,0,.005f,true,false,true,true,0,0,260};
+        x = {179,0,0,.005f,true,false,true,true};
         for(int i=0;i<65;++i) assert(!step());
         assert(c.ready && c.goal == x.angle && !c.torque);
     };
@@ -77,13 +73,13 @@ int main() {
     assert(!step() && !c.rate);
     x.stick=0; assert(!step());
     x.stick=1;
-    for(int i=0;i<100;++i) assert(!step() && c.rate<=90 && c.error<=8.001);
+    for(int i=0;i<100;++i) assert(!step() && c.rate<=90 && c.error==0 && c.goal==x.angle);
     x.stick=0;
     assert(!step() && !c.rate && !c.integral && c.goal==x.angle);
     prepare(); x.gyro_rad_s=NAN; assert(step());
-    prepare(); x.rotor_deg_s=NAN; assert(step());
-    prepare(); x.chassis_deg_s=NAN; assert(step());
-    prepare(); x.trip_deg_s=0; assert(step());
+    prepare(); x.angle=NAN; assert(step());
+    prepare(); x.stick=NAN; assert(step());
+    prepare(); x.dt=0; assert(step());
     prepare(); t+=25ms; assert(step());
     for(float sign:{-1.f,1.f}) {
         p.yaw_rate_limit=360;
@@ -92,54 +88,13 @@ int main() {
         for(int i=0;i<230;++i) {
             x.angle=wrap(x.angle+c.rate*x.dt);
             x.gyro_rad_s=c.rate*rad;
-            x.chassis_deg_s=c.rate; // synthetic co-rotation, ID7 remains stationary
             assert(!step() && std::abs(c.rate)<=360 && std::abs(c.torque)<=p.yaw_tau_limit);
         }
         assert(c.stick_rate==sign*360 && c.rate==sign*360);
-        const C full = c;
-        const auto last = t;
-        const auto input = x;
-        Chassis::BubinFollow follow;
-        auto wheel = [&](float rel, float rotor) {
-            return follow.step(p,sign*rel*rad,sign*rotor*rad,c.rate,.002f,-1,false,
-                               c.release.active() ? .35f : 0.f);
-        };
-        assert(wheel(80,110)==sign*.85f && !c.release.active());
         x.stick=0;
         x.gyro_rad_s=sign*340.803f*rad;
-        assert(!step() && c.release.active() && c.goal==x.angle && c.rate==0);
-        assert(c.torque==-sign*2 && wheel(80,110)==sign*.35f && !follow.ff_mps);
-        auto b = c.release;
-        auto trip = [&](auto ms, float rel, float velocity) {
-            b.observe(t+ms,sign*rel,sign*velocity,260);
-            return b.trip(sign*velocity,260,300);
-        };
-        assert(!trip(0ms,80,109.555f) && b.limit(260,300)==260);
-        assert(!trip(5ms,80,260) && trip(10ms,80,260.1f));
-        assert(!trip(172ms,67.991f,-212.813f));
-        assert(!trip(182ms,66.574f,-222.047f) && b.limit(260,300)==300);
-        assert(!trip(262ms,50,-240) && !b.over_ms);
-        assert(!trip(265ms,50,-261));
-        assert(!trip(344ms,50,-280) && b.over_ms==79);
-        assert(trip(345ms,50,-280) && b.sustained());
-        assert(!trip(346ms,50,-260) && b.over_ms==0);
-        assert(trip(347ms,50,-300));    // immediate even during release
-        assert(trip(348ms,50,261));     // moving away
-        assert(trip(349ms,-50,261));    // crossed center
-        assert(trip(350ms,14,-261));    // close to center
-        assert(trip(351ms,180,-261));   // wrapped turn
-        assert(!trip(399ms,45,-275) && trip(400ms,45,-275));
-        assert(!trip(600ms,5,-30) && !b.active());
-        assert(trip(601ms,45,-261) && trip(602ms,45,NAN));
+        assert(!step() && c.goal==x.angle && c.rate==0 && c.torque==-sign*2);
         x.stick=sign;
-        assert(!step() && !c.release.active());
-        x.stick=0;
-        x.gyro_rad_s=sign*100*rad;
-        assert(!step() && !c.release.active());
-        c=full; t=last; x=input;
-        x.middle=false; x.up=true; x.stick=0;
-        assert(!step() && !c.release.active());
-        c=full; t=last; x=input;
         p.yaw_rate_limit=90;
         assert(!step() && std::abs(c.stick_rate)<=90 && std::abs(c.rate)<=90);
     }
@@ -153,12 +108,11 @@ int main() {
         x.up=false; x.middle=true; x.stick=sign;
         for (int j=1;j<=5;++j) {
             const float before=c.rate;
-            assert(!step() && std::abs(c.rate-before-sign*j*5)<.001f);
+            assert(!step() && std::abs(c.rate-before-sign*25)<.001f);
         }
         for (int j=0;j<150;++j) {
             x.angle=wrap(x.angle+c.rate*x.dt);
             x.gyro_rad_s=c.rate*rad;
-            x.chassis_deg_s=c.rate; // synthetic co-rotation, ID7 remains stationary
             assert(!step() && std::abs(c.rate)<=2000 && std::abs(c.torque)<=10);
         }
         assert(c.stick_rate==sign*2000 && std::abs(c.rate-sign*2000)<.001f);
@@ -186,55 +140,14 @@ int main() {
         x.angle=start; x.up=false; x.middle=true;
         assert(!step() && c.phase==C::oscillating && c.osc_center==start);
         assert(c.goal==start && !c.error && !c.rate && !c.torque && !c.osc_ff);
-        assert(c.follow_scale()==.5f);
         for(int j=0;j<300;++j) {
             const float prev=c.goal;
             assert(!step() && std::abs(wrap(c.goal-start))<=30.001f);
             assert(std::abs(wrap(c.goal-prev))<1.9f);
-            assert(std::abs(c.rate)<=230.001f);
+            assert(std::abs(c.rate)<=p.yaw_rate_limit);
         }
         c.disconnect();
         assert(!step() && !c.osc_ff && !c.rate && c.phase==C::cancelled && c.goal==start);
-        assert(c.follow_scale()==1);
-    }
-    for (float sign : {-1.f,1.f}) {
-        prepare();
-        x.up=false; x.middle=true; x.stick=sign;
-        for (int i=0;i<20;++i) assert(!step());
-        assert(c.rel_limited && c.rel_budget==200 && std::abs(c.rate-sign*c.rel_budget)<.5f);
-        x.gyro_rad_s=sign*210*rad; x.rotor_deg_s=sign*210;
-        x.chassis_deg_s=sign*170; // wheel slip alone cannot increase the allowance
-        assert(!step() && c.rel_budget<200 && std::abs(c.rate)<=c.rel_budget);
-        x.rotor_deg_s=sign*40;
-        assert(!step() && std::abs(c.rate)<220);
-        for (int i=0;i<60;++i) assert(!step());
-        assert(std::abs(c.rate-sign*360)<.001f);
-        x.chassis_deg_s=-sign*155;
-        assert(!step() && std::abs(c.rate)<=45 && c.rel_limited && c.reverse_brake);
-        x.stick=0;
-        assert(!step() && !c.rate && !c.rel_limited);
-        assert(!c.reverse_brake && !c.release.active() && c.brake_started==t);
-        prepare();
-        p.yaw_tau_limit=p.yaw_max_torque_nm=10;
-        x.up=false; x.middle=true; x.stick=sign;
-        for (int i=0;i<20;++i) assert(!step());
-        x.encoder_stamp=t;
-        x.rotor_deg_s=sign*118;
-        assert(!step());
-        x.encoder_stamp=t; x.rotor_deg_s=sign*190;
-        assert(!step() && c.torque_scale==0 && !c.torque && c.saturated);
-        x.gyro_rad_s=sign*330*rad;
-        assert(!step() && c.torque_scale==1 && c.torque*sign<0);
-        x.chassis_deg_s=sign*200;
-        x.stick=0;
-        assert(!step() && !c.rate && c.release.active() && c.torque==-sign*2);
-        for(int i=0;i<4;++i) assert(!step() && std::abs(c.torque)<=4);
-        x.stick=-sign;
-        assert(!step() && !c.release.active() && c.reverse_brake && c.output_limit==4);
-        assert(c.release.trip(-sign*261,260,300));
-        for(int i=0;i<36;++i) assert(!step());
-        assert(c.output_limit==10);
-        p.yaw_tau_limit=2; p.yaw_max_torque_nm=5;
     }
     p.yaw_rate_limit=90; p.yaw_accel_deg_s2=350;
     // 周期往复：确认流程、正弦目标、S2/接管/断连/保持停止。
@@ -337,11 +250,11 @@ int main() {
     x.gyro_rad_s = 10 * rad;
     assert(!step() && c.error == 0 && c.rate < 0 && c.torque < 0);
     p.yaw_angle_kd = 0;
-    // 速度环 D：实际角加速度的低通微分有独立限幅，目标阶跃无冲击。
+    // 速度环 D 使用实测角加速度的低通微分，目标阶跃无冲击。
     prepare();
     p.yaw_rate_kd = 1;
     x.gyro_rad_s = 5 * rad;
-    assert(!step() && c.gyro_accel > 1 && c.rate_d_nm == -.25f && c.torque < -.25f);
+    assert(!step() && c.gyro_accel > 1 && c.rate_d_nm == -c.gyro_accel && c.torque == -2.f);
     prepare();
     assert(c.request(C::Kind::relative, 30, t));
     confirm();
@@ -354,22 +267,22 @@ int main() {
     for (float sign : {-1.f, 1.f}) {
         Chassis::BubinFollow follow;
         Chassis::BubinFollow::EncoderAngle angle;
-        auto drive = [&](float degrees, float relative_speed, float target, bool release) {
+        auto drive = [&](float degrees, float relative_speed, float target) {
             assert(angle.observe(sign * degrees * rad));
             return sign * follow.step(p, angle.radians, sign * relative_speed * rad,
-                                      sign * target, .002f, -1, false, release ? .35f : 0.f);
+                                      sign * target, .002f, -1, false);
         };
         for (float deg : {179.19f,180.f,180.51f,181.96f,200.f,300.f,360.f,450.f,539.99f,540.58f})
-            assert(drive(deg, 140, 360, false)==.85f && sign*follow.ff_mps>0);
+            assert(drive(deg, 140, 360)==.85f && sign*follow.ff_mps>0);
         for (float deg : {541.77f,540.42f,539.43f,450.f,360.f,270.f,181.f,180.f,179.f})
-            assert(drive(deg, -100, 0, true)==.35f && follow.ff_mps==0 && !follow.integral);
+            assert(drive(deg, -100, 0)==.85f && follow.ff_mps==0 && !follow.integral);
         // A Hold resets PID state without reselecting the nearest revolution.
         follow.reset();
-        assert(drive(200, 0, 0, false)==.85f);
-        assert(drive(110, -60, -90, true)==.35f && !follow.ff_mps);
+        assert(drive(200, 0, 0)==.85f);
+        assert(drive(110, -60, -90)==.85f && !follow.ff_mps);
         follow.reset();
-        assert(drive(0, 0, 0, false)==0);
-        assert(drive(-10, -30, -60, false)<0 && sign*follow.ff_mps<0);
+        assert(drive(0, 0, 0)==0);
+        assert(drive(-10, -30, -60)<0 && sign*follow.ff_mps<0);
         // At 2 ms, the 20 ms rotor low-pass takes 1/11 of the new sample.
         assert(std::abs(follow.speed+sign*30*rad/11)<1e-5f);
         angle = {};
@@ -380,14 +293,14 @@ int main() {
     }
     for (float sign : {-1.f, 1.f}) {
         Chassis::BubinFollow follow;
-        auto wheel = [&](float rel, float rotor=0, float brake=0) {
-            return follow.step(p,rel,rotor,0,.002f,-1,false,brake);
+        auto wheel = [&](float rel, float rotor=0) {
+            return follow.step(p,rel,rotor,0,.002f,-1,false);
         };
         for(int j=0;j<1400;++j) wheel(sign*.1f);
         assert(follow.integral == sign*.04f);
         assert(wheel(0)==0 && !follow.integral);
         assert(wheel(sign*.1f)*sign>0 && follow.integral*sign>0);
-        wheel(sign*.1f,0,.35f);
+        wheel(-sign*.001f);
         assert(!follow.integral);
         assert(wheel(sign,sign)==sign*.85f && !follow.integral);
         prepare();
@@ -395,12 +308,11 @@ int main() {
         for (int j=0;j<250;++j) {
             x.angle=wrap(x.angle+c.rate*x.dt);
             x.gyro_rad_s=c.rate*rad;
-            x.chassis_deg_s=c.rate; // synthetic co-rotation, ID7 remains stationary
             assert(!step() && !c.angle_integral && std::abs(c.rate)<=360);
         }
         assert(std::abs(c.rate)==360);
         x.stick=0;
-        assert(!step() && c.release.active() && !c.angle_integral && !c.rate_d_nm && !c.rate && !c.angle_d);
+        assert(!step() && !c.angle_integral && !c.rate_d_nm && !c.rate && !c.angle_d);
         assert(c.torque==-sign*2);
         for(float turn : {2.f,30.f,90.f,170.f}) {
             prepare();
@@ -412,7 +324,7 @@ int main() {
                 w+=x.dt*(c.torque-.035f*w)/.062f;
                 x.angle=sensor.update(x.angle,w,x.dt);
                 x.gyro_rad_s=sensor.filtered;
-                assert(!step() && std::abs(c.rate_d_nm)<=.25f && std::abs(c.torque)<=2);
+                assert(!step() && std::isfinite(c.rate_d_nm) && std::abs(c.torque)<=2);
             }
             assert(c.phase==C::settled && std::abs(c.error)<.5f);
         }
