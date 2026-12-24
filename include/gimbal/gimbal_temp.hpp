@@ -139,8 +139,8 @@ namespace Gimbal
         [[noreturn]] void bubin_task_run();
         bool bubin_try_arm();
         Robot::Robot_set::Bubin_rc_snapshot bubin_read_rc() const;
-        void bubin_apply_controls(float ch1, int s1, int s2, float dt);
-        void bubin_homing_step(float dt);
+        void bubin_apply_controls(float ch1, int s1, int s2);
+        void bubin_homing_step();
         void bubin_pitch_tick(float dt, const Config::Bubin::PitchParams &params);
         void bubin_lock(const char *reason);
         void bubin_log(const char *fmt, ...);

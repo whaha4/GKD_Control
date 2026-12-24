@@ -199,6 +199,7 @@ namespace Chassis
                 yaw_world_follow = robot_set->bubin_yaw_world_control;
                 rotor_rad_s = robot_set->follow_rotor_rad_s;
                 robot_set->bubin_chassis_ok = wheels_ok;
+                for (int i = 0; i < 4; ++i) robot_set->bubin_chassis_meas[i] = measured[i];
                 const auto now = std::chrono::steady_clock::now();
                 const auto ms = static_cast<uint64_t>(std::chrono::duration_cast<
                     std::chrono::milliseconds>(now.time_since_epoch()).count());

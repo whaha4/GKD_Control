@@ -21,7 +21,7 @@ int main() {
             for (float dt : {.0006f, .0014f, .001f, .0025f}) {
                 const float step = tune.yaw_accel_deg_s2 * dt;
                 pid.control(tune, direction * 90.f, 0, dt, tune.yaw_rate_limit,
-                            tune.yaw_tau_limit, 0, 0, step);
+                            tune.yaw_tau_limit, 0, step);
                 expected += direction * step;
                 assert(std::abs(pid.rate - expected) < .0001f);
                 assert(pid.angle_integral == 0);
@@ -30,18 +30,15 @@ int main() {
 
         Cascade c;
         Tune p;
-        Cascade::Time now{1s};
-        Cascade::Input x{sign * 179, 0, 0, .001f, true, false, true, true};
+        float angle = sign * 179, gyro = 0, stick = 0;
+        bool up = true;
         auto tick = [&] {
-            now += 1ms;
-            c.step(p, now, x);
+            c.step(p, angle, gyro, stick, .001f, up);
             assert(std::abs(c.torque) <= c.output_limit);
         };
         tick();
-        assert(!c.ready);
-        x.up = false;
-        x.middle = true;
-        x.stick = sign;
+        up = false;
+        stick = sign;
         for (int i = 1; i <= 30; ++i) {
             tick();
             assert(std::abs(c.error-sign*.42f*i)<.001f);
@@ -54,19 +51,19 @@ int main() {
         }
         const float before=c.goal;
         const float before_rate=c.rate;
-        x.stick = -sign;
+        stick = -sign;
         tick();
         assert(std::abs(wrap(c.goal-before)+sign*.42f)<.001f && c.angle_integral*sign>0);
         assert(std::abs(c.rate-before_rate+sign*5)<.001f);
         const float target_on_release=c.goal;
-        x.stick = 0;
-        x.gyro_rad_s = sign * 340 * rad;
+        stick = 0;
+        gyro = sign * 340 * rad;
         tick();
-        assert(c.goal==target_on_release && c.phase==Cascade::holding && c.torque*sign<0);
+        assert(c.goal==target_on_release && c.torque*sign<0);
         assert(std::abs(c.rate-before_rate+sign*10)<.001f);
         assert(c.rate_d_nm*sign<0 && c.angle_integral*sign>0);
-        x.angle=wrap(target_on_release+sign*2);
-        x.gyro_rad_s=0;
+        angle=wrap(target_on_release+sign*2);
+        gyro=0;
         tick();
         assert(c.goal==target_on_release && std::abs(c.error+sign*2)<.001f);
         p.yaw_angle_ki = p.yaw_rate_ki = 0;
@@ -76,41 +73,11 @@ int main() {
         tick();
         assert(!c.torque && !c.output_limit);
         p.yaw_max_torque_nm = 10;
-        x.middle = false;
-        x.up = true;
+        up = true;
         tick();
-        assert(!c.ready && c.phase == Cascade::cancelled);
-        x.up=false; x.middle=true;
+        assert(c.goal == angle && !c.rate && !c.torque);
+        angle = wrap(angle + sign);
         tick();
-        assert(c.request(Cascade::Kind::relative, sign * 2));
-        const float target = c.goal;
-        x.angle = target;
-        for (int i = 0; i < 250; ++i) tick();
-        assert(c.phase == Cascade::settled);
-        x.angle = wrap(target - sign * 3);
-        tick();
-        assert(c.goal == target && c.error == sign * 3 && c.torque * sign > 0);
-
-        c.hold();
-        tick();
-        assert(c.command("YOSC 30 .5 1", now, 1) == "OK YOSC\n");
-        assert(c.goal == x.angle && c.osc_ff == 0 && !c.rate);
-        // Check the commanded sine and the actual torque equation. No plant model.
-        for (int i = 1; i <= 1000; ++i) {
-            const float prev = c.rate;
-            tick();
-            const double phase = 2 * std::numbers::pi * i / 500;
-            assert(std::abs(wrap(c.goal - x.angle) - 30 * std::sin(phase)) < .001);
-            assert(std::abs(c.osc_ff - 120 * std::numbers::pi * std::cos(phase)) < .001);
-            const float desired = std::clamp(c.osc_ff+c.error*p.yaw_angle_kp+c.angle_d,-420.f,420.f);
-            assert(std::abs(c.rate-std::clamp(desired,prev-5,prev+5))<.001f);
-            assert(std::abs(c.torque - std::clamp(p.yaw_rate_kp*c.rate_error*rad, -10.f, 10.f)) < .001f);
-        }
-        c.disconnect();
-        tick();
-        assert(c.phase == Cascade::cancelled && c.goal == x.angle && !c.rate);
-        x.angle = wrap(x.angle + sign);
-        tick();
-        assert(c.error == -sign && c.torque * sign < 0);
+        assert(c.error == -sign && c.torque*sign < 0);
     }
 }

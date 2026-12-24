@@ -85,6 +85,9 @@ namespace Robot
         bool bubin_friction_ok = false;   // 2 个摩擦轮反馈正常
         bool bubin_fault = false;
         std::string bubin_fault_reason;
+        // Pitch uses wheel motion and trigger torque for its stationary and firing filters.
+        float bubin_chassis_meas[4] = {};
+        float bubin_trigger_torque = 0.f;
         std::string last_lock_reason;
         bool bubin_yaw_world_control = false;
         float follow_rotor_rad_s = 0.f;

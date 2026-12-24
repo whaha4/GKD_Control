@@ -49,6 +49,7 @@ void feedback(Hardware::DMMotor &m, double deg, double vel, double torque) {
 }
 
 struct Rig {
+    Config::Bubin::PitchParams params{};
     G g{Config::gimbal_config};
     Load L;
     double n=low, h=head_at_top+low-top;  // degrees
@@ -87,8 +88,8 @@ struct Rig {
         g.pitch_filt_rad = (stuck_pitch_deg ? stuck_pitch_deg : pitch())*rad;
         g.pitch_rate_deg_s = stuck_pitch_deg ? 0. : (nv-hv)/rad;
         g.now_s += dt;
-        g.bubin_apply_controls(0,stick,0,0,S1_MIDDLE,sw,dt);
-        g.bubin_demo_tick(dt);
+        g.bubin_apply_controls(stick, S1_MIDDLE,sw);
+        g.bubin_pitch_tick(dt, params);
         assert(!g.neck_motor.registered() && !g.head_motor.registered() && !g.yaw_motor.registered());
         if (!g.armed) return;
         const double nref=g.neck_mit_vel_rad_s, href=g.head_mit_vel_rad_s;
@@ -358,7 +359,7 @@ struct Rig {
     bool hold_load(int dir, float ki, double& error, double bias=.40) {
         using namespace Config::Bubin;
         start_hold();
-        g.robot_set->bubin_tune.head_pos_ki=ki;
+        params.head_pos_ki=ki;
         double peak=0.;
         for (int j=0; j<1800 && g.armed; ++j) {
             if (j==200) head_bias_nm=-dir*bias;
@@ -421,7 +422,7 @@ struct Rig {
     }
     // 测试超过 GUI 范围的输入是否仍被限制到共用规划参数。
     bool high_request() {
-        auto& t = g.robot_set->bubin_tune;
+        auto& t = params;
         t.neck_speed_deg_s = 200.f;
         t.neck_accel_deg_s2 = 2500.f;
         for(int i=0; i<1200 && g.armed && g.neck_state!=State::Hold; ++i) tick(S2_MIDDLE);
@@ -481,7 +482,7 @@ int main(int argc,char **argv) {
         std::puts("reduced acceleration 60/450");
         Rig previous(l,nullptr);
         previous.reduced_accel=true;
-        auto& t=previous.g.robot_set->bubin_tune;
+        auto& t=previous.params;
         t.neck_speed_deg_s=60.f;
         t.neck_accel_deg_s2=450.f;
         if(!previous.test())ok=false;

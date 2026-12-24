@@ -546,6 +546,11 @@ namespace Shoot
                 trigger_deadline_set = false;
                 trigger_jam.reset();
             }
+            {
+                const float torque = dm_trigger.feedback().data.torque;
+                std::lock_guard lock(robot_set->bubin_mtx);
+                robot_set->bubin_trigger_torque = torque;
+            }
             const auto period = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                 std::chrono::duration<double>(dt));
             const auto elapsed = std::chrono::steady_clock::now() - tic;

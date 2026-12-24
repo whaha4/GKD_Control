@@ -76,7 +76,7 @@ int main() {
     assert(r.is_aiming && r.cv_fire && r.gimbalT_1_yaw_set == cmd.yaw_set &&
            r.gimbalT_1_pitch_set == cmd.pitch_set);
     assert(!r.bubin_fire && !r.bubin_drive && !r.bubin_armed);
-    assert(g.yaw_world_target_deg == 0 && g.pitch_target.deg == 0);
+    assert(g.yaw_cascade.goal == 0 && g.pitch_target.deg == 0);
     const auto good = g.receive_auto_aim;
     send_frame(cmd, 6);
     send_frame({0x37, 0, 0, false});

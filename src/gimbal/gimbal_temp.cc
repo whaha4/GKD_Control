@@ -1084,7 +1084,7 @@ namespace
         return robot_set->bubin_rc;
     }
 
-    void GimbalT::bubin_homing_step(float dt) {
+    void GimbalT::bubin_homing_step() {
         using namespace Config::Bubin;
         pitch_request_deg_s = 0.0f;
         yaw_world_control = false;
@@ -1124,13 +1124,13 @@ namespace
         }
     }
 
-    void GimbalT::bubin_apply_controls(float ch1, int s1, int s2, float dt) {
+    void GimbalT::bubin_apply_controls(float ch1, int s1, int s2) {
         using namespace Config::Bubin;
         if (!armed) {
             return;
         }
         if (homing) {
-            bubin_homing_step(dt);
+            bubin_homing_step();
             return;
         }
         // 每拍根据开关位置产生升降方向。归位由 homing_step 单独接管。
@@ -1653,7 +1653,7 @@ namespace
             return;
         }
         if (armed) {
-            bubin_apply_controls(rc.ch1, s1, s2, dt);
+            bubin_apply_controls(rc.ch1, s1, s2);
             if (!armed) {
                 return;
             }
