@@ -133,7 +133,9 @@ namespace Config
         inline constexpr float yaw_damp_nm_s_per_rad = 0.7f;
         inline constexpr float yaw_rate_ff = 0.6f;
         // A 模式和归位。编码器环不积分，默认只使用电机内部的 MIT 阻尼。
-        inline constexpr float yaw_home_speed_deg_s = 30.0f;
+        inline constexpr float yaw_home_speed_deg_s = 120.0f;
+        inline constexpr float yaw_home_limit_nm = 5.0f; // 仅归零时的 MIT 前馈力矩上限
+        inline constexpr float yaw_rel_speed_deg_s = 30.0f; // A 模式及归零前保持
         inline constexpr float yaw_home_tolerance_deg = 1.00f; // 仅判断 ID7 归零完成，不移动机械零点
         inline constexpr float yaw_rel_kp = 12.0f;
         inline constexpr float yaw_rel_damp = 0.0f;

@@ -1265,23 +1265,26 @@ namespace
                 pitch_target_delta_pending += c.head_pitch_delta;
                 c.head_pitch_delta = 0;
             } else {
-                const float step = yaw_home_speed_deg_s * dt;
+                const float speed = zeroing ? yaw_home_speed_deg_s : yaw_rel_speed_deg_s;
+                const float step = speed * dt;
                 if (!homing) yaw_target_deg = 0;
                 else if (zeroing)
                     yaw_target_deg = UserLib::Ramp::advance(yaw_target_deg, 0.f, step);
                 yaw_cmd_deg = UserLib::Ramp::advance(yaw_cmd_deg, yaw_target_deg, step);
-                const float limit = std::min({tune.yaw_rel_limit_nm, tune.yaw_max_torque_nm, tune.yaw_tau_limit});
+                const float limit = std::min({zeroing ? yaw_home_limit_nm : tune.yaw_rel_limit_nm,
+                                              tune.yaw_max_torque_nm, tune.yaw_tau_limit});
                 if (zeroing) {
                     // 归零用多圈相对角 PD，零速阻尼由 ID7 的 MIT Kd 提供。
                     c.clear_pid();
                     c.output_limit = limit;
-                    const float pd = yaw_loop.step(tune, false, yaw_cmd_deg, rel, fb.data.velocity, dt);
-                    c.error = yaw_loop.error_deg;
+                    c.error = yaw_cmd_deg - rel;
+                    const float pd = tune.yaw_rel_kp * (c.error * BubinYaw::rad)
+                                     - tune.yaw_rel_damp * fb.data.velocity;
                     c.torque = std::clamp(pd, -limit, limit);
                     c.saturated = std::abs(pd) >= limit;
                 } else {
                     c.control(tune, yaw_cmd_deg - rel, fb.data.velocity, dt,
-                              std::min(yaw_home_speed_deg_s, tune.yaw_rate_limit), limit);
+                              std::min(yaw_rel_speed_deg_s, tune.yaw_rate_limit), limit);
                 }
             }
             yaw_loop.rate = c.rate;
@@ -1693,8 +1696,11 @@ namespace
                 yaw_loop.reset();
             }
             if (!homing) yaw_target_deg = 0;
-            yaw_cmd_deg = UserLib::Ramp::advance(yaw_cmd_deg, yaw_target_deg,
-                                                yaw_home_speed_deg_s * std::min(dt, 0.010f));
+            const bool zeroing = homing && homing_step == HomingStep::YawZero;
+            const float speed = zeroing ? yaw_home_speed_deg_s : yaw_rel_speed_deg_s;
+            yaw_cmd_deg = UserLib::Ramp::advance(yaw_cmd_deg, yaw_target_deg, speed * std::min(dt, 0.010f));
+            // 旧台架控制器内部还会限矩，仅覆盖这一拍的本地参数副本。
+            if (zeroing) tune.yaw_rel_limit_nm = std::min(yaw_home_limit_nm, tune.yaw_tau_limit);
         }
         const float yaw_tff = yaw_loop.step(tune, world,
             world ? yaw_world_target_deg : yaw_cmd_deg,
