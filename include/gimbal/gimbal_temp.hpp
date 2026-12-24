@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <fstream>
 #include <memory>
@@ -68,9 +69,9 @@ namespace Gimbal
         std::optional<float> previous_pitch_rad;  // 仅检查相邻读数跳变
         float pitch_rate_deg_s = 0.f;
         float fire_quiet_s = 0.f; // 发射期间和结束后 2s 保留降速与角速度滤波
-        float pitch_rate_hist[9] = {}; // 发射窗口用 45ms 滑动平均滤掉 ~22Hz 振动
-        int pitch_rate_hist_n = 0;
-        int pitch_rate_hist_i = 0;
+        std::array<float, 9> pitch_rate_hist{}; // 发射窗口用 45ms 滑动平均滤掉 ~22Hz 振动
+        bool pitch_rate_hist_ready = false;
+        std::size_t pitch_rate_hist_i = 0;
         float fire_gyro_bias_deg_s = 0.f; // 发射窗口内陀螺慢零偏估计（°/s）
         float fire_enc_pos_rad = 0.f;     // 顶部编码器位置（用于慢速角速度估计，速度反馈太量化）
         float fire_enc_rate_deg_s = 0.f;  // 编码器位置差分低通后的角速度（°/s）
@@ -138,9 +139,10 @@ namespace Gimbal
         void bubin_yaw_tick(float dt, const Robot::Robot_set::Bubin_rc_snapshot &rc);
         bool bubin_try_arm();
         Robot::Robot_set::Bubin_rc_snapshot bubin_read_rc() const;
-        void bubin_apply_controls(float ch0, float ch1, int s1, int s2, float dt);
+        void bubin_apply_controls(float ch0, float ch1, int s1, int s2, float dt,
+                                  const Robot::Robot_set::Bubin_tune &tune);
         void bubin_homing_step(float dt);
-        void bubin_demo_tick(float dt);
+        void bubin_pitch_tick(float dt, const Robot::Robot_set::Bubin_tune &tune);
         void bubin_lock(const char *reason, float trip_yaw_deg_s = NAN, float trip_limit = 0);
         void bubin_log(const char *fmt, ...);
         void bubin_show();
@@ -154,7 +156,6 @@ namespace Gimbal
         void bubin_update_pitch_rate(float dt);
         float bubin_yaw_rel_deg() const;
         float bubin_neck_deg() const;
-        float bubin_head_deg() const;
         bool bubin_imu_pitch_deg(float &pitch_deg) const;
 #else
         uint32_t init_stop_times = 0;

@@ -85,8 +85,8 @@ struct Rig {
         g.sample.pitch = (stuck_pitch_deg ? stuck_pitch_deg : raw)*rad;
         g.pitch_rate_deg_s = stuck_pitch_deg ? 0. : (nv-hv)/rad;
         g.now_s += dt;
-        g.bubin_apply_controls(0, stick, S1_MIDDLE, sw, dt);
-        g.bubin_demo_tick(dt);
+        g.bubin_apply_controls(0, stick, S1_MIDDLE, sw, dt, g.robot_set->bubin_tune);
+        g.bubin_pitch_tick(dt, g.robot_set->bubin_tune);
         assert(!g.neck_motor.registered() && !g.head_motor.registered() && !g.yaw_motor.registered());
         if (!g.armed) return;
         const double nref=g.neck_mit_vel_rad_s, href=g.head_mit_vel_rad_s;

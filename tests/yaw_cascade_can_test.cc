@@ -239,12 +239,13 @@ static void follow_position() {
         rc.valid = true;
         rc.rx_ms = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
         g.now_s += .005;
-        g.bubin_apply_controls(0, 0, rc.s1, s2, .005f);
+        g.bubin_apply_controls(0, 0, rc.s1, s2, .005f, rs.bubin_tune);
         g.bubin_yaw_tick(.001f,rc);
-        g.bubin_demo_tick(.005f);
+        g.bubin_pitch_tick(.005f, rs.bubin_tune);
         assert(g.armed && m.active);
         g.bubin_publish_shared();
         g.bubin_publish_telemetry();
+        assert(rs.bubin_rc_ok && rs.bubin_rc_s1 == rc.s1 && rs.bubin_rc_s2 == rc.s2);
         g.bubin_write_csv();
         assert(!rs.bubin_shoot.trigger);
         assert(rs.bubin_drive && rs.bubin_shoot_allowed);
@@ -290,7 +291,7 @@ static void follow_position() {
     g.yaw_motor.data_.torque = 9.6f;
     g.yaw_motor.motor_measure_.tmos = 85;
     g.bubin_yaw_tick(.001f,rc);
-    g.bubin_demo_tick(.005f);
+    g.bubin_pitch_tick(.005f, rs.bubin_tune);
     assert(g.armed && !rs.rearm_blocked && m.phase==Trial::holding);
     assert(std::abs(m.rate + 20.f) < .001f);
     assert(std::abs(Gimbal::BubinYaw::wrap(m.goal-start)+2.1f)<.001f);
@@ -344,7 +345,7 @@ static void follow_position() {
         rs.wheel_bench.enabled = !sweep;
         g.yaw_target_deg = g.yaw_cmd_deg = .75f;
         g.bubin_homing_step(.005f);
-        g.bubin_demo_tick(.005f);
+        g.bubin_pitch_tick(.005f, rs.bubin_tune);
         assert(std::abs(g.yaw_target_deg - .15f) < .00001f);
         assert(std::abs(g.yaw_cmd_deg - .15f) < .00001f);
         assert(g.yaw_loop.tff == -5.f && rs.bubin_tune.yaw_rel_limit_nm == 1.2f);
