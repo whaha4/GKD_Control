@@ -1190,12 +1190,14 @@ namespace
                 c.step(yaw_params, yaw_world_deg, yaw_rate_sensor.filtered,
                        yaw_ch0_sign * bubin_axis(rc.ch0), dt, rc.s2 == S2_UP);
             } else {
-                const float step = yaw_home_speed_deg_s * dt;
+                const float speed = zeroing ? yaw_home_speed_deg_s : yaw_rel_speed_deg_s;
+                const float step = speed * dt;
                 if (!homing) yaw_target_deg = 0;
                 else if (zeroing)
                     yaw_target_deg = UserLib::Ramp::advance(yaw_target_deg, 0.f, step);
                 yaw_cmd_deg = UserLib::Ramp::advance(yaw_cmd_deg, yaw_target_deg, step);
-                const float limit = std::min({yaw_rel_limit_nm, yaw_max_torque_nm, yaw_tau_limit});
+                const float limit = std::min({zeroing ? yaw_home_limit_nm : yaw_rel_limit_nm,
+                                              yaw_max_torque_nm, yaw_tau_limit});
                 if (zeroing) {
                     // 归零用多圈相对角 PD，零速阻尼由 ID7 的 MIT Kd 提供。
                     c.clear_pid();
@@ -1206,7 +1208,7 @@ namespace
                     c.saturated = std::abs(pd) >= limit;
                 } else {
                     c.control(yaw_params, yaw_cmd_deg - rel, fb.data.velocity, dt,
-                              std::min(yaw_home_speed_deg_s, yaw_rate_limit), limit);
+                              std::min(yaw_rel_speed_deg_s, yaw_rate_limit), limit);
                 }
             }
             robot_set->gimbalT_1_yaw_reletive = fb.data.position - yaw_zero_deg * kBubinDeg2Rad;

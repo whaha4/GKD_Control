@@ -184,27 +184,27 @@ static void follow_position() {
     };
     for (int j=1;j<=5;++j) {
         g.bubin_yaw_tick(.001f,rc);
-        assert(std::abs(g.yaw_cmd_deg-(12-.03f*j))<.0001f);
+        assert(std::abs(g.yaw_cmd_deg-(12-.12f*j))<.0001f);
         assert(!m.active && !m.rate_deriv_valid && !m.integral && !m.rate);
-        assert(std::abs(m.torque + .03f*j*rad*12.f)<.00001f);
+        assert(std::abs(m.torque + .12f*j*rad*12.f)<.00001f);
         expect_yaw_frame(1.5f, m.torque);
     }
     // A short final step must land on zero, even after a late or early tick.
     for (float dir : {-1.f, 1.f}) {
-        g.yaw_target_deg = g.yaw_cmd_deg = dir * .075f;
+        g.yaw_target_deg = g.yaw_cmd_deg = dir * .300f;
         g.bubin_yaw_tick(.0005f, rc);
-        assert(std::abs(g.yaw_cmd_deg - dir * .060f) < .00001f);
+        assert(std::abs(g.yaw_cmd_deg - dir * .240f) < .00001f);
         g.bubin_yaw_tick(.0015f, rc);
-        assert(std::abs(g.yaw_cmd_deg - dir * .015f) < .00001f);
+        assert(std::abs(g.yaw_cmd_deg - dir * .060f) < .00001f);
         g.bubin_yaw_tick(.001f, rc);
         assert(g.yaw_cmd_deg == 0 && g.yaw_target_deg == 0);
     }
     for (float dir : {-1.f, 1.f}) {
-        g.yaw_motor.data_.position=(yaw_zero_deg+dir*7.25f)*rad;
+        g.yaw_motor.data_.position=(yaw_zero_deg+dir*25.f)*rad;
         g.yaw_motor.data_.velocity=-dir*60.f*rad;
         g.bubin_yaw_tick(.001f,rc);
-        assert(m.saturated && m.torque == -dir*1.2f);
-        expect_yaw_frame(1.5f, -dir*1.2f);
+        assert(m.saturated && m.output_limit == 5.f && m.torque == -dir*5.f);
+        expect_yaw_frame(1.5f, -dir*5.f);
     }
     g.yaw_motor.data_.position=yaw_zero_deg*rad;
     g.bubin_homing_step();

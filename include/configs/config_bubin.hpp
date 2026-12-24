@@ -118,7 +118,9 @@ namespace Config
         inline constexpr float yaw_tau_limit = Hardware::DMProtocol::kDM4310.tmax; // 普通 B 模式串级限矩，N·m
         inline constexpr float yaw_max_torque_nm = Hardware::DMProtocol::kDM4310.tmax;
         // 归零使用多圈相对角 PD 和 MIT 阻尼，A 模式使用相对角串级。
-        inline constexpr float yaw_home_speed_deg_s = 30.0f;
+        inline constexpr float yaw_home_speed_deg_s = 120.0f;
+        inline constexpr float yaw_home_limit_nm = 5.0f; // 仅归零时的 MIT 前馈力矩上限
+        inline constexpr float yaw_rel_speed_deg_s = 30.0f; // A 模式及归零前保持
         inline constexpr float yaw_home_tolerance_deg = 1.00f; // 仅判断 ID7 归零完成，不移动机械零点
         inline constexpr float yaw_rel_kp = 12.0f;
         inline constexpr float yaw_rel_damp = 0.0f;
