@@ -79,6 +79,7 @@ namespace Robot
         /** CONFIG_BUBIN 新步兵整机共享状态 **/
         using Bubin_rc_snapshot = BubinSafety::RcSnapshot;
         Bubin_rc_snapshot bubin_rc{};
+        float bubin_pending_yaw_rad = 0.f;  // 接收线程累加，普通 Yaw 环取走并清零，均持有 bubin_mtx
         std::mutex bubin_mtx;
         bool bubin_armed = false;
         bool bubin_homing = false;

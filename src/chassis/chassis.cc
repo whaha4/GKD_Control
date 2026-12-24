@@ -164,18 +164,14 @@ namespace Chassis
     std::array<fp32, 4> bubin_mix(const ChassisConfig &config, const Robot::Robot_set::Bubin_rc_snapshot &rc,
                                  const Robot::Robot_set::Bubin_tune &tune, fp32 rel, fp32 &w_follow) {
         using namespace Config::Bubin;
-        auto axis = [](int value) -> fp32 {
-            const fp32 mag = std::clamp((std::abs(value) - rc_deadband) / (660.0f - rc_deadband), 0.0f, 1.0f);
-            return std::copysign(mag, static_cast<fp32>(value));
-        };
-        const fp32 x0 = tune.chassis_max_wheel_mps * axis(rc.ch3);
-        const fp32 y0 = tune.chassis_max_wheel_mps * config.lateral_sign * axis(rc.ch2);
+        const fp32 x0 = tune.chassis_max_wheel_mps * rc_axis(rc.ch3);
+        const fp32 y0 = tune.chassis_max_wheel_mps * config.lateral_sign * rc_axis(rc.ch2);
         const fp32 c = std::cos(rel), s = std::sin(rel);
         const fp32 x = c * x0 - s * y0;
         const fp32 y = s * x0 + c * y0;
 
         const fp32 omega = static_cast<fp32>(M_PIf / 180.0f) * yaw_ch0_sign *
-                           axis(rc.ch0) * config.turn_rate_deg_s;
+                           rc_axis(rc.ch0) * config.turn_rate_deg_s;
         const fp32 w_turn = std::clamp(omega / config.yaw_rate_per_mps, -turn_mps, turn_mps);
         w_follow = 0.f;
         if (std::abs(rel) * (180.f / M_PIf) >= tune.follow_deadband_deg) {
