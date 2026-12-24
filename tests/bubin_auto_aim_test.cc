@@ -86,7 +86,7 @@ int main() {
     wait_for_rx(first);
     assert(r.is_aiming && r.cv_fire && r.gimbalT_1_yaw_set == cmd.yaw_set &&
            r.gimbalT_1_pitch_set == cmd.pitch_set);
-    assert(!r.bubin_fire && !r.bubin_drive && !r.bubin_armed);
+    assert(!r.bubin_shoot.trigger && !r.bubin_shoot.friction && !r.bubin_drive && !r.bubin_armed);
     assert(g.yaw_world_target_deg == 0 && g.pitch_target.deg == 0);
     const auto good = g.receive_auto_aim;
     send_frame(cmd, 6);
@@ -111,6 +111,9 @@ int main() {
     input.s2 = S2_UP;
     rc.unpack(input);
     assert(!r.auto_aim_status);
+    input.mouse_r = 1;
+    rc.unpack(input);
+    assert(r.auto_aim_status && !r.bubin_shoot.friction);
     close(client);
     std::printf("PASS Bubin UDP 11451/11453, 14-byte frames, IMU, red=%d, RC, timeout, isolation\n",
                 int(reply.red));

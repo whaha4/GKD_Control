@@ -30,6 +30,34 @@ struct RcSnapshot {
     }
 };
 
+// 每帧在接收线程更新，避免两个控制周期之间的拨杆切换被吞掉。
+struct ShootSwitches {
+    bool friction = false;
+    bool trigger = false;
+    bool saw_s2_off = false;
+    bool saw_s1_middle = false;
+
+    void update(bool allowed, bool s2_up, bool s1_up, bool s1_middle) {
+        if (!allowed) {
+            *this = {};
+            return;
+        }
+        // 归位结束或故障复位后，不能沿用之前的 S2 上位。
+        if (!s2_up) saw_s2_off = true;
+        friction = saw_s2_off && s2_up;
+        // 每次启动摩擦轮后都要见到 S1 中位，双上位或 S1 先上不自动拨弹。
+        if (!friction) saw_s1_middle = false;
+        else if (s1_middle) saw_s1_middle = true;
+        trigger = friction && saw_s1_middle && s1_up;
+    }
+};
+
+inline bool friction_at_speed(float target, float ratio, float left, float right) {
+    return target > 0.f && ratio > 0.f && std::isfinite(target) &&
+           std::isfinite(left) && std::isfinite(right) &&
+           left >= target * ratio && -right >= target * ratio;
+}
+
 struct NeutralHold {
     enum State { idle, started, waiting, ready };
     uint64_t first_ms = 0, epoch = 0;

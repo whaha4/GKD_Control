@@ -28,11 +28,15 @@ namespace Robot
         const char *bench = std::getenv("GKD_WHEEL_TEST");
         robot_set->wheel_bench.enabled = bench && std::string(bench) == "1";
         const char *yaw_test = std::getenv("GKD_YAW_TEST");
-        if (yaw_test && *yaw_test) {
+        if (yaw_test && std::string(yaw_test) == "cascade") {
+            robot_set->cascade_test = true;
+            robot_set->wheel_bench.enabled = false;
+            LOG_INFO("GKD_YAW_TEST=cascade: S2 up holds, shooting inhibited\n");
+        } else if (yaw_test && *yaw_test) {
             robot_set->yaw_sweep.local = std::string(yaw_test) == "local";
             if (!robot_set->yaw_sweep.local && std::string(yaw_test) != "1" &&
                 std::string(yaw_test) != "follow" && std::string(yaw_test) != "fine") {
-                LOG_ERR("Invalid GKD_YAW_TEST, expected 1, follow, fine or local. Refusing startup.\n");
+                LOG_ERR("Invalid GKD_YAW_TEST, expected 1, follow, fine, local or cascade. Refusing startup.\n");
                 std::exit(EXIT_FAILURE);
             }
             robot_set->yaw_sweep.enabled = true;

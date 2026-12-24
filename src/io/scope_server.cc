@@ -154,6 +154,7 @@ namespace IO
             "lock_yaw_trip_deg_s", "lock_yaw_world_deg_s", "lock_yaw_pred_deg_s",
             "lock_yaw_diff_deg_s", "lock_yaw_diff_valid",
             "pitch_plan_deg_s", "head_mit_vel_deg_s", "yc_simple", "pitch_target_deg", "yc_continuous",
+            "s2_friction_mode", "friction_on",
         };
 
         bool send_all(int fd, const std::string &data) {
@@ -223,7 +224,7 @@ namespace IO
                 addi(rs.bubin_homing ? 1 : 0);
                 addi(rs.bubin_drive ? 1 : 0);
                 addi(rs.bubin_shoot_allowed ? 1 : 0);
-                addi(rs.bubin_fire ? 1 : 0);
+                addi(rs.bubin_shoot.trigger ? 1 : 0);
                 addi(static_cast<long>(rs.bubin_mode));
                 addi(rs.bubin_neck_state);
                 addi(rs.bubin_homing_step);
@@ -409,6 +410,8 @@ namespace IO
                 addi(1); // yc_simple
                 add(rs.pitch_target_deg);
                 addi(!rs.yaw_sweep.enabled && !rs.wheel_bench.enabled); // yc_continuous
+                addi(rs.bubin_normal_controls());
+                addi(rs.bubin_shoot.friction);
             }
             if (event) {
                 for (char &c : line) if (c == '\n' || c == '\r') c = ' ';
@@ -481,7 +484,7 @@ namespace IO
                     rs.bubin_fault = true;
                     rs.bubin_fault_reason = "GUI 急停";
                 }
-                rs.bubin_fire = false;
+                rs.bubin_shoot = {};
                 rs.bubin_shoot_allowed = false;
                 reply = "OK ESTOP\n";
                 return true;

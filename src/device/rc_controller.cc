@@ -50,7 +50,13 @@ namespace Device
             auto &rc = robot_set->bubin_rc;
             // 间隔已超时的首帧不能掩盖掉线，即使底盘线程刚好错过了超时点。
             const bool continuous = valid && rc.fresh(now_ms, Config::Bubin::rc_timeout_ms);
-            BubinSafety::drive_allowed(*robot_set, continuous, pkg.s2 != S2_UP);
+            const bool normal = robot_set->bubin_normal_controls();
+            BubinSafety::drive_allowed(*robot_set, continuous, normal || pkg.s2 != S2_UP);
+            const bool was_trigger = robot_set->bubin_shoot.trigger;
+            robot_set->bubin_shoot.update(normal && continuous && robot_set->bubin_shoot_allowed &&
+                                          !robot_set->bubin_fault,
+                                          pkg.s2 == S2_UP, pkg.s1 == S1_UP, pkg.s1 == S1_MIDDLE);
+            if (!was_trigger && robot_set->bubin_shoot.trigger) ++robot_set->bubin_trigger_epoch;
             rc.ch0 = pkg.ch0;
             rc.ch1 = pkg.ch1;
             rc.ch2 = pkg.ch2;
@@ -58,12 +64,12 @@ namespace Device
             rc.ch4 = pkg.ch4;
             rc.s1 = pkg.s1;
             rc.s2 = pkg.s2;
-            // S2 上保留给 Bubin 的保持/重新使能，右键沿用老步兵。
-            robot_set->auto_aim_status = valid && pkg.mouse_r && pkg.s2 != S2_UP;
+            robot_set->auto_aim_status = valid && pkg.mouse_r && (normal || pkg.s2 != S2_UP);
             if (!robot_set->auto_aim_status || !continuous) {
                 robot_set->is_aiming = false;
                 robot_set->cv_fire = false;
             }
+            // 首次使能与复位仍要求 S2 离开上位。
             rc.stamp(now_ms, valid, pkg.s2 != S2_UP, Config::Bubin::rc_deadband,
                      Config::Bubin::rc_timeout_ms);
         }

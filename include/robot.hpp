@@ -83,9 +83,10 @@ namespace Robot
         bool bubin_armed = false;
         bool bubin_homing = false;
         bool bubin_drive = false;         // 底盘允许输出
-        bool bubin_shoot_allowed = false; // 拨弹允许使能（武装且不在归位）
-        bool bubin_fire = false;          // S1 高位：摩擦轮+拨弹同时转
-        bool bubin_friction_ready = false; // 本次射击摩擦轮已达到目标速度，拨弹允许启动
+        bool bubin_shoot_allowed = false; // 整车允许接收发射机构指令
+        BubinSafety::ShootSwitches bubin_shoot{};
+        uint64_t bubin_trigger_epoch = 0; // 两次控制周期之间松开又拨上，也要重新检查转速
+        bool bubin_friction_ready = false; // 两侧摩擦轮当前均已达速
         bool bubin_chassis_ok = false;    // 4 个底盘轮反馈正常
         bool bubin_fault = false;
         std::string bubin_fault_reason;
@@ -94,6 +95,10 @@ namespace Robot
         int16_t bubin_chassis_cur[4] = {};
         Chassis::WheelBench wheel_bench{};
         Gimbal::BubinYaw::Sweep yaw_sweep{};
+        bool cascade_test = false; // 串级整定沿用 1 ms Yaw，S2 上位仍是保持档
+        bool bubin_normal_controls() const {
+            return !yaw_sweep.enabled && !wheel_bench.enabled && !cascade_test;
+        }
         Gimbal::BubinYaw::Cascade yaw_cascade{};
         int16_t wheel_feedback[4] = {}, wheel_rpm[4] = {};
         int wheel_temp[4] = {};

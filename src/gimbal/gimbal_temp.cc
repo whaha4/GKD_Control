@@ -789,7 +789,7 @@ namespace
                     break;
                 }
             }
-            firing = robot_set->bubin_fire || std::abs(robot_set->bubin_trigger_torque) > 0.5f;
+            firing = robot_set->bubin_shoot.trigger || std::abs(robot_set->bubin_trigger_torque) > 0.5f;
         } else {
             wheels_still = false;
         }
@@ -951,7 +951,7 @@ namespace
             robot_set->bubin_homing = false;
             robot_set->bubin_drive = false;
             robot_set->bubin_shoot_allowed = false;
-            robot_set->bubin_fire = false;
+            robot_set->bubin_shoot = {};
             robot_set->bubin_fault = false;
             robot_set->bubin_fault_reason.clear();
             robot_set->gimbalT_1_yaw_reletive = yaw_freeze_deg * kBubinDeg2Rad;
@@ -1102,7 +1102,10 @@ namespace
             return;
         }
         // 每拍根据开关位置产生升降方向。归位由 homing_step 单独接管。
-        const bool freeze = s1 == S1_UP || s2 == S2_UP;
+        // 普通驾驶时 S2 上与中位使用同一套云台控制，专用整定保留原保持档。
+        const bool normal = robot_set->bubin_normal_controls();
+        const bool hold_switch = !normal && s2 == S2_UP;
+        const bool freeze = s1 == S1_UP || hold_switch;
         const bool lower = !freeze && s2 == S2_DOWN;
         neck_key_dir = 0;
         if (neck_state == NeckState::Release && !lower) {
@@ -1127,7 +1130,7 @@ namespace
         }
         neck_frozen = freeze && neck_state == NeckState::Free;
         if (neck_state == NeckState::Free && !freeze) {
-            if (s2 == S2_MIDDLE) neck_key_dir = 1;
+            if (s2 == S2_MIDDLE || (normal && s2 == S2_UP)) neck_key_dir = 1;
             else if (lower && neck_cmd_deg > neck_min_deg + BubinPitch::bottom_margin_deg)
                 neck_key_dir = -1;
         }
@@ -1135,7 +1138,7 @@ namespace
         const bool is_mode_b_ready = (mode == 'B' && neck_state == NeckState::Hold);
         pitch_slow = s1 == S1_UP || fire_quiet_s > 0.f;
         // 手柄正方向抬头，写入目标时转换为电机负方向。
-        pitch_request_deg_s = is_mode_b_ready && s2 != S2_UP
+        pitch_request_deg_s = is_mode_b_ready && !hold_switch
             ? bubin_axis(ch1) * (pitch_slow ? std::min(head_filtered_speed_deg_s, tune.head_jog_speed_deg_s)
                                              : tune.head_jog_speed_deg_s) : 0.f;
 
@@ -1195,7 +1198,7 @@ namespace
                     still = still && std::abs(speed) < .035f;
                 c.step(tune, BubinYaw::Cascade::Clock::now(), {
                     yaw_world_deg, yaw_rate_sensor.filtered, tune.yaw_ch0_sign * bubin_axis(rc.ch0), dt,
-                    rc.s2 == S2_UP, rc.s2 == S2_MIDDLE, neutral, still});
+                    robot_set->cascade_test && rc.s2 == S2_UP, rc.s2 == S2_MIDDLE, neutral, still});
                 yaw_world_target_deg = c.goal;
                 if (c.phase == c.cancelled || c.phase == c.manual) pitch_target_delta_pending = 0;
                 pitch_target_delta_pending += c.head_pitch_delta;
@@ -1715,11 +1718,9 @@ namespace
     void GimbalT::bubin_publish_shared() {
         const auto rc = bubin_read_rc();
         const bool rc_ok = rc.fresh(bubin_steady_ms(), Config::Bubin::rc_timeout_ms);
-        const bool normal = !robot_set->yaw_sweep.enabled;
-        const bool drive = normal && rc_ok && rc.s2 != S2_UP &&
+        const bool normal = robot_set->bubin_normal_controls();
+        const bool drive = !robot_set->yaw_sweep.enabled && rc_ok && (normal || rc.s2 != S2_UP) &&
                            bubin_state == BubinState::Drive && armed && !homing;
-        const bool shoot_allowed = normal && armed && !homing && rc_ok;
-        const bool fire = shoot_allowed && rc.s1 == S1_UP;
         const auto yaw_sample = yaw_motor.feedback();
         const float rel_rad = yaw_sample.data.position - Config::Bubin::yaw_zero_deg * kBubinDeg2Rad;
         {
@@ -1729,8 +1730,8 @@ namespace
             const bool sweep_drive = rc_ok && rc.s2 == S2_MIDDLE && armed && !homing &&
                 yaw_world_control && robot_set->yaw_sweep.allow_follow(BubinYaw::Sweep::Clock::now());
             robot_set->bubin_drive = !robot_set->bubin_fault && (drive || sweep_drive);
-            robot_set->bubin_shoot_allowed = shoot_allowed;
-            robot_set->bubin_fire = fire;
+            robot_set->bubin_shoot_allowed = normal && drive && !robot_set->bubin_fault;
+            if (!robot_set->bubin_shoot_allowed) robot_set->bubin_shoot = {};
             // Publish one coherent follow sample with the drive flag.
             robot_set->gimbalT_1_yaw_reletive = rel_rad;
             robot_set->bubin_yaw_world_control = yaw_world_control;
@@ -1844,7 +1845,8 @@ namespace
                 requested = BubinState::Drive;
             }
         } else if (rc_ok) {
-            requested = s2 == S2_UP ? BubinState::Hold : BubinState::Drive;
+            requested = !robot_set->bubin_normal_controls() && s2 == S2_UP
+                ? BubinState::Hold : BubinState::Drive;
         }
 
         if (requested != bubin_state) {

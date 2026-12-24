@@ -336,230 +336,224 @@ namespace Shoot
             robot_set->bubin_fault = true;
             robot_set->bubin_fault_reason = reason;
         }
-        robot_set->bubin_fire = false;
+        robot_set->bubin_shoot = {};
         robot_set->bubin_shoot_allowed = false;
     }
 
-    [[noreturn]] void Shoot::bubin_task() {
+    void Shoot::bubin_step() {
         using namespace Config::Bubin;
         const fp32 dt = control_period_s;
-        bool last_fire = false;
-        while (true) {
-            const auto tic = std::chrono::steady_clock::now();
-            bool armed = false, allowed = false, fire = false, fault = false;
-            Robot::Robot_set::Bubin_tune tune{};
-            {
-                std::lock_guard lock(robot_set->bubin_mtx);
-                armed = robot_set->bubin_armed && !robot_set->yaw_sweep.enabled;
-                allowed = robot_set->bubin_shoot_allowed;
-                fire = robot_set->bubin_fire;
-                fault = robot_set->bubin_fault;
-                tune = robot_set->bubin_tune;
-            }
-            if (fault) {
-                allowed = false;
-                fire = false;
-            }
-            if (fire && !last_fire) {
-                LOG_INFO("开始射击(S1上) bubin: 摩擦轮 +/-%.1f rad/s，等待摩擦轮达到目标速度后启动拨弹 %.1f rad/s\n",
-                         tune.friction_speed_rad_s,
-                         trigger_sign * tune.trigger_speed_rad_s);
-            } else if (!fire && last_fire) {
-                LOG_INFO("停止射击 bubin（拨弹4310失能）\n");
-            }
-            last_fire = fire;
-
-            // ---- 摩擦轮 3508 速度环 ----
-            for (int i = 0; i < 2; ++i) {
-                Hardware::DJIMotor &m = (i == 0) ? left_friction : right_friction;
-                if (!armed) {
-                    friction_integral[i] = 0.0f;
-                    friction_currents[i] = 0.0f;
-                    m.give_current = 0;
-                    std::lock_guard lock(robot_set->bubin_mtx);
-                    robot_set->bubin_fric_meas[i] = m.data_.rotor_angular_velocity;
-                    robot_set->bubin_fric_cur[i] = 0;
-                    robot_set->bubin_fric_temp[i] = m.motor_measure_.temperate;
-                    continue;
-                }
-                if (fire && m.motor_measure_.temperate > friction_temp_limit) {
-                    set_bubin_fault("摩擦轮温度超限");
-                    fire = false;
-                }
-                const fp32 dir = (i == 0) ? 1.0f : -1.0f;
-                const fp32 target_out = fire ? dir * tune.friction_speed_rad_s : 0.0f;
-                const fp32 target_rotor = target_out * friction_gear;
-                if (target_out == 0.0f) {
-                    friction_integral[i] = 0.0f;
-                }
-                const fp32 measured = m.data_.rotor_angular_velocity;
-                const fp32 err = target_rotor - measured;
-                const fp32 p = friction_kp * err;
-                const fp32 raw = p + friction_integral[i];
-                if (target_out != 0.0f && (std::abs(raw) <= friction_max_out || raw * err <= 0.0f)) {
-                    friction_integral[i] = std::clamp(
-                        friction_integral[i] + friction_ki * err * (dt / 0.005f),
-                        -friction_max_i, friction_max_i);
-                }
-                const fp32 out = std::clamp(p + friction_integral[i],
-                                            -friction_max_out, friction_max_out);
-                friction_currents[i] = out;
-                m.give_current = static_cast<int16_t>(out);
-                std::lock_guard lock(robot_set->bubin_mtx);
-                robot_set->bubin_fric_meas[i] = measured;
-                robot_set->bubin_fric_cur[i] = m.give_current;
-                robot_set->bubin_fric_temp[i] = m.motor_measure_.temperate;
-            }
-
-            // ---- 摩擦轮升速判定：两侧都达到目标速度后才允许拨弹启动 ----
-            // 达标后 shot_friction_ready 在本次 fire 期间锁存，之后摩擦轮速度波动
-            // 不会让拨弹停转；换档/松开 S1 后复位，下次射击重新等待升速。
-            if (!armed || !allowed || !fire || fault) {
+        bool armed, spin, fire;
+        Robot::Robot_set::Bubin_tune tune{};
+        {
+            std::lock_guard lock(robot_set->bubin_mtx);
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+            armed = robot_set->bubin_armed && robot_set->bubin_normal_controls() &&
+                    !robot_set->bubin_fault && robot_set->bubin_rc.fresh(ms, rc_timeout_ms);
+            spin = armed && !robot_set->bubin_homing && robot_set->bubin_shoot_allowed &&
+                   robot_set->bubin_shoot.friction;
+            fire = spin && robot_set->bubin_shoot.trigger;
+            if (trigger_epoch != robot_set->bubin_trigger_epoch) {
+                trigger_epoch = robot_set->bubin_trigger_epoch;
                 shot_friction_ready = false;
-            } else if (!shot_friction_ready) {
-                const fp32 left_target = tune.friction_speed_rad_s * friction_gear;
-                const fp32 right_target = -tune.friction_speed_rad_s * friction_gear;
-                const fp32 left_meas = left_friction.data_.rotor_angular_velocity;
-                const fp32 right_meas = right_friction.data_.rotor_angular_velocity;
-                const fp32 ratio = std::clamp(tune.friction_ready_ratio, 0.3f, 1.05f);
-                const bool left_ok =
-                    std::abs(left_target) < 1.0f ||
-                    (left_meas * left_target > 0.0f &&
-                     std::abs(left_meas) >= std::abs(left_target) * ratio);
-                const bool right_ok =
-                    std::abs(right_target) < 1.0f ||
-                    (right_meas * right_target > 0.0f &&
-                     std::abs(right_meas) >= std::abs(right_target) * ratio);
-                if (left_ok && right_ok) {
-                    shot_friction_ready = true;
-                    LOG_INFO("摩擦轮达到目标速度 bubin: 左%.0f/右%.0f rad/s（目标 %.0f），启动拨弹 %.1f rad/s\n",
-                             left_meas, right_meas, std::abs(left_target),
-                             trigger_sign * tune.trigger_speed_rad_s);
-                }
             }
+            tune = robot_set->bubin_tune;
+        }
 
-            // ---- 拨弹 DM4310 速度模式 ----
-            // 只在真正开火(fire)且摩擦轮已升速达标后使能；S1 不在射击位时立即失能。
-            // 之前 allowed 就使能并用速度 0 保持，机构负载让电机长期输出约 -7 N·m，
-            // 导致线圈过热、反馈状态变成 12，进而使能超时循环锁机。
-            bool want_trigger = allowed && fire && !fault && shot_friction_ready;
-            bool trigger_faulted = false;
-            float pub_target = 0.0f;
-            if (want_trigger) {
-                if (!trigger_ready) {
-                    if (!trigger_deadline_set) {
-                        dm_trigger.set_velocity(0.0f);
-                        dm_trigger.enable();
-                        trigger_jam.reset();
-                        trigger_enable_deadline = std::chrono::steady_clock::now() +
-                            std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                                std::chrono::duration<double>(trigger_enable_timeout_s));
-                        trigger_deadline_set = true;
-                        LOG_INFO("射击档 bubin：使能拨弹4310\n");
-                    } else {
-                        dm_trigger.set_velocity(0.0f);
-                        const auto fb = dm_trigger.feedback();
-                        if (!dm_trigger.offline() && fb.raw.status > Hardware::DMProtocol::kEnabled) {
-                            char reason[64];
-                            std::snprintf(reason, sizeof(reason), "拨弹4310状态异常 %u",
-                                          static_cast<unsigned>(fb.raw.status));
-                            set_bubin_fault(reason);
-                            trigger_faulted = true;
-                        } else if (!dm_trigger.offline() && fb.raw.status == Hardware::DMProtocol::kEnabled) {
-                            trigger_ready = true;
-                            trigger_deadline_set = false;
-                            LOG_INFO("拨弹4310已使能 bubin\n");
-                        } else if (std::chrono::steady_clock::now() > trigger_enable_deadline) {
-                            set_bubin_fault("拨弹4310使能超时");
-                            trigger_faulted = true;
-                        }
-                    }
+        // 先采集两轮反馈，再决定本周期两路输出和拨弹许可。
+        fp32 speed[2];
+        int temp[2];
+        bool online = true;
+        for (int i = 0; i < 2; ++i) {
+            Hardware::DJIMotor &m = (i == 0) ? left_friction : right_friction;
+            std::lock_guard lock(m.feedback_mutex);
+            speed[i] = m.data_.rotor_angular_velocity;
+            temp[i] = m.motor_measure_.temperate;
+            online &= !m.offline() && std::isfinite(speed[i]);
+        }
+        if (spin && std::max(temp[0], temp[1]) > friction_temp_limit) {
+            set_bubin_fault("摩擦轮温度超限");
+            armed = spin = fire = false;
+        }
+        if (spin != last_spin) {
+            LOG_INFO("摩擦轮 bubin: 目标 +/-%.1f rad/s\n", spin ? tune.friction_speed_rad_s : 0.f);
+            last_spin = spin;
+        }
+
+        // ---- 摩擦轮 3508 速度环 ----
+        for (int i = 0; i < 2; ++i) {
+            Hardware::DJIMotor &m = (i == 0) ? left_friction : right_friction;
+            if (!armed || !online) {
+                friction_integral[i] = 0.0f;
+                friction_currents[i] = 0.0f;
+                m.give_current = 0;
+                std::lock_guard lock(robot_set->bubin_mtx);
+                robot_set->bubin_fric_meas[i] = speed[i];
+                robot_set->bubin_fric_cur[i] = 0;
+                robot_set->bubin_fric_temp[i] = temp[i];
+                continue;
+            }
+            const fp32 dir = (i == 0) ? 1.0f : -1.0f;
+            const fp32 target_out = spin ? dir * tune.friction_speed_rad_s : 0.0f;
+            const fp32 target_rotor = target_out * friction_gear;
+            if (target_out == 0.0f) {
+                friction_integral[i] = 0.0f;
+            }
+            const fp32 measured = speed[i];
+            const fp32 err = target_rotor - measured;
+            const fp32 p = friction_kp * err;
+            const fp32 raw = p + friction_integral[i];
+            if (target_out != 0.0f && (std::abs(raw) <= friction_max_out || raw * err <= 0.0f)) {
+                friction_integral[i] = std::clamp(
+                    friction_integral[i] + friction_ki * err * (dt / 0.005f),
+                    -friction_max_i, friction_max_i);
+            }
+            const fp32 out = std::clamp(p + friction_integral[i],
+                                        -friction_max_out, friction_max_out);
+            friction_currents[i] = out;
+            m.give_current = static_cast<int16_t>(out);
+            std::lock_guard lock(robot_set->bubin_mtx);
+            robot_set->bubin_fric_meas[i] = measured;
+            robot_set->bubin_fric_cur[i] = m.give_current;
+            robot_set->bubin_fric_temp[i] = temp[i];
+        }
+
+        // S2 预热时实时显示达速状态。每次 S1 请求都重新检查，连续拨弹保持原锁存。
+        const fp32 rotor_target = tune.friction_speed_rad_s * friction_gear;
+        const fp32 ratio = std::clamp(tune.friction_ready_ratio, 0.3f, 1.05f);
+        const bool at_speed = spin && online &&
+            BubinSafety::friction_at_speed(rotor_target, ratio, speed[0], speed[1]);
+        shot_friction_ready = fire && online && rotor_target > 0.f && (shot_friction_ready || at_speed);
+
+        // ---- 拨弹 DM4310 速度模式 ----
+        // 只在真正开火(fire)且摩擦轮已升速达标后使能；S1 不在射击位时立即失能。
+        // 之前 allowed 就使能并用速度 0 保持，机构负载让电机长期输出约 -7 N·m，
+        // 导致线圈过热、反馈状态变成 12，进而使能超时循环锁机。
+        const bool want_trigger = shot_friction_ready;
+        bool trigger_faulted = false;
+        float pub_target = 0.0f;
+        if (want_trigger) {
+            if (!trigger_ready) {
+                if (!trigger_deadline_set) {
+                    dm_trigger.set_velocity(0.0f);
+                    dm_trigger.enable();
+                    trigger_jam.reset();
+                    trigger_enable_deadline = std::chrono::steady_clock::now() +
+                        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                            std::chrono::duration<double>(trigger_enable_timeout_s));
+                    trigger_deadline_set = true;
+                    LOG_INFO("射击档 bubin：使能拨弹4310\n");
                 } else {
+                    dm_trigger.set_velocity(0.0f);
                     const auto fb = dm_trigger.feedback();
-                    if (dm_trigger.offline()) {
-                        set_bubin_fault("拨弹4310反馈掉线");
-                        trigger_faulted = true;
-                    } else if (fb.raw.status != Hardware::DMProtocol::kEnabled) {
+                    if (!dm_trigger.offline() && fb.raw.status > Hardware::DMProtocol::kEnabled) {
                         char reason[64];
                         std::snprintf(reason, sizeof(reason), "拨弹4310状态异常 %u",
                                       static_cast<unsigned>(fb.raw.status));
                         set_bubin_fault(reason);
                         trigger_faulted = true;
-                    } else if (std::max<int>(fb.raw.tmos, fb.raw.trot) > temp_limit_c) {
-                        set_bubin_fault("拨弹4310温度超限");
+                    } else if (!dm_trigger.offline() && fb.raw.status == Hardware::DMProtocol::kEnabled) {
+                        trigger_ready = true;
+                        trigger_deadline_set = false;
+                        LOG_INFO("拨弹4310已使能 bubin\n");
+                    } else if (std::chrono::steady_clock::now() > trigger_enable_deadline) {
+                        set_bubin_fault("拨弹4310使能超时");
+                        trigger_faulted = true;
+                    }
+                }
+            } else {
+                const auto fb = dm_trigger.feedback();
+                if (dm_trigger.offline()) {
+                    set_bubin_fault("拨弹4310反馈掉线");
+                    trigger_faulted = true;
+                } else if (fb.raw.status != Hardware::DMProtocol::kEnabled) {
+                    char reason[64];
+                    std::snprintf(reason, sizeof(reason), "拨弹4310状态异常 %u",
+                                  static_cast<unsigned>(fb.raw.status));
+                    set_bubin_fault(reason);
+                    trigger_faulted = true;
+                } else if (std::max<int>(fb.raw.tmos, fb.raw.trot) > temp_limit_c) {
+                    set_bubin_fault("拨弹4310温度超限");
+                    trigger_faulted = true;
+                } else {
+                    const fp32 forward = std::clamp(trigger_sign * tune.trigger_speed_rad_s,
+                                                    -trigger_max_speed * 3.0f,
+                                                    trigger_max_speed * 3.0f);
+                    const TriggerJam::Config jam_cfg{
+                        .speed_threshold = std::max(0.0f, tune.trigger_jam_speed_rad_s),
+                        .torque_threshold = std::max(0.0f, tune.trigger_jam_torque_nm),
+                        .detect_time = std::max(0.02f, tune.trigger_jam_detect_s),
+                        .back_speed = std::max(0.0f, tune.trigger_jam_back_speed_rad_s),
+                        .back_time = std::max(0.0f, tune.trigger_jam_back_time_s),
+                        .cooldown_time = trigger_jam_cooldown_s,
+                        .clear_time = trigger_jam_clear_s,
+                        .max_retries = trigger_jam_max_retries,
+                    };
+                    const fp32 target = trigger_jam.step(jam_cfg, forward, fb.data.velocity,
+                                                         fb.data.torque, dt);
+                    if (trigger_jam.just_tripped) {
+                        LOG_INFO("拨弹卡弹：速度 %.2f rad/s 力矩 %.2f N·m，反转 %.1f rad/s 脱困"
+                                 "（第 %d/%d 次）\n",
+                                 fb.data.velocity, fb.data.torque,
+                                 tune.trigger_jam_back_speed_rad_s,
+                                 trigger_jam.retries, trigger_jam_max_retries);
+                    } else if (trigger_jam.just_cleared) {
+                        LOG_INFO("拨弹恢复正常转动，重置脱困计数\n");
+                    }
+                    const fp32 speed_limit =
+                        std::max({std::abs(forward), trigger_max_speed,
+                                  std::max(0.0f, tune.trigger_jam_back_speed_rad_s)}) + 7.0f;
+                    if (trigger_jam.fault) {
+                        set_bubin_fault("拨弹卡弹无法解除");
+                        trigger_faulted = true;
+                    } else if (std::abs(fb.data.velocity) > speed_limit) {
+                        set_bubin_fault("拨弹4310速度超限");
+                        trigger_faulted = true;
+                    } else if (std::abs(fb.data.torque) > trigger_guard_torque) {
+                        set_bubin_fault("拨弹4310力矩超限");
                         trigger_faulted = true;
                     } else {
-                        const fp32 forward = std::clamp(trigger_sign * tune.trigger_speed_rad_s,
-                                                        -trigger_max_speed * 3.0f,
-                                                        trigger_max_speed * 3.0f);
-                        const TriggerJam::Config jam_cfg{
-                            .speed_threshold = std::max(0.0f, tune.trigger_jam_speed_rad_s),
-                            .torque_threshold = std::max(0.0f, tune.trigger_jam_torque_nm),
-                            .detect_time = std::max(0.02f, tune.trigger_jam_detect_s),
-                            .back_speed = std::max(0.0f, tune.trigger_jam_back_speed_rad_s),
-                            .back_time = std::max(0.0f, tune.trigger_jam_back_time_s),
-                            .cooldown_time = trigger_jam_cooldown_s,
-                            .clear_time = trigger_jam_clear_s,
-                            .max_retries = trigger_jam_max_retries,
-                        };
-                        const fp32 target = trigger_jam.step(jam_cfg, forward, fb.data.velocity,
-                                                             fb.data.torque, dt);
-                        if (trigger_jam.just_tripped) {
-                            LOG_INFO("拨弹卡弹：速度 %.2f rad/s 力矩 %.2f N·m，反转 %.1f rad/s 脱困"
-                                     "（第 %d/%d 次）\n",
-                                     fb.data.velocity, fb.data.torque,
-                                     tune.trigger_jam_back_speed_rad_s,
-                                     trigger_jam.retries, trigger_jam_max_retries);
-                        } else if (trigger_jam.just_cleared) {
-                            LOG_INFO("拨弹恢复正常转动，重置脱困计数\n");
-                        }
-                        const fp32 speed_limit =
-                            std::max({std::abs(forward), trigger_max_speed,
-                                      std::max(0.0f, tune.trigger_jam_back_speed_rad_s)}) + 7.0f;
-                        if (trigger_jam.fault) {
-                            set_bubin_fault("拨弹卡弹无法解除");
-                            trigger_faulted = true;
-                        } else if (std::abs(fb.data.velocity) > speed_limit) {
-                            set_bubin_fault("拨弹4310速度超限");
-                            trigger_faulted = true;
-                        } else if (std::abs(fb.data.torque) > trigger_guard_torque) {
-                            set_bubin_fault("拨弹4310力矩超限");
-                            trigger_faulted = true;
-                        } else {
-                            dm_trigger.set_velocity(target);
-                            pub_target = target;
-                        }
+                        dm_trigger.set_velocity(target);
+                        pub_target = target;
                     }
                 }
             }
-            if (trigger_faulted) {
-                dm_trigger.disable();
-                trigger_ready = false;
-                trigger_deadline_set = false;
-                shot_friction_ready = false;
-                trigger_jam.reset();
-                pub_target = 0.0f;
-            } else if (!want_trigger) {
-                dm_trigger.set_velocity(0.0f);
-                dm_trigger.disable();
-                trigger_ready = false;
-                trigger_deadline_set = false;
-                trigger_jam.reset();
-            }
-            {
-                const auto tfb = dm_trigger.feedback();
-                std::lock_guard lock(robot_set->bubin_mtx);
-                robot_set->bubin_trigger_target = pub_target;
-                robot_set->bubin_trigger_vel = tfb.data.velocity;
-                robot_set->bubin_trigger_torque = tfb.data.torque;
-                robot_set->bubin_trigger_status = tfb.raw.status;
-                robot_set->bubin_trigger_temp_mos = tfb.raw.tmos;
-                robot_set->bubin_trigger_temp_rot = tfb.raw.trot;
-                robot_set->bubin_trigger_jam_state = static_cast<int>(trigger_jam.state);
-                robot_set->bubin_trigger_jam_retries = trigger_jam.retries;
-                robot_set->bubin_friction_ready = shot_friction_ready;
-            }
+        }
+        if (trigger_faulted) {
+            dm_trigger.disable();
+            trigger_ready = false;
+            trigger_deadline_set = false;
+            shot_friction_ready = false;
+            trigger_jam.reset();
+            pub_target = 0.0f;
+        } else if (!want_trigger) {
+            dm_trigger.set_velocity(0.0f);
+            dm_trigger.disable();
+            trigger_ready = false;
+            trigger_deadline_set = false;
+            trigger_jam.reset();
+        }
+        {
+            const auto tfb = dm_trigger.feedback();
+            std::lock_guard lock(robot_set->bubin_mtx);
+            robot_set->bubin_trigger_target = pub_target;
+            robot_set->bubin_trigger_vel = tfb.data.velocity;
+            robot_set->bubin_trigger_torque = tfb.data.torque;
+            robot_set->bubin_trigger_status = tfb.raw.status;
+            robot_set->bubin_trigger_temp_mos = tfb.raw.tmos;
+            robot_set->bubin_trigger_temp_rot = tfb.raw.trot;
+            robot_set->bubin_trigger_jam_state = static_cast<int>(trigger_jam.state);
+            robot_set->bubin_trigger_jam_retries = trigger_jam.retries;
+            robot_set->bubin_friction_ready = at_speed && !trigger_faulted;
+        }
+    }
 
+    [[noreturn]] void Shoot::bubin_task() {
+        const fp32 dt = Config::Bubin::control_period_s;
+        while (true) {
+            const auto tic = std::chrono::steady_clock::now();
+            bubin_step();
             const auto period = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                 std::chrono::duration<double>(dt));
             const auto elapsed = std::chrono::steady_clock::now() - tic;

@@ -32,6 +32,8 @@ done
 "${CXX:-g++}" "${flags[@]}" tests/yaw_cascade_can_test.cc "${mock_objects[@]}" -o "$out/mit_can"
 "$out/mit_can"
 echo 'MIT CAN and Scope passed'
+"${CXX:-g++}" "${flags[@]}" tests/bubin_shoot_test.cc "${mock_objects[@]}" "$out/src/io/scope_server.cc.o" -o "$out/bubin_shoot"
+"$out/bubin_shoot"
 python3 - <<'PY'
 import csv
 from pathlib import Path

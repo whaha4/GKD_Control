@@ -266,12 +266,13 @@ namespace Chassis
                 const auto ms = static_cast<uint64_t>(std::chrono::duration_cast<
                     std::chrono::milliseconds>(now.time_since_epoch()).count());
                 const bool rc_ok = rc.fresh(ms, rc_timeout_ms);
-                active = BubinSafety::drive_allowed(*robot_set, rc_ok, rc.s2 != S2_UP) &&
+                const bool drive_switch = robot_set->bubin_normal_controls() || rc.s2 != S2_UP;
+                active = BubinSafety::drive_allowed(*robot_set, rc_ok, drive_switch) &&
                          wheels_ok && robot_set->mode != Types::ROBOT_MODE::ROBOT_NO_FORCE;
                 const bool neutral = rc_ok && rc.s1 != S1_UP && rc.s2 != S2_UP &&
                                      rc.centered(rc_deadband);
                 robot_set->wheel_bench.update(now, active && neutral && robot_set->bubin_armed &&
-                    !robot_set->bubin_homing && !robot_set->bubin_fire,
+                    !robot_set->bubin_homing && !robot_set->bubin_shoot.friction,
                     std::min(bench_wheel_mps, tune.chassis_max_wheel_mps));
                 bench = robot_set->wheel_bench;
                 if (bench.enabled) active = bench.wheel >= 0;

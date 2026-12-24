@@ -348,7 +348,7 @@ class Scope:
             self.osc_btn.pack(fill="x", pady=1)
             self.osc_hint = label(target, "", 11, MUTED, justify="left", wraplength=245)
             self.osc_hint.pack(anchor="w", pady=(2, 0))
-            label(target, "S1 中位，摇杆居中。连续版提交即运动。\nS2 上位或 Esc 停止往复，须备物理急停。",
+            label(target, "连续版提交即运动，Esc 取消，须备物理急停。\n普通驾驶时 S2 上位会启动摩擦轮。",
                   11, RED, justify="left").pack(anchor="w", pady=1)
             panel = pages[3]
             label(pages[4], "普通 B 模式  ·  只读分析", 14, TEAL, True).pack(anchor="w", pady=6)
@@ -982,7 +982,7 @@ class Scope:
                         self.sweep_ack = True
                         self.log("等待现场确认 · 10 秒内将 S2 从上位拨到中位，随后保持不动")
                     elif line in ("OK YGO", "OK YMOVE", "OK YOSC") and self.continuous_yaw():
-                        self.log("目标已接收，直接执行。S2 上位或 Esc 取消。")
+                        self.log("目标已接收，直接执行。按 Esc 取消，底盘仍可能跟随。")
                     elif line == "OK YGO":
                         self.log("目标已暂存。S2 上位保持 0.1 秒以上，确认安全后 10 秒内回中位。")
                     elif line == "OK YOSC" and not self.sweeping:
@@ -1290,12 +1290,17 @@ class Scope:
 
     @staticmethod
     def static_ready(live):
+        if live.get("s2_friction_mode"):
+            return False
         if live.get("yc_continuous"):
             return (live.get("yc_active") and live.get("s1") == 3 and live.get("s2") == 1
                     and live.get("yc_phase") in (0, 5))
         return live.get("yc_ready")
 
     def start_cascade_auto(self, live):
+        if live.get("s2_friction_mode"):
+            self.log("普通驾驶时 S2 上位会启动摩擦轮。串级整定请用 GKD_YAW_TEST=cascade。", True)
+            return
         if not (self.sock and self.wire.all_params and live.get("yc_active") and
                 self.static_ready(live) and live.get("s2") == 1 and
                 all(abs(live.get(f"ch{i}", 0)) <= 35 for i in range(4))):
@@ -1392,6 +1397,8 @@ class Scope:
             msg = "请先启动车端程序，再点「连接实车」。"
         elif not live:
             msg = "正在等待车端数据…"
+        elif cascade and live.get("s2_friction_mode"):
+            msg = "普通驾驶时 S2 上位会启动摩擦轮。串级整定请用 GKD_YAW_TEST=cascade。"
         elif cascade and self.cascade_auto:
             msg = self.cascade_auto.status(live)
         elif cascade:
@@ -1541,7 +1548,7 @@ class Scope:
         self.head_move_info.configure(text=(
             f"4310 目标  {fmt('head_target_deg')}   IMU  {fmt('imu_pitch_deg')}\n"
             f"ID7 编码器   {fmt('yaw_actual_deg')}   世界 yaw {fmt('yaw_world_deg')}\n"
-            f"4310 电机角度  {fmt('head_actual_deg')}"))
+            f"4310 编码器角度  {fmt('head_actual_deg')}"))
         status = "等待连接普通驾驶版串级控制"
         if self.cascade_connected:
             status = "等待归位并进入 B 模式" if now - self.last_rx <= .12 else "遥测超时，禁止提交"
@@ -1551,7 +1558,7 @@ class Scope:
                 status = ("可提交 · 保持 S2 上位" if ready else
                           {1: "联动目标暂存 · 10 秒内 S2 回中位", 2: "正在转动（Yaw+头部）",
                            3: "已到位", 4: "遥控器接管", 5: "已取消 · 保持当前姿态",
-                           6: "周期运动 · S2 再拨上位或 Esc 停止"}.get(
+                           6: "周期运动 · 按 Esc 取消"}.get(
                                int(live.get("yc_phase", 0)), "保持中 · S2 上位静止后可提交"))
         if active and live.get("yc_continuous") and (ready or live.get("yc_phase") in (0, 5)):
             status = "S2 中位 · 联动提交即执行" if ready else "S1、S2 中位且摇杆居中可提交"
@@ -1586,7 +1593,7 @@ class Scope:
                 status = ("可提交目标 · 保持 S2 上位" if ready else
                           {1: "目标暂存 · 10 秒内 S2 回中位", 2: "正在转向", 3: "已到位",
                            4: "遥控器接管", 5: "已取消 · 保持当前世界角",
-                           6: "周期运动中 · S2 上位或 Esc 停止"}.get(int(d["yc_phase"]), "保持中 · S2 上位静止后可提交"))
+                           6: "周期运动中 · 按 Esc 取消"}.get(int(d["yc_phase"]), "保持中 · S2 上位静止后可提交"))
                 if d.get("yc_continuous") and (ready or d.get("yc_phase") in (0, 5)):
                     status = "S2 中位 · 目标提交即执行" if ready else "S1、S2 中位且摇杆居中可提交"
                 if self.snapshot:
@@ -1695,14 +1702,15 @@ class Scope:
             return f"模式 {mode_txt}  ·  颈部 {states.get(int(live.get('neck_state', -1)), '?')}"
         if self.module == "head":
             target = self._fmt_dm(live["head_target_deg"], "°") if "head_target_deg" in live else "—"
-            actual = self._fmt_dm(live["imu_pitch_deg"], "°") if "imu_pitch_deg" in live else "—"
-            return f"模式 {mode_txt}  ·  4310 目标 {target}  ·  IMU {actual}"
+            encoder = self._fmt_dm(live["head_actual_deg"], "°") if "head_actual_deg" in live else "—"
+            imu = self._fmt_dm(live["imu_pitch_deg"], "°") if "imu_pitch_deg" in live else "—"
+            return f"模式 {mode_txt}  ·  4310 目标 {target}  ·  编码器 {encoder}  ·  IMU {imu}"
         if self.module == "trigger":
             return f"状态 {live.get('trigger_status', 0):.0f}  ·  fire={live.get('fire', 0):.0f}  摩擦轮达标={live.get('friction_ready', 0):.0f}"
         if self.module == "yaw":
             return f"世界闭环={'开' if live.get('yaw_world_control', 0) else '关'}  ·  模式 {mode_txt}"
         if self.module == "friction":
-            return f"fire={live.get('fire', 0):.0f}  ·  摩擦轮达标={live.get('friction_ready', 0):.0f}"
+            return f"摩擦轮指令={live.get('friction_on', live.get('fire', 0)):.0f}  ·  摩擦轮达标={live.get('friction_ready', 0):.0f}"
         return ""
 
     def _dm_advice(self, live):

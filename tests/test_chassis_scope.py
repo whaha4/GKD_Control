@@ -16,6 +16,11 @@ from chassis_plot import speed_scale, clipped_paths
 
 
 class AnalysisTest(unittest.TestCase):
+    def test_s2_preheat_is_not_calibration_hold(self):
+        live = dict(yc_continuous=1, yc_active=1, s1=3, s2=1, yc_phase=0)
+        self.assertTrue(Scope.static_ready(dict(live, s2_friction_mode=0)))
+        self.assertFalse(Scope.static_ready(dict(live, s2_friction_mode=1)))
+
     def test_yaw_demand_and_ranges(self):
         params = DM_MODULES["yaw"]["params"]
         defaults = {k: spec[1] for k, spec in params.items()}
@@ -169,7 +174,16 @@ class GuiTest(unittest.TestCase):
                                                            "head_mit_vel_deg_s", "head_velocity_deg_s")):
                         self.assertEqual(metric["text"], a._fmt_dm(keys.index(channel), "°/s"))
                     self.assertIn(f"{keys.index('head_target_deg'):+.2f}°", a.head_move_info["text"])
+                    self.assertIn(f"4310 编码器角度  {keys.index('head_actual_deg'):+.2f}°", a.head_move_info["text"])
                     self.assertIn(f"IMU  {keys.index('imu_pitch_deg'):+.2f}°", a.head_move_info["text"])
+                    state = a._dm_state({
+                        "mode": ord("B"),
+                        "head_target_deg": keys.index("head_target_deg"),
+                        "head_actual_deg": keys.index("head_actual_deg"),
+                        "imu_pitch_deg": keys.index("imu_pitch_deg"),
+                    })
+                    self.assertIn("编码器", state)
+                    self.assertIn("IMU", state)
                     self.assertNotIn("imu_filt", a.toggles)
                     self.assertEqual(set(a.dm_entries), set(DM_MODULES["head"]["params"]))
                 else:

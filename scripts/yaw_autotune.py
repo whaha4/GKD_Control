@@ -253,6 +253,10 @@ def run(args: argparse.Namespace) -> int:
         client = ScopeClient(args.host, args.port)
         client.wait(lambda: bool(client.channels and client.params and client.latest()), 5.0, "车端通道和参数")
         latest = client.latest()
+        if latest.get("s2_friction_mode"):
+            client.close()
+            client = None
+            raise TuneError("普通驾驶时 S2 上位会启动摩擦轮。串级整定请用 GKD_YAW_TEST=cascade。")
         if not finite(latest.get("yc_enabled")) or not finite(latest.get("yc_active")):
             raise TuneError("当前不是普通驾驶串级版本")
         if finite(latest.get("ys_enabled")) > 0.5 or finite(latest.get("bench")) > 0.5:

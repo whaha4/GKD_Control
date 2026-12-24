@@ -73,7 +73,7 @@ def main():
                 run(sock, args.kind, args.angle)
             except KeyboardInterrupt:
                 sock.sendall(b"YHOLD\n")
-                raise SystemExit("已请求保持。S2 上位撤销底盘跟随，必要时使用独立急停。")
+                raise SystemExit("已请求保持，底盘仍可能跟随。普通驾驶时 S2 上位会启动摩擦轮，必要时使用独立急停。")
     except (OSError, ValueError, RuntimeError, KeyError) as exc:
         raise SystemExit(str(exc)) from exc
 

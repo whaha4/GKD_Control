@@ -271,7 +271,7 @@ int main(int argc, char** argv) {
         for (int i=0; i<30; ++i) r.step(S2_MIDDLE,0);
         assert(std::abs(r.g.neck_plan_deg_s - 12.f) < .1f);
         r.neck = -134.05f;
-        r.step(S2_UP, 0);
+        r.step(S2_MIDDLE, 0, 0, 0, 0, S1_UP);
         r.step(S2_DOWN, 0);
         assert(r.g.neck_cmd_deg >= -134.05f);
     }
@@ -359,10 +359,10 @@ int main(int argc, char** argv) {
         auto& rs = *g.robot_set;
         rs.bubin_tune.neck_head_ff = .75f;
         r.neck -= .4f;
-        r.step(S2_UP, 0);
+        r.step(S2_MIDDLE, 0, 0, 0, 0, S1_UP);
         assert(std::abs(g.head_mit_vel_rad_s) < .001f); // position change alone is not a velocity
         r.neck_speed = -80.f;
-        r.step(S2_UP, 0);
+        r.step(S2_MIDDLE, 0, 0, 0, 0, S1_UP);
         assert(std::abs(g.head_plan_deg_s + 60.f) < .01f);
         assert(std::abs(g.head_mit_vel_rad_s/rad + 60.f) < .01f);
         g.neck_motor.data_.velocity = -.8f;
@@ -421,7 +421,7 @@ int main(int argc, char** argv) {
         Rig r(neck_slow_zone_deg - 1.f);
         auto& g = r.g;
         g.neck_cmd_deg = neck_slow_zone_deg;
-        r.step(S2_UP,0);
+        r.step(S2_MIDDLE,0,0,0,0,S1_UP);
         g.neck_cmd_deg = neck_slow_zone_deg;
         g.neck_motor.data_.velocity = 19.f*rad;
         g.now_s += dt;
@@ -437,7 +437,7 @@ int main(int argc, char** argv) {
         r.step(S2_MIDDLE,0);
         assert(g.neck_baseline_valid && g.neck_baseline_torque == r.torque);
         assert(g.neck_cmd_deg > neck_slow_zone_deg && g.neck_plan_deg_s <= neck_approach_deg_s);
-        r.step(S2_UP,0);
+        r.step(S2_MIDDLE,0,0,0,0,S1_UP);
         assert(g.neck_state == Neck::Free && !g.neck_baseline_valid && !g.neck_mit_vel_rad_s);
     }
     {
@@ -567,7 +567,7 @@ int main(int argc, char** argv) {
         Rig r(-95);
         auto& g = r.g;
         r.step(S2_DOWN,0);
-        r.step(S2_UP,0);
+        r.step(S2_MIDDLE,0,0,0,0,S1_UP);
         g.neck_integral = -.3f;
         g.neck_motor.data_.velocity = -60.f * rad;
         g.now_s += dt;
@@ -592,7 +592,9 @@ int main(int argc, char** argv) {
         r.step(S2_MIDDLE,0,660.f);
         const float held = g.pitch_target.deg;
         r.step(S2_UP,0,660.f);
-        assert(g.pitch_target.deg == held && !g.pitch_target.rate);
+        assert(g.pitch_target.deg < held && g.pitch_target.rate < 0);
+        r.step(S2_UP,0,660.f,0,0,S1_UP);
+        assert(g.pitch_target.rate < 0);
         g.bubin_lock("reset");
         assert(!g.pitch_target.manual && !g.pitch_target.integral_deg_s && !g.pitch_target.deg);
     }

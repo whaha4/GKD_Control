@@ -213,7 +213,7 @@ static void follow_position() {
         auto &rc = rs.bubin_rc;
         rc.s1 = S1_MIDDLE;
         rc.s2 = s2;
-        g.bubin_state = s2 == S2_MIDDLE ? G::BubinState::Drive : G::BubinState::Hold;
+        g.bubin_state = G::BubinState::Drive;
         rc.valid = true;
         rc.rx_ms = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
         g.now_s += .005;
@@ -224,8 +224,8 @@ static void follow_position() {
         g.bubin_publish_shared();
         g.bubin_publish_telemetry();
         g.bubin_write_csv();
-        assert(!rs.bubin_fire);
-        assert(rs.bubin_drive == (s2 == S2_MIDDLE));
+        assert(!rs.bubin_shoot.trigger);
+        assert(rs.bubin_drive && rs.bubin_shoot_allowed);
         assert(rs.yaw_tff_nm == m.torque && rs.yaw_rate_ff_nm == 0);
         g.yaw_motor.send_frame(mock,steady_clock::now());
         assert(std::abs(m.rate-expected_rate)<.001f);
@@ -250,7 +250,7 @@ static void follow_position() {
     assert(m.phase == Trial::cancelled && rs.yaw_error_deg == 0);
     // Five independent 1 ms updates, each with a new torque command.
     auto &rc = rs.bubin_rc;
-    rc.s2 = S2_MIDDLE;
+    rc.s2 = S2_UP; // 上位时摇杆仍可控制 Yaw，且不接受新的 TCP 测试目标。
     rc.ch0 = 660;
     const float start = m.goal;
     for (int i=1;i<=5;++i) {
@@ -498,7 +498,7 @@ int main() {
     ch = IO::build_channels_line();
     data = IO::build_data_line(rs,0,locks);
     assert(ch.find("yc_osc_period") != std::string::npos);
-    for (auto key : {"yc_simple","yc_continuous","yc_osc_center_deg", "yc_osc_ff_deg_s", "yc_rel_limited", "yc_id7_diff_deg_s",
+    for (auto key : {"s2_friction_mode","friction_on","yc_simple","yc_continuous","yc_osc_center_deg", "yc_osc_ff_deg_s", "yc_rel_limited", "yc_id7_diff_deg_s",
                      "yc_id7_diff_valid", "yc_id7_pred_deg_s", "yc_rel_budget_deg_s", "yc_torque_scale",
                      "yc_output_limit_nm", "yc_reverse_brake", "yc_follow_scale", "lock_yaw_trip_deg_s",
                      "lock_yaw_world_deg_s","lock_yaw_pred_deg_s","lock_yaw_diff_deg_s","lock_yaw_diff_valid"})
