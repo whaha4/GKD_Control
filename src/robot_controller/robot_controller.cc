@@ -14,8 +14,8 @@ namespace Robot
 
     Robot_ctrl::Robot_ctrl()
         : rc_controller(Config::rc_controller_serial),
-          gimbal(Config::gimbal_config),
-          chassis(Config::chassis_config) IFDEF(
+          chassis(Config::chassis_config),
+          gimbal(Config::gimbal_config) IFDEF(
             CONFIG_SENTRY, 
             ,
             gimbal_sentry(Config::gimbal_config)) {

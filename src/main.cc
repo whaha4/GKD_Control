@@ -28,7 +28,7 @@ int main(int argc, char **argv) {
         if (::flock(lock_fd, LOCK_EX | LOCK_NB) != 0) {
             std::fprintf(stderr,
                          "错误：已有 bubin 进程在运行（锁文件 %s 被占用），拒绝启动第二个实例。\n"
-                         "请先确认/结束旧进程（pgrep -af bubin 或 sudo pkill -f release/bubin）。\n",
+                         "请先确认旧进程状态（pgrep -ax bubin）。\n",
                          lock_path);
             std::fflush(stderr);
             return 2;

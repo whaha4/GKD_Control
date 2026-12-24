@@ -77,11 +77,11 @@ namespace Shoot
 
     Shoot::Shoot(const ShootConfig& config)
 #ifdef CONFIG_BUBIN
-        : friction_ramp(Config::FRICTION_ADD_SPEED, Config::SHOOT_CONTROL_TIME * 1e-3f),
+        : gimbal_id(config.gimbal_id),
           left_friction(config.left_friction_motor_config),
           right_friction(config.right_friction_motor_config),
           dm_trigger(config.dm_trigger_motor_config.value()),
-          gimbal_id(config.gimbal_id) {
+          friction_ramp(Config::FRICTION_ADD_SPEED, Config::SHOOT_CONTROL_TIME * 1e-3f) {
     }
 #else
         : friction_ramp(Config::FRICTION_ADD_SPEED, Config::SHOOT_CONTROL_TIME * 1e-3f),

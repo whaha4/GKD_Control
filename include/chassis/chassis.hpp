@@ -63,7 +63,7 @@ namespace Chassis
 #ifdef CONFIG_BUBIN
         fp32 bubin_target[4] = {};
         fp32 bubin_integral[4] = {};
-        void bubin_task();
+        [[noreturn]] void bubin_task();
 #endif
     };
 }  // namespace Chassis

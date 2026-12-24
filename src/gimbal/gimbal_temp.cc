@@ -24,6 +24,7 @@
 #include <ctime>
 #include <cstring>
 
+#ifndef CONFIG_BUBIN
 namespace {
 
 std::mutex g_imu_log_mtx;
@@ -112,6 +113,7 @@ void yaw_speed_log_write(int gimbal_id, float target_rad_s, float actual_rad_s, 
     g_yaw_speed_log_ofs.flush();
 }
 }  // namespace
+#endif
 
 namespace Gimbal
 {
@@ -603,14 +605,6 @@ namespace
 {
     constexpr float kBubinRad2Deg = 57.29577951308232f;
     constexpr float kBubinDeg2Rad = 0.017453292519943295f;
-
-    float bubin_wrap180f(float deg) {
-        float r = std::fmod(deg + 180.0f, 360.0f);
-        if (r < 0.0f) {
-            r += 360.0f;
-        }
-        return r - 180.0f;
-    }
 
     float bubin_axis(float value) {
         const float mag = std::clamp(
@@ -1534,7 +1528,6 @@ namespace
         }
         neck_motor.set_pos_vel(0.f, neck_mit_vel_rad_s, neck_tff_log);
         head_motor.set_pos_vel(0.f, head_mit_vel_rad_s, head_tff_log, head_command_kd);
-
     }
 
     void GimbalT::bubin_publish_shared() {
