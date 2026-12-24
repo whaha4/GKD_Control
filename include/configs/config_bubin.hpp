@@ -65,8 +65,8 @@ namespace Config
         inline constexpr float pitch_level_tol_deg = 3.0f;
         inline constexpr float pitch_settle_s = 0.20f;  // 持续回平后才卸预紧
         inline constexpr float neck_ki = 80.0f;
-        inline constexpr float neck_speed_deg_s = 60.0f;
-        inline constexpr float neck_accel_deg_s2 = 700.0f;
+        inline constexpr float neck_speed_deg_s = 120.0f;
+        inline constexpr float neck_accel_deg_s2 = 1400.0f;
         // 小 Pitch：A 模式 IMU 回平，B 模式保持 4310 编码器角度。PI 输出为 °/s。
         // 颈部到顶预紧时，静止实测 4310 编码角 + IMU 原始 Pitch。抬头时编码角减小。
         inline constexpr float head_zero_deg = 141.58f;
@@ -87,21 +87,21 @@ namespace Config
         inline constexpr float head_gravity_scale = 1.0f;
         inline constexpr float pitch_sign = -1.0f;
 
-        inline constexpr float neck_slow_zone_deg = neck_max_deg - 8.0f;
+        inline constexpr float neck_slow_zone_deg = neck_max_deg - 5.5f;
         inline constexpr float contact_window_low_deg = neck_max_deg - 4.0f;
         inline constexpr float contact_window_high_deg = neck_max_deg + 3.0f;
         inline constexpr float neck_approach_target_deg = contact_window_high_deg;
         inline constexpr float neck_recovery_deg_s = 12.0f;  // 下限外恢复
         inline constexpr float neck_approach_entry_deg_s = 18.0f; // 实测入段门槛
-        inline constexpr float neck_approach_deg_s = 7.0f; // 单档接近，延迟模型下减小触顶冲击
+        inline constexpr float neck_approach_deg_s = 14.0f; // 接近段规划速度，实际触顶速度受负载和延迟影响
         static_assert(neck_slow_zone_deg < contact_window_low_deg &&
                       neck_approach_deg_s <= neck_approach_entry_deg_s);
         inline constexpr float contact_cap_margin_nm = 0.25f; // 顶位探触与确认限力，留出反馈余量
         inline constexpr float contact_vel_deg_s = 1.5f;
         inline constexpr float contact_torque_margin_nm = 0.5f;
-        inline constexpr float contact_confirm_s = 0.25f;
+        inline constexpr float contact_confirm_s = 0.20f;
         inline constexpr float preload_torque_nm = 0.65f;
-        inline constexpr float release_time_s = 0.5f;
+        inline constexpr float release_time_s = 0.30f;
         inline constexpr float neck_max_torque_nm = 5.0f;
         inline constexpr float neck_pos_kp = 50.0f;   // N·m/rad
         inline constexpr float neck_default_gravity_nm = 2.45f;  // 没有有效基准时的保守重力力矩

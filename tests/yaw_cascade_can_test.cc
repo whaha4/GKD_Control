@@ -287,7 +287,7 @@ int main() {
     assert(rs.bubin_tune.yaw_accel_deg_s2 == Config::Bubin::yaw_accel_deg_s2);
     const auto &gains=rs.bubin_tune;
     using namespace Config::Bubin;
-    for (const auto *cmd : {"SET neck_speed_deg_s 61", "SET neck_accel_deg_s2 701",
+    for (const auto *cmd : {"SET neck_speed_deg_s 121", "SET neck_accel_deg_s2 1401",
                             "SET neck_down_speed_deg_s 30", "SET neck_down_accel_deg_s2 100",
                             "SET neck_vel_ff 0.5", "SET neck_hold_kp_nm_per_deg 1"}) {
         IO::handle_command(cmd,rs,reply,now);

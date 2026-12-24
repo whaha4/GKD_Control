@@ -97,8 +97,9 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::string_view(argv[1]) == "--head-kd") return 0;
     {
         static_assert(head_motor_kd == 1.5f && head_jog_speed_deg_s == 230.f);
-        static_assert(neck_speed_deg_s == 60.f && neck_accel_deg_s2 == 700.f);
-        static_assert(neck_approach_deg_s == 7.f && neck_slow_zone_deg == neck_max_deg - 8.f);
+        static_assert(neck_speed_deg_s == 120.f && neck_accel_deg_s2 == 1400.f);
+        static_assert(neck_approach_deg_s == 14.f && neck_slow_zone_deg == neck_max_deg - 5.5f);
+        static_assert(contact_confirm_s == .20f && pitch_settle_s == .20f && release_time_s == .30f);
         const Robot::Robot_set::Bubin_tune defaults{};
         assert(defaults.head_motor_kd == head_motor_kd);
         assert(defaults.head_pos_ki == head_pos_ki && head_pos_ki > 0.f);
@@ -176,7 +177,7 @@ int main(int argc, char** argv) {
                 peak = std::max(peak,dir*r.g.neck_plan_deg_s);
                 if (r.g.neck_state == Neck::Approach) break;
             }
-            assert(std::abs(peak - 60.f) < .01f);
+            assert(std::abs(peak - neck_speed_deg_s) < .01f);
             if (dir>0) assert(r.g.neck_state == Neck::Approach);
             else assert(std::abs(r.g.neck_cmd_deg-neck_min_deg-bottom_margin_deg)<.01f);
         }
@@ -420,7 +421,7 @@ int main(int argc, char** argv) {
         assert(g.neck_state == Neck::Free && !g.neck_baseline_valid && !g.neck_mit_vel_rad_s);
     }
     {
-        // 进入接近后只用单档 7°/s，暂停、取消和头部联动都不产生颈部 MIT 速度。
+        // 进入接近后只用单档 14°/s，暂停、取消和头部联动都不产生颈部 MIT 速度。
         Rig r(neck_slow_zone_deg);
         auto& g = r.g;
         r.step(S2_MIDDLE,0);
@@ -431,15 +432,17 @@ int main(int argc, char** argv) {
         g.robot_set->bubin_tune.neck_speed_deg_s = 0.f;
         r.step(S2_MIDDLE,0);
         assert(!g.neck_plan_deg_s && g.neck_cmd_deg == pos);
-        g.robot_set->bubin_tune.neck_speed_deg_s = 60.f;
+        g.robot_set->bubin_tune.neck_speed_deg_s = neck_speed_deg_s;
         r.neck_speed = neck_approach_deg_s;
-        for (int i=0; i<260; ++i) {
+        for (int i=0; i<150 && g.neck_cmd_deg < neck_approach_target_deg; ++i) {
             r.neck = g.neck_cmd_deg;
             r.step(S2_MIDDLE,0);
             assert(g.neck_state == Neck::Approach && g.neck_plan_deg_s == neck_approach_deg_s);
             assert(std::abs(g.head_mit_vel_rad_s - neck_approach_deg_s*rad) < .001f && !g.neck_mit_vel_rad_s);
         }
-        assert(r.neck > neck_max_deg);
+        assert(r.neck > neck_max_deg && g.neck_cmd_deg == neck_approach_target_deg);
+        r.step(S2_MIDDLE,0);
+        assert(!g.neck_plan_deg_s && g.neck_cmd_deg == neck_approach_target_deg);
         r.step(S2_DOWN,0);
         assert(g.neck_state == Neck::Free && g.contact_since_s < 0.);
     }
@@ -474,7 +477,7 @@ int main(int argc, char** argv) {
         const float cap = neck_default_gravity_nm + contact_torque_margin_nm + contact_cap_margin_nm;
         for(int interruption=0;interruption<3;++interruption) {
             r.torque = 4.9f;
-            for(int i=0;i<50;++i) {
+            for(int i=0;i<std::lround(contact_confirm_s/dt);++i) {
                 r.step(S2_MIDDLE,0);
                 assert(g.neck_state == Neck::Approach && g.contact_since_s >= 0.);
                 assert(g.neck_cmd_deg == frozen && g.neck_integral == 1.5f);
@@ -500,7 +503,7 @@ int main(int argc, char** argv) {
         r.torque = 3.4f;
         r.g.neck_integral = 2.f;
         r.g.robot_set->bubin_tune.neck_max_torque_nm = 2.7f;
-        for(int i=0; i<48; ++i) r.step(S2_MIDDLE,0);
+        for(int i=0; i<std::lround(contact_confirm_s/dt)-2; ++i) r.step(S2_MIDDLE,0);
         assert(r.g.contact_since_s >= 0. && r.g.neck_tff_log <= 2.7f);
         r.g.now_s += .030;
         r.g.bubin_demo_tick(.030f);

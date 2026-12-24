@@ -57,7 +57,7 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual(set(DM_MODULES["neck"]["params"]), {
             "neck_pos_kp", "neck_ki", "neck_max_torque_nm", "neck_speed_deg_s", "neck_accel_deg_s2",
             "neck_head_ff", "neck_gravity_scale", "neck_default_gravity_nm"})
-        for name, expected in (("neck_speed_deg_s", 60), ("neck_accel_deg_s2", 700)):
+        for name, expected in (("neck_speed_deg_s", 120), ("neck_accel_deg_s2", 1400)):
             text, default, low, high = DM_MODULES["neck"]["params"][name]
             self.assertEqual(default, expected)
             self.assertEqual(high, expected)

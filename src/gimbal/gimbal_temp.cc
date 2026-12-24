@@ -1440,7 +1440,7 @@ namespace
         if (neck_state == NeckState::Approach) {
             level_paused = !level_ok;
             const float fb_tau = neck_fb.data.torque;
-            // 顶位前 8° 开始慢行，前 4° 取未接触时的基准。
+            // 进入接近段后，在接触窗口前采集未接触时的力矩基准。
             if (level_ok && neck_actual < contact_window_low_deg &&
                 neck_vel_deg > contact_vel_deg_s && neck_vel_deg <= neck_approach_entry_deg_s &&
                 fb_tau > .8f && fb_tau <= tune.neck_default_gravity_nm + contact_torque_margin_nm) {

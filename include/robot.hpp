@@ -134,8 +134,8 @@ namespace Robot
             float neck_pos_kp = 50.0f;
             float neck_ki = 80.0f;
             float neck_max_torque_nm = 5.0f;
-            float neck_speed_deg_s = 60.0f;
-            float neck_accel_deg_s2 = 700.0f;
+            float neck_speed_deg_s = 120.0f;
+            float neck_accel_deg_s2 = 1400.0f;
             float neck_head_ff = 1.0f;
             float neck_gravity_scale = 1.0f;
             float head_gravity_scale = 1.0f;
