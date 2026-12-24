@@ -86,7 +86,6 @@ namespace Robot
         bool bubin_fire = false;          // S1 高位：摩擦轮+拨弹同时转
         bool bubin_friction_ready = false; // 本次射击摩擦轮已达到目标速度，拨弹允许启动
         bool bubin_chassis_ok = false;    // 4 个底盘轮反馈正常
-        bool bubin_friction_ok = false;   // 2 个摩擦轮反馈正常
         bool bubin_fault = false;
         std::string bubin_fault_reason;
         float bubin_chassis_tgt[4] = {};

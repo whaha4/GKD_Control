@@ -160,7 +160,6 @@ namespace Config
         inline constexpr float friction_ki = 0.6f;
         inline constexpr float friction_max_out = 1500.0f;
         inline constexpr float friction_max_i = 300.0f;
-        inline constexpr float friction_timeout_s = 0.10f;
         inline constexpr int friction_temp_limit = 80;
         inline constexpr float trigger_speed = 10.0f;
         inline constexpr float trigger_sign = -1.0f;

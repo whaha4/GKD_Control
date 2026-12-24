@@ -104,8 +104,6 @@ namespace Shoot
     void Shoot::init(const std::shared_ptr<Robot::Robot_set>& robot) {
         robot_set = robot;
 #ifdef CONFIG_BUBIN
-        left_friction.set_offline_time(static_cast<uint32_t>(Config::Bubin::friction_timeout_s * 1000.0f));
-        right_friction.set_offline_time(static_cast<uint32_t>(Config::Bubin::friction_timeout_s * 1000.0f));
         left_friction.enable();
         right_friction.enable();
         Hardware::DMMotorManager::register_motor(dm_trigger);
@@ -362,10 +360,6 @@ namespace Shoot
                 allowed = false;
                 fire = false;
             }
-            {
-                std::lock_guard lock(robot_set->bubin_mtx);
-                robot_set->bubin_friction_ok = !left_friction.offline() && !right_friction.offline();
-            }
             if (fire && !last_fire) {
                 LOG_INFO("开始射击(S1上) bubin: 摩擦轮 +/-%.1f rad/s，等待摩擦轮达到目标速度后启动拨弹 %.1f rad/s\n",
                          tune.friction_speed_rad_s,
@@ -386,16 +380,6 @@ namespace Shoot
                     robot_set->bubin_fric_meas[i] = m.data_.rotor_angular_velocity;
                     robot_set->bubin_fric_cur[i] = 0;
                     robot_set->bubin_fric_temp[i] = m.motor_measure_.temperate;
-                    continue;
-                }
-                if (m.offline()) {
-                    friction_integral[i] = 0.0f;
-                    friction_currents[i] = 0.0f;
-                    m.give_current = 0;
-                    if (fire) {
-                        set_bubin_fault("摩擦轮反馈超时");
-                        fire = false;
-                    }
                     continue;
                 }
                 if (fire && m.motor_measure_.temperate > friction_temp_limit) {

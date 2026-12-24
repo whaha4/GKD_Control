@@ -1017,18 +1017,12 @@ namespace
     bool GimbalT::bubin_try_arm() {
         using namespace Config::Bubin;
         bool chassis_ok = false;
-        bool friction_ok = false;
         {
             std::lock_guard lock(robot_set->bubin_mtx);
             chassis_ok = robot_set->bubin_chassis_ok;
-            friction_ok = robot_set->bubin_friction_ok;
         }
         if (!chassis_ok) {
             bubin_log("使能失败：底盘 4 个轮子反馈不全");
-            return false;
-        }
-        if (!friction_ok) {
-            bubin_log("使能失败：摩擦轮 3508 反馈不全");
             return false;
         }
         if (neck_motor.offline() || head_motor.offline() || yaw_motor.offline()) {
