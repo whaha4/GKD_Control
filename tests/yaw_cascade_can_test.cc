@@ -186,14 +186,43 @@ static void follow_position() {
     g.homing=true;
     g.homing_step=G::HomingStep::YawZero;
     g.yaw_target_deg=g.yaw_cmd_deg=12;
+    g.mode='B'; // Neck is already in Hold, but Yaw still owns the homing command.
+    auto expect_yaw_frame = [&](float kd, float torque) {
+        const auto count = frames.size();
+        g.yaw_motor.send_frame(mock, steady_clock::now());
+        const auto frame = DMProtocol::encode_mit(0,0,0,kd,torque,7,g.yaw_motor.ranges_);
+        assert(frames.size() == count+1 && frames.back().can_id == 7);
+        assert(!std::memcmp(frames.back().data,frame.data,8));
+    };
     for (int j=1;j<=5;++j) {
         g.bubin_yaw_tick(.001f,rc);
         assert(std::abs(g.yaw_cmd_deg-(12-.03f*j))<.0001f);
+        assert(!m.active && !m.rate_deriv_valid && !m.integral && !m.rate);
+        assert(std::abs(g.yaw_loop.tff + .03f*j*rad*12.f)<.00001f);
+        expect_yaw_frame(1.5f, g.yaw_loop.tff);
     }
-    g.homing=false;
-    g.mode='B';
+    g.yaw_target_deg=g.yaw_cmd_deg=0;
+    for (float dir : {-1.f, 1.f}) {
+        g.yaw_motor.data_.position=(yaw_zero_deg+dir*7.25f)*rad;
+        g.yaw_motor.data_.velocity=-dir*60.f*rad;
+        g.bubin_yaw_tick(.001f,rc);
+        assert(m.saturated && g.yaw_loop.tff == -dir*1.2f);
+        expect_yaw_frame(1.5f, -dir*1.2f);
+    }
+    g.yaw_motor.data_.position=yaw_zero_deg*rad;
+    g.bubin_homing_step(.005f);
+    assert(g.homing && g.yaw_settled_s < 0);
+    g.yaw_motor.data_.velocity=0;
+    g.bubin_homing_step(.005f);
+    g.now_s+=.095;
+    g.bubin_homing_step(.005f);
+    assert(g.homing);
+    g.now_s+=.010;
+    g.bubin_homing_step(.005f);
+    assert(!g.homing);
     g.bubin_yaw_tick(.001f,rc);
     assert(m.active && !m.error && !m.integral && !m.torque);
+    expect_yaw_frame(0.f, 0.f);
 }
 
 int main() {

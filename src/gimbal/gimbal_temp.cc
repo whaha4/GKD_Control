@@ -1201,6 +1201,7 @@ namespace
         const auto fb = yaw_motor.feedback();
         const float rel = fb.data.position * kBubinRad2Deg - yaw_zero_deg;
         const bool world = mode == 'B' && neck_state == NeckState::Hold && !homing && yaw_world_valid;
+        const bool zeroing = homing && homing_step == HomingStep::YawZero;
         {
             std::lock_guard lock(robot_set->bubin_mtx);
             if (robot_set->bubin_fault) return;
@@ -1230,12 +1231,22 @@ namespace
                 c.head_pitch_delta = 0;
             } else {
                 if (!homing) yaw_target_deg = 0;
-                else if (homing_step == HomingStep::YawZero)
+                else if (zeroing)
                     yaw_target_deg = bubin_approach(yaw_target_deg, 0.f, yaw_home_speed_deg_s * dt);
                 yaw_cmd_deg = bubin_approach(yaw_cmd_deg, yaw_target_deg, yaw_home_speed_deg_s * dt);
-                c.control(tune, yaw_cmd_deg - rel, fb.data.velocity, dt,
-                          std::min(yaw_home_speed_deg_s, tune.yaw_rate_limit),
-                          std::min({tune.yaw_rel_limit_nm, tune.yaw_max_torque_nm, tune.yaw_tau_limit}));
+                const float limit = std::min({tune.yaw_rel_limit_nm, tune.yaw_max_torque_nm, tune.yaw_tau_limit});
+                if (zeroing) {
+                    // 归零用多圈相对角 PD，零速阻尼由 ID7 的 MIT Kd 提供。
+                    c.clear_pid();
+                    c.output_limit = limit;
+                    const float pd = yaw_loop.step(tune, false, yaw_cmd_deg, rel, fb.data.velocity, dt);
+                    c.error = yaw_loop.error_deg;
+                    c.torque = std::clamp(pd, -limit, limit);
+                    c.saturated = std::abs(pd) >= limit;
+                } else {
+                    c.control(tune, yaw_cmd_deg - rel, fb.data.velocity, dt,
+                              std::min(yaw_home_speed_deg_s, tune.yaw_rate_limit), limit);
+                }
             }
             yaw_loop.rate = c.rate;
             yaw_loop.error_deg = c.error;
@@ -1247,7 +1258,10 @@ namespace
             robot_set->yaw_target_rate_deg_s = c.rate;
             robot_set->bubin_yaw_world_control = world;
         }
-        yaw_motor.set_mit_torque(yaw_loop.tff);
+        if (zeroing)
+            yaw_motor.set_pos_vel(0.f, 0.f, yaw_loop.tff, yaw_motor_kd);
+        else
+            yaw_motor.set_mit_torque(yaw_loop.tff);
     }
 
     void GimbalT::bubin_demo_tick(float dt) {
