@@ -388,7 +388,7 @@ class Scope:
             label(hold, "升降使用位置 PI 和重力补偿，MIT 目标速度为 0。\n顶位只保持重力基准和预紧力矩。",
                   12, MUTED, justify="left").pack(anchor="w", pady=(7, 2))
         elif key == "head":
-            label(motion, "A 模式 IMU 回平，B 模式锁编码器角度。\nKi 用于回平和保持，设为 0 关闭积分。\nMIT Kd 协议范围 0～5，0 关闭速度反馈。\n无软件行程限位，持续推杆会累加目标。",
+            label(motion, "A 模式 IMU 回平，B 模式锁编码器角度。\nKi 用于回平和保持，设为 0 关闭积分。\nMIT Kd 协议范围 0～5，0 关闭速度反馈。\nB 模式水平 141.58°，目标限幅 ±15°。",
                   12, MUTED, justify="left").pack(anchor="w", pady=(7, 2))
         if key == "yaw":
             for name, entry in self.dm_entries.items():

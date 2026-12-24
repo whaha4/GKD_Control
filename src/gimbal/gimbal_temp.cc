@@ -1264,6 +1264,35 @@ namespace
             yaw_motor.set_mit_torque(yaw_loop.tff);
     }
 
+    void BubinPitch::Target::update(bool enabled, float measured, float velocity, float step, float dt) {
+        using namespace Config::Bubin;
+        if (manual != enabled) {
+            manual = centering = enabled;
+            deg = measured;
+            integral_deg_s = 0.f;
+        }
+        rate = enabled ? velocity : 0.f;
+        if (!enabled) {
+            deg = measured;
+            return;
+        }
+        if (centering && (rate != 0.f || step != 0.f)) {
+            centering = false;
+            deg = measured;
+        }
+        if (centering) {
+            deg = bubin_approach(deg, head_zero_deg, head_filtered_speed_deg_s * std::min(dt, .010f));
+            centering = deg != head_zero_deg;
+        } else {
+            if (rate * (deg - measured) < 0.f) deg = measured;
+            deg += rate * dt + step;
+        }
+        deg = std::clamp(deg, head_min_deg, head_max_deg);
+        if ((std::min(deg, measured) <= head_min_deg && rate < 0.f) ||
+            (std::max(deg, measured) >= head_max_deg && rate > 0.f))
+            rate = 0.f;
+    }
+
     void GimbalT::bubin_demo_tick(float dt) {
         using namespace Config::Bubin;
         Robot::Robot_set::Bubin_tune tune{};
@@ -1512,7 +1541,7 @@ namespace
         pitch_target.update(manual, head_now, request, step, dt);
         const float error = manual ? pitch_target.deg - head_now : -pitch_sign * pitch_now;
         auto &i = pitch_target.integral_deg_s;
-        const bool hold = pitch_target.rate == 0.f && step == 0.f && head_kd > 0.f &&
+        const bool hold = !pitch_target.centering && pitch_target.rate == 0.f && step == 0.f && head_kd > 0.f &&
                           head_kd == head_command_kd &&
                           tune.head_pos_kp > 0.f && tune.head_pos_ki > 0.f && std::abs(error) <= 4.f;
         if (!hold || i * error < 0.f) i = 0.f;
@@ -1531,6 +1560,12 @@ namespace
             i = std::clamp(i + tune.head_pos_ki * error * dt, -head_pos_i_max_deg_s, head_pos_i_max_deg_s);
 
         head_model_nm = tune.head_gravity_scale * BubinPitch::head_gravity(neck_fb.data.position);
+        // 到界只允许向内修正，保持重力补偿和驱动器阻尼连续。
+        if (manual && (head_now <= head_min_deg || head_now >= head_max_deg)) {
+            const float inward = head_now <= head_min_deg ? 1.f : -1.f;
+            if (inward * i < 0.f) i = 0.f;
+            if (inward * head_plan_deg_s < 0.f) head_plan_deg_s = 0.f;
+        }
         neck_tff_log = neck_out.tff;
         head_tff_log = head_model_nm;
         neck_mit_vel_rad_s = neck_out.velocity;

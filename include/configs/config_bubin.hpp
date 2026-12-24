@@ -65,6 +65,10 @@ namespace Config
         inline constexpr float neck_speed_deg_s = 60.0f;
         inline constexpr float neck_accel_deg_s2 = 700.0f;
         // 小 Pitch：A 模式 IMU 回平，B 模式保持 4310 编码器角度。PI 输出为 °/s。
+        // 颈部到顶预紧时，静止实测 4310 编码角 + IMU 原始 Pitch。抬头时编码角减小。
+        inline constexpr float head_zero_deg = 141.58f;
+        inline constexpr float head_min_deg = head_zero_deg - 15.f;
+        inline constexpr float head_max_deg = head_zero_deg + 15.f;
         inline constexpr float head_jog_speed_deg_s = 230.f;
         inline constexpr float head_velocity_ff = .5f;  // 仅缩放摇杆速度前馈，目标角仍按原速累加
         inline constexpr float head_motor_kd = 1.5f;

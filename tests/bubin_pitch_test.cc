@@ -28,7 +28,7 @@ struct Rig {
     float neck, head, torque = 2.5f, neck_speed = 0.f, head_speed = 0.f;
 
     // Nominal mounting offset for the simulated joint only.
-    explicit Rig(float start) : neck(start), head(start + 209.7f) {
+    explicit Rig(float start) : neck(start), head(Config::Bubin::head_zero_deg + (start + 67.3f)) {
         g.robot_set = std::make_shared<Robot::Robot_set>();
         g.armed = true;
         g.sample.has_quat = g.sample.has_gyro = true;
@@ -181,10 +181,21 @@ int main(int argc, char** argv) {
             else assert(std::abs(r.g.neck_cmd_deg-neck_min_deg-bottom_margin_deg)<.01f);
         }
     }
-    // B switches to the measured 4310 angle. Tilt alone cannot move the target or servo.
+    // On entry the residual from IMU leveling is removed in encoder coordinates.
+    static_assert(head_zero_deg == 141.58f && head_min_deg == 126.58f && head_max_deg == 156.58f);
+    {
+        Rig r(-67.3f);
+        r.head = 141.903f;
+        r.contact();
+        r.step(S2_MIDDLE, -.293f);
+        assert(r.g.pitch_target.deg == head_zero_deg && r.g.head_plan_deg_s < 0.f);
+        r.head = head_zero_deg;
+        r.step(S2_MIDDLE, -.293f);
+        assert(std::abs(r.g.head_plan_deg_s - r.g.pitch_target.integral_deg_s) < .01f);
+    }
+    // B tracks the encoder independently of the IMU. Test both physical directions.
     for (float dir : {-1.f, 1.f}) {
         Rig r(-67.3f);
-        r.head = -dir * 359.f;
         r.contact();
         auto& g = r.g;
         auto& target = g.pitch_target;
@@ -192,9 +203,8 @@ int main(int argc, char** argv) {
         const float initial = target.deg;
         r.step(S2_MIDDLE,dir*25.f,0,0,dir*5.f);
         assert(target.deg == initial && std::abs(g.head_plan_deg_s)<.01f);
-        // No IMU ±20, encoder ±360, or disagreement pause. No hardware is registered.
-        for (int j=0;j<20;++j) r.step(S2_MIDDLE,dir*25.f,dir*660.f,0,dir*5.f);
-        assert(g.armed && -dir*target.deg > 380.f && -dir*g.head_plan_deg_s > 229.f);
+        for (int j=0;j<200;++j) r.step(S2_MIDDLE,dir*25.f,dir*660.f,0,dir*5.f);
+        assert(g.armed && target.deg == head_zero_deg-dir*15.f && !target.rate);
         float held = target.deg;
         r.head = held;
         r.step(S2_MIDDLE,dir*27.f);
@@ -212,11 +222,25 @@ int main(int argc, char** argv) {
         assert(std::abs(target.deg-held+dir*3.f)<.001f && !g.pitch_target_delta_pending);
         g.bubin_publish_telemetry();
         assert(g.robot_set->bubin_head_target_deg==target.deg);
+        g.pitch_target_delta_pending = dir*30.f;
+        r.step(S2_MIDDLE,0);
+        assert(target.deg == head_zero_deg-dir*15.f);
+        r.head = target.deg - dir*.2f;
+        r.step(S2_MIDDLE,0,dir*660);
+        assert(!target.rate && dir*g.head_plan_deg_s > 0.f);
+        assert(std::abs(g.head_tff_log - head_gravity(r.neck*rad)) < .001f);
+        r.step(S2_MIDDLE,0,-dir*660);
+        assert(dir*(target.deg-r.head)>1.f && dir*target.rate>0.f);
         r.step(S2_DOWN,dir*8.f);
         assert(!target.manual && g.mode=='A' && dir*g.head_plan_deg_s > 49.f);
-        r.head += 8.f;
+        r.head = head_zero_deg+dir*3.f;
         r.step(S2_MIDDLE,dir*6.f);
-        assert(target.manual && std::abs(target.deg-r.head)<.001f && std::abs(g.head_plan_deg_s)<.01f);
+        assert(target.manual && target.centering && std::abs(target.deg-r.head+dir*.3f)<.001f);
+        r.step(S2_MIDDLE,0,-dir*660.f);
+        assert(!target.centering && std::abs(target.deg-r.head-dir*230.f*dt)<.001f);
+        held = target.deg;
+        r.step(S2_MIDDLE,0);
+        assert(target.deg == held);
     }
     {
         Rig r(-134);

@@ -18,7 +18,7 @@ using State = G::NeckState;
 constexpr double rad = 0.017453292519943295;
 constexpr double dt = .005;
 constexpr double top = -67.3;
-constexpr double head_at_top = 142.2;
+constexpr double head_at_top = Config::Bubin::head_zero_deg;
 // 仅用于离线对比原机械行程，控制器不读取这些数值。
 // 20° 仅用于对比旧模型。控制器没有这个限制。
 constexpr double reference_limit = 20.;
@@ -251,7 +251,7 @@ struct Rig {
         g.neck_state=State::Hold;
     }
     enum class Move { Half, Full, Release, Reverse };
-    // Finite inputs exercise hold and reversal without relying on a software end stop.
+    // Finite inputs exercise hold and reversal near the 15° target limits.
     // legacy=true replays the original sustained commands against the former 20° envelope.
     bool manual_motion(int dir, Move move, bool legacy=false) {
         using namespace Config::Bubin;
@@ -266,6 +266,7 @@ struct Rig {
             angle=std::max({angle,std::abs(tick_lo),std::abs(tick_hi)});
             relative=std::max({relative,std::abs(offset+tick_lo),std::abs(offset+tick_hi)});
             return g.armed && g.mode=='B' && g.neck_state==State::Hold &&
+                   g.pitch_target.deg>=head_min_deg && g.pitch_target.deg<=head_max_deg &&
                    tick_lo>=-reference_limit && tick_hi<=reference_limit;
         };
         phase=legacy?"legacy_prep":"manual_prep";
@@ -339,15 +340,19 @@ struct Rig {
         start_hold();
         L.raw_tau=.008;
         head_bias_nm=-.85;
-        double at12=-1,at18=-1;
+        // 在 15° 目标限位内测量带载末段响应，同时检查目标没有越界。
+        double at12=-1,at14=-1;
         for (int j=0; j<300 && g.armed; ++j) {
             tick(S2_MIDDLE,j<16 ? 660.f : 0.f);
             if (tick_hi>reference_limit || tick_lo<-reference_limit) return false;
             if (at12<0 && pitch()>=12.) at12=g.now_s;
-            if (at18<0 && pitch()>=18.) at18=g.now_s;
+            if (g.pitch_target.deg<head_min_deg) return false;
+            if (at14<0 && pitch()>=14.) at14=g.now_s;
         }
-        std::printf("%s loaded_raise 12_to_18_ms=%.0f end=%.2f\n", L.name,1000*(at18-at12),pitch());
-        return g.armed && at12>=0 && at18>=at12 && at18-at12<.15;
+        const bool ok=g.armed && g.pitch_target.deg==head_min_deg && at12>=0 && at14>=at12 && at14-at12<.15;
+        std::printf("%s loaded_raise 12_to_14_ms=%.0f end=%.2f ok=%d\n",
+                    L.name,at14<0 ? -1. : 1000*(at14-at12),pitch(),int(ok));
+        return ok;
     }
     // 同一编码器目标，对比松杆保持时的带载静差和卸载后的行程。
     bool hold_load(int dir, float ki, double& error, double bias=.40) {

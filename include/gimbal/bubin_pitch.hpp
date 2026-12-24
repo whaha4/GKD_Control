@@ -75,24 +75,11 @@ struct Dwell {
 };
 
 // B 模式使用电机坐标，deg 和 rate 都以 4310 编码器正向为正。
-// 切换控制源时从实测角接管，不能把世界角或上次的目标当作电机位置。
+// 切入 B 时从实测角向标定水平点过渡，首次手动或联动输入结束回平。
 struct Target {
     float deg = 0.f, rate = 0.f, integral_deg_s = 0.f;
-    bool manual = false;
+    bool manual = false, centering = false;
 
-    void update(bool enabled, float measured, float velocity, float step, float dt) {
-        if (manual != enabled) {
-            manual = enabled;
-            deg = measured;
-            integral_deg_s = 0.f;
-        }
-        rate = enabled ? velocity : 0.f;
-        if (!enabled) {
-            deg = measured;
-            return;
-        }
-        if (rate * (deg - measured) < 0.f) deg = measured;
-        deg += rate * dt + step;
-    }
+    void update(bool enabled, float measured, float velocity, float step, float dt);
 };
 }  // namespace Gimbal::BubinPitch

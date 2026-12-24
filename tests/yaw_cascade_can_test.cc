@@ -109,7 +109,7 @@ static void follow_position() {
             motor.data_ = {deg * rad, 0, 0};
         };
         feedback(g.neck_motor, g.contact_angle_deg);
-        feedback(g.head_motor, 142.2f); // 顶位附近的头轴编码器读数
+        feedback(g.head_motor, head_zero_deg); // 顶位水平，避免引入俯仰位置误差
         feedback(g.yaw_motor, encoder);
         auto &rc = rs.bubin_rc;
         rc.s1 = S1_MIDDLE;
