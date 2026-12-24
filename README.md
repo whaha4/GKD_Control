@@ -1,56 +1,41 @@
-# GKD 电视一体电控部分代码
-- 本项目是为哨兵开发的电视一体代码的衍生泛用版本。
+# 新步兵控制程序 · new_infantry
 
-  ![logo](img/logo.png)
+本分支默认构建 Linux x86_64 的 `bubin` Release。参数统一在 [config_bubin.hpp](include/configs/config_bubin.hpp) 中配置，修改后重新编译。调试工具保留在 `yaw-simple` 分支。
 
-## Documentation
-[doc](doc/doc.md "doc")
+**实车验证仍未完成。** 当前大 Pitch 配置为 120°/s 和 1400°/s²。五组离线往返模型的触顶速度都超过 13°/s 判据，最高 27.82°/s。详见[大 Pitch 测试结果](doc/bubin_neck_chain.md)。此版本没有 GUI 远程急停，也没有摩擦轮离线使能拦截和运行时离线锁机。实车试验前须先解决机械冲击风险，准备独立断电手段和可靠防坠支撑，清空运动范围。
 
-[hardware_manager](doc/hardware_manager.md "doc")
+## 编译
 
-## Building
-Using bash like command line to build
-- GNU/Make
-```
-$ make $(robot_type) -j8
-$ make run
-```
-
-- CMake
-```
-$ mkdir build
-$ cd build && make -j 8
-$ make run
-```
-## 使用Docker开发
-为了节省同学们在配置环境上的时间，我们隆重推出基于Docker的开发方式。首先，你应该安装docker，然后在vscode中安装Dev Containers插件，这时再在vscode
-中打开后就会弹出一个弹窗让你在docker中打开。点确定，然后打开《三角洲行动》，在普坝跑把刀，结束时环境就应该配好了。如果报错了，大概是网络问题，重试几次或者开梯子就行了。
-
-环境配好后会自动调用xmake生成compile_commands,这个过程会自动安装第三方库，在终端输入 `y` 确认安装就可以了。
-
-
-## 使用 XMake 编译
-XMake 是一个基于 Lua 的轻量级跨平台构建工具，使用 xmake.lua 维护项目构建，相比 makefile/CMakeLists.txt，配置语法更加简洁直观，对新手非常友好，短时间内就能快速入门，能够让用户把更多的精力集中在实际的项目开发上。
-### 安装 XMake
-`curl -fsSL https://xmake.io/shget.text | bash`
-
-### 1.设置编译选项
+在内层工程根目录使用 Xmake 和支持 C++23 的 Clang。Linux 串口库直接使用仓库内的源码。首次构建或从其他分支切换后清除旧的构建配置并重新构建，避免运行上个分支遗留的同名文件。
 
 ```bash
-xmake config --type=<type> --mode=<debug/release>
+xmake f -c -y -m release --type=bubin
+xmake build -r -j 6
 ```
 
-其中 `<type>` 为 `sentry`、`infantry`、`hero` 之一，`mode` 表示当前以 `debug` 模式编译还是 `release` 模式。
+后续修改可直接运行 `xmake`。输出为 `build/linux/x86_64/release/bubin`。运行时只需启动脚本和该可执行文件，保持目录结构，并确保系统动态库可用。无需 Windows 上位机、Python 或联网安装调参依赖。
 
-在使用过程中，你可以随时运行上面的目录来修改编译选项。
+## 运行
 
-### 2.编译
+先检查 can0、can1、遥控器串口 `/dev/IMU_HERO` 和配置中的 DM-IMU-L1 设备路径。确认固件与硬件一致。程序使用本机 UDP 11451 接收自瞄数据，向 127.0.0.1:11453 发送姿态。当前接收回调只更新自瞄字段，不直接接管运动或发射。
 
 ```bash
-xmake
+./run.sh
 ```
-### 
 
-在构建过程中会要求安装第三方库，输入 `y` 即可。
+脚本直接执行已编译程序。程序保留单实例检查、启动和故障提示以及正常退出处理。遥控在线、摇杆连续回中 400 ms 且 S2 不在上位等条件满足后，系统可能自动使能并归位。S2 上位是保持状态，不能视作断电。Ctrl+C 或 SIGTERM 触发程序退出流程。现场故障时优先使用独立的物理急停。
 
-在编译结束后，你可以在输出文件夹中找到编译结果，生成的二进制文件名与第一步中设置的 `type` 一致。输出文件夹位于 `build` 目录下，并按照以下规则命名：[平台]\\[架构]\\[编译模式]。例如，假设在x86的linux上以 release模式编译，那么输出的文件位于 build\linux\x86_64\release下。
+没有 TCP 9001、在线调参、自动整定、单轮测试、周期打印或整机 CSV。旧的 runmode 选项已移除，旧台架环境变量不再生效。构建优化等级与车辆运行方式相互独立。
+
+## 控制与验证
+
+- [Yaw 及底盘跟随](doc/yaw_cascade.md)
+- [双 Pitch](doc/bubin_pitch.md)
+- [大 Pitch 四状态与测试局限](doc/bubin_neck_chain.md)
+
+```bash
+bash tests/run_yaw_cascade.sh
+bash tests/run_bubin_pitch.sh dynamics
+```
+
+第一条执行离线功能测试，使用模拟反馈和模拟 CAN。自瞄回环测试需要本机 UDP 11451、11453 空闲。第二条执行独立动力学回归，当前仍会报告失败。两条命令均不运行整机。
