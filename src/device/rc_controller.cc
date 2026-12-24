@@ -45,6 +45,13 @@ namespace Device
         const uint64_t now_ms = static_cast<uint64_t>(
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now().time_since_epoch()).count());
+        static constexpr float MAX_SPIN_SPEED = 1.8f;
+        static constexpr float MIN_SPIN_SPEED = 1.2f;
+        static constexpr float spin_acc = 6.f;
+        static bool spin_key_pressed_last = false;
+        static const auto runtime_begin = std::chrono::steady_clock::now();
+        const auto elapsed_seconds = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - runtime_begin).count();
         {
             std::lock_guard lock(robot_set->bubin_mtx);
             auto &rc = robot_set->bubin_rc;
@@ -72,6 +79,45 @@ namespace Device
             // 首次使能与复位仍要求 S2 离开上位。
             rc.stamp(now_ms, valid, pkg.s2 != S2_UP, Config::Bubin::rc_deadband,
                      Config::Bubin::rc_timeout_ms);
+
+            const bool keyboard_move = (pkg.key & (KEY_W | KEY_A | KEY_S | KEY_D)) != 0;
+            if (keyboard_move) {
+                fp32 vx = 0.f, vy = 0.f;
+                if (pkg.key & KEY_D) ++vx;
+                if (pkg.key & KEY_A) --vx;
+                if (pkg.key & KEY_W) ++vy;
+                if (pkg.key & KEY_S) --vy;
+                robot_set->vx_set = vx * 1.2f;
+                robot_set->vy_set = vy * 1.2f;
+            } else {
+                const auto axis = [](int value) -> fp32 {
+                    const fp32 mag = std::clamp(
+                        (std::abs(value) - Config::Bubin::rc_deadband) /
+                        (660.0f - Config::Bubin::rc_deadband), 0.0f, 1.0f);
+                    return std::copysign(mag, static_cast<fp32>(value));
+                };
+                robot_set->vx_set = axis(pkg.ch3) * CHASSIS_SPEED_SCALE;
+                robot_set->vy_set = axis(pkg.ch2) * CHASSIS_SPEED_SCALE;
+            }
+
+            if (pkg.key & KEY_R) {
+                if (!spin_key_pressed_last) robot_set->spin_state = !robot_set->spin_state;
+                spin_key_pressed_last = true;
+            } else {
+                spin_key_pressed_last = false;
+            }
+            if (robot_set->spin_state) {
+                robot_set->wz_set = std::sin(elapsed_seconds / 1000.0f * spin_acc) *
+                    (MAX_SPIN_SPEED - MIN_SPIN_SPEED) / 2.f +
+                    (MAX_SPIN_SPEED + MIN_SPIN_SPEED) / 2.f;
+            } else {
+                const fp32 mag = std::clamp(
+                    (std::abs(pkg.ch0) - Config::Bubin::rc_deadband) /
+                    (660.0f - Config::Bubin::rc_deadband), 0.0f, 1.0f);
+                const fp32 ch0 = std::copysign(mag, static_cast<fp32>(pkg.ch0));
+                robot_set->wz_set = (M_PIf / 180.f) * Config::Bubin::yaw_ch0_sign *
+                    ch0 * Config::Bubin::yaw_rc_speed_deg_s;
+            }
         }
         update_time();
         return;

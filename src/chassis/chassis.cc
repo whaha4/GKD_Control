@@ -161,16 +161,13 @@ namespace Chassis
     }
 
 #ifdef CONFIG_BUBIN
-    std::array<fp32, 4> bubin_mix(const ChassisConfig &config, const Robot::Robot_set::Bubin_rc_snapshot &rc,
+    std::array<fp32, 4> bubin_mix(const ChassisConfig &config,
                                  const Robot::Robot_set::Bubin_tune &tune, BubinYawFeedback yaw, fp32 dt,
-                                 BubinFollow &follow, fp32 &w_follow) {
+                                 BubinFollow &follow, fp32 &w_follow,
+                                 fp32 vx_set, fp32 vy_set, fp32 wz_set) {
         using namespace Config::Bubin;
-        auto axis = [](int value) -> fp32 {
-            const fp32 mag = std::clamp((std::abs(value) - rc_deadband) / (660.0f - rc_deadband), 0.0f, 1.0f);
-            return std::copysign(mag, static_cast<fp32>(value));
-        };
-        const fp32 x0 = tune.chassis_max_wheel_mps * axis(rc.ch3);
-        const fp32 y0 = tune.chassis_max_wheel_mps * config.lateral_sign * axis(rc.ch2);
+        const fp32 x0 = vx_set;
+        const fp32 y0 = config.lateral_sign * vy_set;
         const fp32 heading = UserLib::rad_format(yaw.rel_rad);
         const fp32 c = std::cos(heading), s = std::sin(heading);
         const fp32 x = c * x0 - s * y0;
@@ -187,8 +184,7 @@ namespace Chassis
             w = w_follow;
         } else {
             follow.reset();
-            const fp32 omega = (M_PIf / 180.f) * yaw_ch0_sign * axis(rc.ch0) * config.turn_rate_deg_s;
-            w = std::clamp(omega / config.yaw_rate_per_mps, -turn_mps, turn_mps);
+            w = std::clamp(wz_set / config.yaw_rate_per_mps, -turn_mps, turn_mps);
         }
         return {-x + y + w, x + y + w, x - y + w, -x - y + w};
     }
@@ -250,6 +246,7 @@ namespace Chassis
             fp32 rel_rad = 0.0f;
             bool yaw_world_follow = false;
             fp32 rotor_rad_s = 0, target_deg_s = 0;
+            fp32 vx_set = 0, vy_set = 0, wz_set = 0;
             const float follow_dt = std::chrono::duration<float>(tic - previous).count();
             previous = tic;
             const bool yaw_test = robot_set->yaw_sweep.enabled;
@@ -261,6 +258,9 @@ namespace Chassis
                 yaw_world_follow = robot_set->bubin_yaw_world_control;
                 rotor_rad_s = robot_set->follow_rotor_rad_s;
                 target_deg_s = robot_set->yaw_target_rate_deg_s;
+                vx_set = robot_set->vx_set;
+                vy_set = robot_set->vy_set;
+                wz_set = robot_set->wz_set;
                 robot_set->bubin_chassis_ok = wheels_ok;
                 const auto now = WheelBench::Clock::now();
                 const auto ms = static_cast<uint64_t>(std::chrono::duration_cast<
@@ -333,8 +333,8 @@ namespace Chassis
                                        follow_dt, config.follow_dir, true);
                 request.fill(w_follow);
             } else {
-                request = bubin_mix(config, rc, tune, {rel_rad, rotor_rad_s, yaw_world_follow},
-                                    follow_dt, follow, w_follow);
+                request = bubin_mix(config, tune, {rel_rad, rotor_rad_s, yaw_world_follow},
+                                    follow_dt, follow, w_follow, vx_set, vy_set, wz_set);
             }
             bubin_wheel_targets(request, tune.chassis_max_wheel_mps, tune.chassis_accel_mps2, dt, bubin_target);
 
