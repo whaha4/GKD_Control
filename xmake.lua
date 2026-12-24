@@ -1,9 +1,9 @@
 add_rules("mode.debug", "mode.release")
-add_requires("serial")
+set_defaultmode("release")
 set_toolchains("clang")
 
 option("type")
-set_default("infantry")
+set_default("bubin")
 set_showmenu(true)
 set_description("指定要编译的机器人类型")
 set_values("infantry", "hero", "sentry", "bubin")
@@ -12,23 +12,9 @@ after_check(function(option)
 	option:set("basename", option:value())
 end)
 
-option("runmode")
-set_default("drive")
-set_showmenu(true)
-set_description("运行模式: drive=纯跑车, gui=GUI调参, print=终端打印, debug=全开")
-set_values("drive", "gui", "print", "debug")
-after_check(function(option)
-	local mode = option:value()
-	if mode == "gui" or mode == "debug" then
-		option:add("defines", "GKD_ENABLE_SCOPE")
-	end
-	if mode == "print" or mode == "debug" then
-		option:add("defines", "GKD_ENABLE_PRINT")
-	end
-	if mode == "debug" then
-		option:add("defines", "GKD_ENABLE_CSV")
-	end
-end)
+if get_config("type") ~= "bubin" then
+    add_requires("serial")
+end
 
 target("GKDControl")
 set_kind("binary")
@@ -48,10 +34,19 @@ add_includedirs(
 	"./include/io",
 	"./include/shoot"
 )
-add_packages("serial")
+if get_config("type") == "bubin" then
+    -- Use the tracked Linux serial implementation, including on an offline NUC.
+    add_includedirs("3rdparty/include")
+    add_files("3rdparty/src-serial/src/serial.cc",
+              "3rdparty/src-serial/src/impl/unix.cc",
+              "3rdparty/src-serial/src/impl/list_ports/list_ports_linux.cc")
+    add_syslinks("pthread")
+else
+    add_packages("serial")
+end
 set_warnings("allextra")
 
-add_options("type", "runmode")
+add_options("type")
 set_basename(get_config("type"))
 
 if is_mode("debug") then

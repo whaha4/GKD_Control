@@ -15,9 +15,6 @@
 #include "shoot.hpp"
 #include "socket_interface.hpp"
 #include "logger.hpp"
-#ifdef CONFIG_BUBIN
-#include "io/scope_server.hpp"
-#endif
 
 namespace Robot
 {
@@ -47,9 +44,6 @@ namespace Robot
         IFDEF(CONFIG_SENTRY, Gimbal::GimbalT gimbal_sentry);
 
         Device::Super_Cap super_cap;
-#ifdef CONFIG_BUBIN
-        IO::ScopeServer scope_server{Config::Bubin::scope_port};
-#endif
     };
 
 }  // namespace Robot

@@ -147,7 +147,6 @@ namespace Config
         inline constexpr float control_period_s = 0.005f; // Shoot
         inline constexpr float show_period_s = 0.50f;
         inline constexpr float log_period_s = 0.010f;
-        inline constexpr uint16_t scope_port = 9001;
 
         // ---- 射击 ----
         inline constexpr float friction_targets[2] = {25.0f, -25.0f}; // 输出轴 rad/s（兼容保留）

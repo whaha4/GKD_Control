@@ -151,13 +151,6 @@ namespace Robot
     void Robot_ctrl::start() {
         threads.emplace_back(&Config::GimbalType::task, &gimbal);
         threads.emplace_back(&Chassis::Chassis::task, &chassis);
-#ifdef CONFIG_BUBIN
-#ifdef GKD_ENABLE_SCOPE
-        // 在线调参/实时曲线 TCP 服务（runmode=gui/debug，端口 9001）
-        if (!robot_set->yaw_sweep.local)
-            threads.emplace_back(&IO::ScopeServer::task, &scope_server, robot_set);
-#endif
-#endif
 #ifndef CONFIG_BUBIN
         threads.emplace_back(&Device::Dji_referee::task, &referee);
         threads.emplace_back(&Device::Dji_referee::task_ui, &referee);
