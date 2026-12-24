@@ -86,7 +86,10 @@ namespace IO
         client.sin_addr.s_addr = inet_addr(ip.c_str());
         client.sin_port = htons(port);
         clients.insert(std::pair<uint8_t, sockaddr_in>(header, client));
-        // LOG_INFO("ip %s, port %d\n", ip.c_str(), port);
+#ifdef CONFIG_BUBIN
+        // init 先注册回调再添加固定客户端，沿用原来的接收线程就绪标志。
+        auto_aim_ready.store(true);
+#endif
     }
 
     Server_socket_interface::~Server_socket_interface() {

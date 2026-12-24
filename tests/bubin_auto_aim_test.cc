@@ -28,41 +28,19 @@ int main() {
     assert(setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
 
     Gimbal::GimbalT g(Config::gimbal_config);
-    g.robot_set = std::make_shared<Robot::Robot_set>();
-    auto &r = *g.robot_set;
+    auto robot = std::make_shared<Robot::Robot_set>();
+    auto &r = *robot;
     Device::Rc_Controller rc(Config::rc_controller_serial);
-    rc.init(g.robot_set); // No serial device registered. Inject frames via unpack().
+    rc.init(robot); // No serial device registered. Inject frames via unpack().
     Types::ReceivePacket_RC_CTRL input{};
     input.s1 = S1_MIDDLE;
     input.s2 = S2_MIDDLE;
     input.mouse_r = 1;
     for (const auto &name : Config::SocketInitList) IO::io<SOCKET>.insert(name);
-    g.bubin_init_auto_aim();
-    Types::ReceivePacket_DmImu pkt{};
-    pkt.frame_type = 0x02;
-    pkt.gyro[2] = 1.f;
-    g.imu.unpack_dm(pkt);
-    pkt.frame_type = 0x03;
-    pkt.euler_deg[0] = -15.f;
-    pkt.euler_deg[1] = 7.5f;
-    pkt.euler_deg[2] = -72.f;
-    g.imu.unpack_dm(pkt);
-    g.sample = g.imu.snapshot(.2f);
-    g.yaw_world_valid = true;
-    g.bubin_update_world_yaw(.001f);
-    g.bubin_update_auto_aim();
-    Robot::SendAutoAimInfo reply{};
+    g.init(robot);
+    assert(g.yaw_set == &r.gimbalT_1_yaw_set && g.pitch_set == &r.gimbalT_1_pitch_set);
+    addr.sin_port = htons(11451);
     socklen_t size = sizeof(addr);
-    assert(recvfrom(client, &reply, sizeof(reply), MSG_TRUNC,
-                    reinterpret_cast<sockaddr*>(&addr), &size) == sizeof(reply));
-    assert(ntohs(addr.sin_port) == 11451 && addr.sin_addr.s_addr == htonl(INADDR_LOOPBACK));
-    assert(reply.header == 0x6a && reply.red == Config::Bubin::auto_aim_red);
-    constexpr float rad = M_PIf / 180.f;
-    assert(reply.yaw == -72.f * rad && reply.pitch == 7.5f * rad && reply.roll == -15.f * rad);
-    assert(std::abs(g.yaw_world_deg - reply.yaw / rad) < 1e-4f);
-    float pitch;
-    assert(g.bubin_imu_pitch_deg(pitch) && std::abs(pitch - reply.pitch / rad) < 1e-4f);
-
     const auto send_frame = [&](const Robot::Auto_aim_control &p, size_t n = 14) {
         assert(sendto(client, &p, n, 0, reinterpret_cast<sockaddr*>(&addr), size) == ssize_t(n));
     };
@@ -96,14 +74,7 @@ int main() {
     {
         std::lock_guard lock(r.bubin_mtx);
         assert(g.receive_auto_aim == good && r.cv_fire);
-        g.receive_auto_aim -= 301ms;
     }
-    rc.unpack(input);
-    g.bubin_update_auto_aim();
-    assert(r.auto_aim_status && !r.is_aiming && !r.cv_fire);
-    send_frame(cmd);
-    wait_for_rx(good);
-    assert(r.is_aiming);
     input.mouse_r = 0;
     rc.unpack(input);
     assert(!r.auto_aim_status && !r.cv_fire && !r.is_aiming);
@@ -114,6 +85,46 @@ int main() {
     input.mouse_r = 1;
     rc.unpack(input);
     assert(r.auto_aim_status && !r.bubin_shoot.friction);
+    send_frame(cmd);
+    wait_for_rx(good);
+    {
+        std::lock_guard lock(r.bubin_mtx);
+        assert(r.is_aiming && r.cv_fire);
+        g.receive_auto_aim -= 301ms;
+    }
+    rc.unpack(input);
+    Types::ReceivePacket_DmImu pkt{};
+    pkt.frame_type = 0x02;
+    pkt.gyro[2] = 1.f;
+    g.imu.unpack_dm(pkt);
+    pkt.frame_type = 0x03;
+    pkt.euler_deg[0] = -15.f;
+    pkt.euler_deg[1] = 7.5f;
+    pkt.euler_deg[2] = -72.f;
+    g.imu.unpack_dm(pkt);
+
+    g.sample = g.imu.snapshot(Config::Bubin::imu_timeout_s);
+    g.yaw_world_valid = true;
+    g.bubin_update_world_yaw(.001f);
+    const auto yaw = g.yaw_world_deg;
+    float pitch;
+    assert(g.bubin_imu_pitch_deg(pitch));
+
+    // Exercise the real task loop with only loopback UDP registered, no CAN or serial.
+    std::thread loop(&Gimbal::GimbalT::task, &g);
+    Robot::SendAutoAimInfo reply{};
+    assert(recvfrom(client, &reply, sizeof(reply), MSG_TRUNC,
+                    reinterpret_cast<sockaddr*>(&addr), &size) == sizeof(reply));
+    assert(ntohs(addr.sin_port) == 11451 && addr.sin_addr.s_addr == htonl(INADDR_LOOPBACK));
+    assert(reply.header == 0x6a && reply.red == Config::Bubin::auto_aim_red);
+    constexpr float rad = M_PIf / 180.f;
+    assert(std::abs(reply.yaw - yaw * rad) < 1e-6f && std::abs(reply.pitch - pitch * rad) < 1e-6f);
+    assert(reply.yaw == -72.f * rad && reply.pitch == 7.5f * rad && reply.roll == -15.f * rad);
+    {
+        std::lock_guard lock(r.bubin_mtx);
+        assert(r.auto_aim_status && !r.is_aiming && !r.cv_fire);
+        assert(!r.bubin_armed && !r.bubin_drive);
+    }
     close(client);
     std::printf("PASS Bubin UDP 11451/11453, 14-byte frames, IMU, red=%d, RC, timeout, isolation\n",
                 int(reply.red));

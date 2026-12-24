@@ -25,11 +25,6 @@ namespace IO
         void task();
         void add_client(uint8_t header, std::string ip, int port);
 
-#ifdef CONFIG_BUBIN
-        // IO::insert 先启动接收线程。等客户端和回调都注册好再分发数据。
-        void start_auto_aim() { auto_aim_ready.store(true); }
-#endif
-
         template<typename T>
         void send(const T &pkg) {
             if (sockfd < 0) return;

@@ -115,20 +115,25 @@ void yaw_speed_log_write(int gimbal_id, float target_rad_s, float actual_rad_s, 
 
 namespace Gimbal
 {
+    namespace {
+        constexpr auto kAutoAimTimeout = std::chrono::milliseconds(300);
 #ifdef CONFIG_BUBIN
+        uint64_t bubin_steady_ms() {
+            return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count());
+        }
+#endif
+    }  // namespace
+
     GimbalT::GimbalT(const GimbalConfig &config)
-        : robot_set(nullptr),
-          config(config),
+        : config(config),
+#ifdef CONFIG_BUBIN
           neck_motor(config.bubin_neck_motor_config.value()),
           head_motor(config.bubin_head_motor_config.value()),
           yaw_motor(config.bubin_yaw_motor_config.value()),
           imu(config.imu_serial_port),
-          shoot(config.shoot_config) {
-    }
 #else
-    GimbalT::GimbalT(const GimbalConfig &config)
-        : config(config),
-          imu_yaw(config.imu_serial_port),  
+          imu_yaw(config.imu_serial_port),
           imu_pitch(config.imu_serial_port_pitch.empty() ? config.imu_serial_port
                                                         : config.imu_serial_port_pitch),
 #ifdef CONFIG_INFANTRY
@@ -139,45 +144,29 @@ namespace Gimbal
           yaw_motor(config.yaw_motor_config),
 #endif
           pitch_motor(config.pitch_motor_config),
-          yaw_set(nullptr),
           another_yaw_set(nullptr),
           another_pitch_set(nullptr),
-          pitch_set(nullptr),
           yaw_rela(nullptr),
-          shoot(config.shoot_config) {
-        receive_auto_aim = std::chrono::steady_clock::now();
-    }
 #endif
+          shoot(config.shoot_config) {
+#ifndef CONFIG_BUBIN
+        receive_auto_aim = std::chrono::steady_clock::now();
+#endif
+    }
 
     void GimbalT::init(const std::shared_ptr<Robot::Robot_set> &robot) {
         robot_set = robot;
+        shoot.init(robot);
+        const bool first = config.gimbal_id == 1;
+        yaw_set = first ? &robot_set->gimbalT_1_yaw_set : &robot_set->gimbalT_2_yaw_set;
+        pitch_set = first ? &robot_set->gimbalT_1_pitch_set : &robot_set->gimbalT_2_pitch_set;
+
 #ifdef CONFIG_BUBIN
-        shoot.init(robot);
         imu.enable();
-        bubin_init_auto_aim();
-        Hardware::DMMotorManager::register_motor(neck_motor);
-        Hardware::DMMotorManager::register_motor(head_motor);
-        Hardware::DMMotorManager::register_motor(yaw_motor);
-        if (!neck_motor.registered() || !head_motor.registered() || !yaw_motor.registered()) {
-            LOG_ERR("Gimbal bubin: DM motor register failed (neck=%d head=%d yaw=%d)\n",
-                    neck_motor.registered(), head_motor.registered(), yaw_motor.registered());
-        }
-        return;
 #else
-        shoot.init(robot);
-        if (config.gimbal_id == 1) {
-            yaw_set = &robot_set->gimbalT_1_yaw_set;
-            another_yaw_set = &robot_set->gimbalT_2_yaw_set;
-            another_pitch_set = &robot_set->gimbalT_2_pitch_set;
-            pitch_set = &robot_set->gimbalT_1_pitch_set;
-            yaw_rela = &robot_set->gimbalT_1_yaw_reletive;
-        } else {
-            yaw_set = &robot_set->gimbalT_2_yaw_set;
-            another_yaw_set = &robot_set->gimbalT_1_yaw_set;
-            another_pitch_set = &robot_set->gimbalT_1_pitch_set;
-            pitch_set = &robot_set->gimbalT_2_pitch_set;
-            yaw_rela = &robot_set->gimbalT_2_yaw_reletive;
-        }
+        another_yaw_set = first ? &robot_set->gimbalT_2_yaw_set : &robot_set->gimbalT_1_yaw_set;
+        another_pitch_set = first ? &robot_set->gimbalT_2_pitch_set : &robot_set->gimbalT_1_pitch_set;
+        yaw_rela = first ? &robot_set->gimbalT_1_yaw_reletive : &robot_set->gimbalT_2_yaw_reletive;
 
         yaw_motor.setCtrl(Pid::PidPosition(config.yaw_rate_pid_config, yaw_gyro)); //速度环     
         pitch_motor.setCtrl(
@@ -198,34 +187,45 @@ namespace Gimbal
         imu_pitch.enable();
         yaw_motor.enable();
         pitch_motor.enable();
+#endif
 
-        IO::io<SOCKET>["AUTO_AIM_CONTROL"]->add_client(
-            config.header, config.auto_aim_ip, config.auto_aim_port);
+        auto *socket = IO::io<SOCKET>["AUTO_AIM_CONTROL"];
+        socket->register_callback_key(config.header, [this](const Robot::Auto_aim_control &vc) {
+#ifdef CONFIG_BUBIN
+            if (!std::isfinite(vc.yaw_set) || !std::isfinite(vc.pitch_set)) return;
+            std::lock_guard lock(robot_set->bubin_mtx);
+#endif
+            receive_auto_aim = std::chrono::steady_clock::now();
+            if (!robot_set->auto_aim_status) return;
+#ifdef CONFIG_BUBIN
+            if (robot_set->bubin_fault ||
+                !robot_set->bubin_rc.fresh(bubin_steady_ms(), Config::Bubin::rc_timeout_ms)) return;
+            // Bubin 只记录视觉字段，不接管云台和发射机构。
+            robot_set->is_aiming = true;
+#else
+            if (robot_set->mode == Types::ROBOT_MODE::ROBOT_INIT) return;
+            robot_set->set_mode(Types::ROBOT_MODE::ROBOT_FOLLOW_GIMBAL);
+            if (vc.fire && ISDEF(CONFIG_SENTRY)) robot_set->shoot_open |= config.gimbal_id;
+            if ((robot_set->shoot_open & (3 - config.gimbal_id)) == 0) {
+                *another_yaw_set = vc.yaw_set;
+                *another_pitch_set = vc.pitch_set;
+            }
+#endif
+            robot_set->cv_fire = vc.fire;
+            *yaw_set = vc.yaw_set;
+            *pitch_set = vc.pitch_set;
+        });
+        socket->add_client(config.header, config.auto_aim_ip, config.auto_aim_port);
 
-        IO::io<SOCKET>["AUTO_AIM_CONTROL"]->register_callback_key(
-            config.header, [this](const Robot::Auto_aim_control &vc) {
-                // LOG_INFO("socket recive %f %f %d %d\n",vc.yaw_set,vc.pitch_set,vc.fire,config.gimbal_id);
-                receive_auto_aim = std::chrono::steady_clock::now();
-                if (robot_set->auto_aim_status && robot_set->mode != Types::ROBOT_MODE::ROBOT_INIT) {
-                    robot_set->set_mode(Types::ROBOT_MODE::ROBOT_FOLLOW_GIMBAL);
-                    robot_set->cv_fire = vc.fire;
-                    if (vc.fire && ISDEF(CONFIG_SENTRY)) {
-                        robot_set->shoot_open |= config.gimbal_id;
-                    }
-
-                    if ((robot_set->shoot_open & (3 - config.gimbal_id)) == 0) {
-                        *another_yaw_set = vc.yaw_set;
-                        *another_pitch_set = vc.pitch_set;
-                    }
-                    // LOG_INFO("status:%d\n",robot_set->auto_aim_status);
-                    // LOG_INFO("yaw:%f,pitch:%f\n",vc.yaw_set,vc.pitch_set);
-                    // if (!ISDEF(CONFIG_SENTRY) && !robot_set->auto_aim_status)
-                    //     return;
-                    *yaw_set = vc.yaw_set;
-                    *pitch_set = vc.pitch_set;
-                }
-            });
-
+#ifdef CONFIG_BUBIN
+        Hardware::DMMotorManager::register_motor(neck_motor);
+        Hardware::DMMotorManager::register_motor(head_motor);
+        Hardware::DMMotorManager::register_motor(yaw_motor);
+        if (!neck_motor.registered() || !head_motor.registered() || !yaw_motor.registered()) {
+            LOG_ERR("Gimbal bubin: DM motor register failed (neck=%d head=%d yaw=%d)\n",
+                    neck_motor.registered(), head_motor.registered(), yaw_motor.registered());
+        }
+#else
         std::thread check_auto_aim([this] {
             while (true) {
                 if (robot_set->sentry_follow_gimbal) {
@@ -233,8 +233,7 @@ namespace Gimbal
                         CONFIG_SENTRY, robot_set->set_mode(Types::ROBOT_MODE::ROBOT_FOLLOW_GIMBAL));
                     continue;
                 }
-                if (std::chrono::steady_clock::now() - receive_auto_aim >
-                    std::chrono::milliseconds(300)) {
+                if (std::chrono::steady_clock::now() - receive_auto_aim > kAutoAimTimeout) {
                     if (robot_set->auto_aim_status || robot_set->cv_fire) {
                         robot_set->shoot_open &= ~config.gimbal_id;
                     }
@@ -439,125 +438,6 @@ namespace Gimbal
 #endif
     }
 
-    [[noreturn]] void GimbalT::task() {
-#ifdef CONFIG_BUBIN
-        bubin_task_run();
-#else
-        std::jthread shoot_thread(&Shoot::Shoot::task, &shoot);
-        static const auto runtime_begin = std::chrono::steady_clock::now();
-        Types::ROBOT_MODE last_mode = robot_set->mode;
-        int init_time = 0;
-        while (true) {
-            const auto elapsed_milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>
-            (std::chrono::steady_clock::now() - runtime_begin) .count();
-            update_data();
-
-            if(last_mode != Types::ROBOT_INIT && robot_set->mode == Types::ROBOT_INIT){
-                init_time = 0;
-            }
-
-            last_mode = robot_set->mode;
-
-            // {                
-            //     static constexpr float MAX_POINT = -0.1f;
-            //     static constexpr float MIN_POINT = 0.1f;
-
-            //     robot_set->gimbalT_1_yaw_set = std::sin(elapsed_milliseconds / 1000.0f * 24 ) * ( MAX_POINT - MIN_POINT) / 2 + (MAX_POINT + MIN_POINT) / 2;
-            //     robot_set->gimbalT_1_yaw_set >> yaw_absolute_pid >> yaw_motor;
-            //     UserLib::sleep_ms(config.ControlTime);
-
-            //     continue;               
-            // }
-
-            // LOG_INFO("%d: yaw set %f, imu yaw %f\n", config.header, *yaw_set, imu.yaw);
-            if (robot_set->mode == Types::ROBOT_MODE::ROBOT_NO_FORCE) {
-                yaw_motor.give_current = 0;
-                pitch_motor.give_current = 0;
-            } else if (robot_set->mode == Types::ROBOT_MODE::ROBOT_INIT) {
-                robot_set->fric_led_open = false;
-                0 >> yaw_relative_pid >> yaw_motor;
-                0 >> pitch_absolute_pid >> pitch_motor;
-                yaw_absolute_pid.clean();
-                pitch_absolute_pid.clean();
-
-                if (RefereeRuntime::chassis_output_enabled(
-                        *robot_set,
-                        RefereeRuntime::is_connected(*robot_set)))
-                    init_time ++;
-
-                // LOG_INFO("init time : %d\n",init_time);
-
-                if(init_time > 3000){
-                    *yaw_set = imu_yaw.yaw;
-                    *pitch_set = imu_pitch.pitch;
-                    robot_set->mode = Types::ROBOT_MODE::ROBOT_FOLLOW_GIMBAL;
-                }
-                
-            }           
-            else if (robot_set->mode == Types::ROBOT_MODE::ROBOT_SEARCH) {
-                static float delta = 0;
-                static float delta_1 = 0;
-
-                float yaw = (sin(delta) - 1) * (M_PIf / 2);
-                float pitch = sin(delta_1) * 0.30 + 0.165;
-                delta += 0.001;
-                delta_1 += 0.003;
-
-                if (config.gimbal_id == 1) {
-                    yaw >> yaw_relative_pid >> yaw_motor;
-                } else {
-                    -yaw >> yaw_relative_pid >> yaw_motor;
-                }
-                *pitch_set = std::clamp((double)pitch, -0.18, 0.51);
-                *pitch_set >> pitch_absolute_pid >> pitch_motor;
-            } else {
-                // NOTE: 抽象双头限位
-                MUXDEF(
-                    CONFIG_SENTRY, static float yr; static flz
-                    if (config.gimbal_id == 1 && (yr < -2.6 || yr > 0.5)) {
-                        if (yr > 0)
-                            ty = robot_set->gimbal_sentry_yaw - (0.5);
-                        else
-                            ty = robot_set->gimbal_sentry_yaw - (-2.6);
-                    } else if (config.gimbal_id == 2 && (yr < -0.5 || yr > 2.6)) {
-                        if (yr > 0)
-                            ty = robot_set->gimbal_sentry_yaw - 2.6;
-                        else
-                            ty = robot_set->gimbal_sentry_yaw - (-0.5);
-                    } else { ty = *yaw_set; }
-
-                    ty >>
-                    yaw_absolute_pid >> yaw_motor;
-                    , *yaw_set >> yaw_absolute_pid >> yaw_motor;)
-                // LOG_INFO("yaw set %f, imu yaw %f\n", *yaw_set, imu_yaw.yaw);
-                //LOG_INFO("mode:%d\n", robot_set->mode);
-                // LOG_INFO("%f\n", *pitch_set);
-#ifdef CONFIG_INFANTRY
-                *pitch_set = std::clamp(*pitch_set, -0.2f, 0.275f);
-#endif
-                *pitch_set >> pitch_absolute_pid >> pitch_motor;
-                //LOG_INFO("status::%d\n", robot_set->auto_aim_status);
-            }
-            // if (config.gimbal_id == 1)
-            // LOG_INFO("%dpitch set %f\n", config.gimbal_id, *pitch_set);
-            // LOG_INFO("robot id % d\n", robot_set->referee_info.game_robot_status_data.robot_id);
-            Robot::SendAutoAimInfo pkg;
-            pkg.header = config.header;
-            MUXDEF(CONFIG_SENTRY, pkg.yaw = fake_yaw_abs, pkg.yaw = imu_yaw.yaw);
-            pkg.pitch = imu_pitch.pitch;
-            pkg.roll = imu_yaw.roll;
-            pkg.red = robot_set->referee_info.game_robot_status_data.robot_id < 100;
-            // LOG_INFO("%s\n", (pkg.red == 1) ? "red" : "blue" );
-            // LOG_INFO("pkg.pitch:%f | pitch:%f | errr:%f\n", pkg.pitch, *pitch_set, pkg.pitch - *pitch_set);
-            IO::io<SOCKET>["AUTO_AIM_CONTROL"]->send(pkg);
-
-
-
-            UserLib::sleep_ms(config.ControlTime);
-        }
-#endif
-    }
-
 #ifndef CONFIG_BUBIN
     void GimbalT::update_data() {
         if (imu_yaw.offline() && !imu_pitch.offline()) {
@@ -619,50 +499,7 @@ namespace
         return std::copysign(mag, value);
     }
 
-    uint64_t bubin_steady_ms() {
-        return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count());
-    }
 }  // namespace
-
-    void GimbalT::bubin_init_auto_aim() {
-        auto *socket = IO::io<SOCKET>["AUTO_AIM_CONTROL"];
-        socket->add_client(config.header, config.auto_aim_ip, config.auto_aim_port);
-        socket->register_callback_key(config.header, [this](const Robot::Auto_aim_control &vc) {
-            if (!std::isfinite(vc.yaw_set) || !std::isfinite(vc.pitch_set)) return;
-            std::lock_guard lock(robot_set->bubin_mtx);
-            receive_auto_aim = std::chrono::steady_clock::now();
-            if (!robot_set->auto_aim_status || robot_set->bubin_fault ||
-                !robot_set->bubin_rc.fresh(bubin_steady_ms(), Config::Bubin::rc_timeout_ms)) return;
-
-            // 直接复用老步兵字段（rad）。不写 Bubin 的运动目标和发射输出。
-            robot_set->gimbalT_1_yaw_set = vc.yaw_set;
-            robot_set->gimbalT_1_pitch_set = vc.pitch_set;
-            robot_set->cv_fire = vc.fire;
-            robot_set->is_aiming = true;
-        });
-        socket->start_auto_aim();
-    }
-
-    void GimbalT::bubin_update_auto_aim() {
-        {
-            std::lock_guard lock(robot_set->bubin_mtx);
-            if (!robot_set->bubin_rc.fresh(bubin_steady_ms(), Config::Bubin::rc_timeout_ms))
-                robot_set->auto_aim_status = false;
-            if (!robot_set->auto_aim_status || robot_set->bubin_fault ||
-                std::chrono::steady_clock::now() - receive_auto_aim > std::chrono::milliseconds(300)) {
-                robot_set->is_aiming = false;
-                robot_set->cv_fire = false;
-            }
-        }
-
-        // 老步兵协议直接发送 IMU 欧拉角（rad），不取多圈 yaw 或电机角。
-        if (!sample.has_euler || !std::isfinite(sample.yaw) || !std::isfinite(sample.pitch) ||
-            !std::isfinite(sample.roll)) return;
-        const Robot::SendAutoAimInfo pkg{
-            config.header, sample.yaw, sample.pitch, sample.roll, Config::Bubin::auto_aim_red};
-        IO::io<SOCKET>["AUTO_AIM_CONTROL"]->send(pkg);
-    }
 
     float GimbalT::bubin_neck_deg() const {
         return neck_motor.feedback().data.position * kBubinRad2Deg;
@@ -2119,9 +1956,15 @@ namespace
         csv_log.push(std::move(bubin_csv).str());
     }
 
-    [[noreturn]] void GimbalT::bubin_task_run() {
+#endif  // CONFIG_BUBIN
+
+    [[noreturn]] void GimbalT::task() {
+#ifdef CONFIG_BUBIN
         if (robot_set->yaw_sweep.enabled) rearm.trip();
+#endif
         std::jthread shoot_thread(&Shoot::Shoot::task, &shoot);
+        auto *socket = IO::io<SOCKET>["AUTO_AIM_CONTROL"];
+#ifdef CONFIG_BUBIN
         const auto t0 = std::chrono::steady_clock::now();
         now_s = 0.0;
         last_show_s = -1e9;
@@ -2192,7 +2035,12 @@ namespace
         using namespace Config::Bubin;
         const bool bench = robot_set->yaw_sweep.enabled || robot_set->wheel_bench.enabled;
         BubinYaw::ControlSchedule schedule(Clock::now(), bench ? pitch_period : yaw_period, pitch_period);
+#else
+        Types::ROBOT_MODE last_mode = robot_set->mode;
+        int init_time = 0;
+#endif
         while (true) {
+#ifdef CONFIG_BUBIN
             std::this_thread::sleep_until(schedule.next);
             const auto tic = Clock::now();
             if (!schedule.advance(tic)) {
@@ -2202,7 +2050,114 @@ namespace
             now_s = std::chrono::duration<double>(tic - t0).count();
             bubin_tick(schedule.pitch_dt, schedule.yaw_dt);
             bubin_publish_telemetry();
-            bubin_update_auto_aim();
+            {
+                std::lock_guard lock(robot_set->bubin_mtx);
+                if (!robot_set->bubin_rc.fresh(bubin_steady_ms(), rc_timeout_ms))
+                    robot_set->auto_aim_status = false;
+                if (!robot_set->auto_aim_status || robot_set->bubin_fault ||
+                    Clock::now() - receive_auto_aim > kAutoAimTimeout) {
+                    robot_set->is_aiming = false;
+                    robot_set->cv_fire = false;
+                }
+            }
+            const bool send_pose = sample.has_euler && std::isfinite(sample.yaw) &&
+                                   std::isfinite(sample.pitch) && std::isfinite(sample.roll);
+            const auto &yaw_imu = sample;
+            const auto &pitch_imu = sample;
+            const bool red = auto_aim_red;
+#else
+            update_data();
+
+            if(last_mode != Types::ROBOT_INIT && robot_set->mode == Types::ROBOT_INIT){
+                init_time = 0;
+            }
+
+            last_mode = robot_set->mode;
+
+            if (robot_set->mode == Types::ROBOT_MODE::ROBOT_NO_FORCE) {
+                yaw_motor.give_current = 0;
+                pitch_motor.give_current = 0;
+            } else if (robot_set->mode == Types::ROBOT_MODE::ROBOT_INIT) {
+                robot_set->fric_led_open = false;
+                0 >> yaw_relative_pid >> yaw_motor;
+                0 >> pitch_absolute_pid >> pitch_motor;
+                yaw_absolute_pid.clean();
+                pitch_absolute_pid.clean();
+
+                if (RefereeRuntime::chassis_output_enabled(
+                        *robot_set,
+                        RefereeRuntime::is_connected(*robot_set)))
+                    init_time ++;
+
+                // LOG_INFO("init time : %d\n",init_time);
+
+                if(init_time > 3000){
+                    *yaw_set = imu_yaw.yaw;
+                    *pitch_set = imu_pitch.pitch;
+                    robot_set->mode = Types::ROBOT_MODE::ROBOT_FOLLOW_GIMBAL;
+                }
+
+            }
+            else if (robot_set->mode == Types::ROBOT_MODE::ROBOT_SEARCH) {
+                static float delta = 0;
+                static float delta_1 = 0;
+
+                float yaw = (sin(delta) - 1) * (M_PIf / 2);
+                float pitch = sin(delta_1) * 0.30 + 0.165;
+                delta += 0.001;
+                delta_1 += 0.003;
+
+                if (config.gimbal_id == 1) {
+                    yaw >> yaw_relative_pid >> yaw_motor;
+                } else {
+                    -yaw >> yaw_relative_pid >> yaw_motor;
+                }
+                *pitch_set = std::clamp((double)pitch, -0.18, 0.51);
+                *pitch_set >> pitch_absolute_pid >> pitch_motor;
+            } else {
+                // NOTE: 抽象双头限位
+                MUXDEF(
+                    CONFIG_SENTRY, static float yr; static flz
+                    if (config.gimbal_id == 1 && (yr < -2.6 || yr > 0.5)) {
+                        if (yr > 0)
+                            ty = robot_set->gimbal_sentry_yaw - (0.5);
+                        else
+                            ty = robot_set->gimbal_sentry_yaw - (-2.6);
+                    } else if (config.gimbal_id == 2 && (yr < -0.5 || yr > 2.6)) {
+                        if (yr > 0)
+                            ty = robot_set->gimbal_sentry_yaw - 2.6;
+                        else
+                            ty = robot_set->gimbal_sentry_yaw - (-0.5);
+                    } else { ty = *yaw_set; }
+
+                    ty >>
+                    yaw_absolute_pid >> yaw_motor;
+                    , *yaw_set >> yaw_absolute_pid >> yaw_motor;)
+                // LOG_INFO("yaw set %f, imu yaw %f\n", *yaw_set, imu_yaw.yaw);
+                //LOG_INFO("mode:%d\n", robot_set->mode);
+                // LOG_INFO("%f\n", *pitch_set);
+#ifdef CONFIG_INFANTRY
+                *pitch_set = std::clamp(*pitch_set, -0.2f, 0.275f);
+#endif
+                *pitch_set >> pitch_absolute_pid >> pitch_motor;
+                //LOG_INFO("status::%d\n", robot_set->auto_aim_status);
+            }
+            constexpr bool send_pose = true;
+            const auto &yaw_imu = imu_yaw;
+            const auto &pitch_imu = imu_pitch;
+            const bool red = robot_set->referee_info.game_robot_status_data.robot_id < 100;
+#endif
+            if (send_pose) {
+                Robot::SendAutoAimInfo pkg;
+                pkg.header = config.header;
+                MUXDEF(CONFIG_SENTRY, pkg.yaw = fake_yaw_abs, pkg.yaw = yaw_imu.yaw);
+                pkg.pitch = pitch_imu.pitch;
+                pkg.roll = yaw_imu.roll;
+                pkg.red = red;
+                socket->send(pkg);
+            }
+
+#ifdef CONFIG_BUBIN
 #ifdef GKD_ENABLE_PRINT
             bubin_show();
 #endif
@@ -2214,8 +2169,10 @@ namespace
                 bubin_write_csv();
             }
 #endif
+#else
+            UserLib::sleep_ms(config.ControlTime);
+#endif
         }
     }
-#endif  // CONFIG_BUBIN
 
 }  // namespace Gimbal

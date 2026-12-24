@@ -1,6 +1,7 @@
 // Link without src/io/can.cc and src/io/scope_server.cc. No real CAN or network.
 #include "io.hpp"
 #include "chassis/chassis.hpp"
+#include "device/rc_controller.hpp"
 #include "chassis/bubin_follow.hpp"
 #include "user_lib.hpp"
 #include "gimbal/gimbal_temp.hpp"
@@ -19,10 +20,15 @@ bool Can_interface::task() { return false; }
 
 static void chassis_test() {
     using namespace Config::Bubin;
-    Robot::Robot_set rs;
+    auto robot = std::make_shared<Robot::Robot_set>();
+    auto &rs = *robot;
+    Device::Rc_Controller receiver(Config::rc_controller_serial);
+    receiver.init(robot);
     const auto &cfg = Config::chassis_config;
     auto &t = rs.bubin_tune;
-    auto &rc = rs.bubin_rc;
+    Types::ReceivePacket_RC_CTRL rc{};
+    rc.s1 = S1_MIDDLE;
+    rc.s2 = S2_MIDDLE;
     const float dt = cfg.ControlTime * .001f;
     assert(t.chassis_max_wheel_mps == max_wheel_mps && max_wheel_mps == 1.20f);
     assert(t.chassis_accel_mps2 == accel_mps2 && accel_mps2 == 4.f);
@@ -31,8 +37,23 @@ static void chassis_test() {
     assert(IO::build_par_line(t).find("follow_turn_limit_mps=0.7") != std::string::npos);
     Chassis::BubinFollow pd;
     auto mix = [&](float deg, bool world = false, float rotor = 0.f) {
-        return Chassis::bubin_mix(cfg, rc, t, {deg * M_PIf / 180.f, rotor, world}, dt, pd, follow);
+        receiver.unpack(rc);
+        return Chassis::bubin_mix(cfg, t, {deg * M_PIf / 180.f, rotor, world}, dt, pd, follow,
+                                  rs.vx_set, rs.vy_set, rs.wz_set);
     };
+    rc.key = KEY_W | KEY_D | KEY_R;
+    receiver.unpack(rc);
+    assert(rs.vx_set == 1.2f && rs.vy_set == 1.2f && rs.spin_state);
+    receiver.unpack(rc);
+    assert(rs.spin_state);
+    rc.key = KEY_S | KEY_A;
+    receiver.unpack(rc);
+    assert(rs.vx_set == -1.2f && rs.vy_set == -1.2f && rs.spin_state);
+    rc.key = KEY_R;
+    receiver.unpack(rc);
+    assert(!rs.spin_state && rs.wz_set == 0.f);
+    rc.key = 0;
+
     std::array<float, 4> target{};
     auto tick = [&](float deg) {
         Chassis::bubin_wheel_targets(mix(deg), t.chassis_max_wheel_mps, t.chassis_accel_mps2, dt, target);
@@ -40,10 +61,10 @@ static void chassis_test() {
     for (int raw : {-660, -330, -35, -1, 0, 1, 20, 35, 330, 660}) {
         const float fraction = std::copysign(std::max(0, std::abs(raw) - 35) / 625.f, float(raw));
         rc.ch3 = raw;
-        assert(std::abs(mix(0)[1] - max_wheel_mps * fraction) < 1e-6f);
+        assert(std::abs(mix(0)[1] - CHASSIS_SPEED_SCALE * fraction) < 1e-6f);
         rc.ch3 = 0;
         rc.ch2 = raw;
-        assert(std::abs(mix(0)[1] + max_wheel_mps * fraction) < 1e-6f);
+        assert(std::abs(mix(0)[1] + CHASSIS_SPEED_SCALE * fraction) < 1e-6f);
         rc.ch2 = 0;
         rc.ch0 = raw;
         assert(std::abs(mix(0)[1] + fraction * M_PIf / 7.2f) < 1e-6f);
@@ -83,7 +104,8 @@ static void chassis_test() {
     auto mixed = mix(360, true);
     Chassis::bubin_wheel_targets(mixed, max_wheel_mps, 0, dt, target);
     assert(std::abs(target[1] - 1.2f) < 1e-5f);
-    assert(std::abs(target[0] + .5f * 1.2f / 1.9f) < 1e-5f);
+    const float scale = max_wheel_mps / (CHASSIS_SPEED_SCALE + turn_mps);
+    assert(std::abs(target[0] + (CHASSIS_SPEED_SCALE - turn_mps) * scale) < 1e-5f);
     rc.ch3 = 0;
     std::string reply;
     auto set = [&](const char *cmd) {

@@ -39,6 +39,9 @@ namespace Gimbal
        public:
         std::shared_ptr<Robot::Robot_set> robot_set;
         GimbalConfig config;
+        fp32* yaw_set = nullptr;
+        fp32* pitch_set = nullptr;
+        std::chrono::steady_clock::time_point receive_auto_aim{};
 
 #ifdef CONFIG_BUBIN
         // ---- 新步兵 bubin：颈部 4340 / 头部 4310 / yaw 4310 + DM-IMU-L1 ----
@@ -47,7 +50,6 @@ namespace Gimbal
         Hardware::DMMotor yaw_motor;
         Device::IMU imu;
         Device::IMU::Sample sample{};
-        Shoot::Shoot shoot;
 
         enum class BubinState { Locked, Drive, Hold };
         enum class NeckState { Free, Approach, Hold, Release };
@@ -135,13 +137,9 @@ namespace Gimbal
         double yaw_settled_s = -1;
         float yaw_freeze_deg = 0.f;
 
-        std::chrono::steady_clock::time_point receive_auto_aim{};
-        void bubin_init_auto_aim();
-        void bubin_update_auto_aim();
         void bubin_tick(float dt, float yaw_dt);
         void bubin_yaw_tick(float dt, const Robot::Robot_set::Bubin_rc_snapshot &rc);
         void bubin_yaw_only(float dt);
-        [[noreturn]] void bubin_task_run();
         bool bubin_try_arm();
         Robot::Robot_set::Bubin_rc_snapshot bubin_read_rc() const;
         void bubin_apply_controls(float ch0, float ch1, float ch2, float ch3, int s1, int s2, float dt);
@@ -170,10 +168,8 @@ namespace Gimbal
         fp32 yaw_relative = 0.f;
         fp32 fake_yaw_abs;
 
-        fp32* yaw_set;
         fp32* another_yaw_set;
         fp32* another_pitch_set;
-        fp32* pitch_set;
         fp32* yaw_rela;
 
         Device::IMU imu_yaw;
@@ -185,11 +181,8 @@ namespace Gimbal
         ControllerList yaw_relative_pid;
         ControllerList yaw_absolute_pid;
         ControllerList pitch_absolute_pid;
-
-        Shoot::Shoot shoot;
-
-        std::chrono::_V2::steady_clock::time_point receive_auto_aim;
 #endif
+        Shoot::Shoot shoot;
     };
 
 }  // namespace Gimbal
