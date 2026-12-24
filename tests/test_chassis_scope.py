@@ -54,14 +54,16 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual(list(clipped_paths([(0, -5), (4, 15)], 0, 10)), [[(1, 0), (3, 10)]])
 
     def test_neck_tuning_limits(self):
-        for name, expected in (("neck_speed_deg_s", 300), ("neck_accel_deg_s2", 400),
-                               ("neck_down_speed_deg_s", 300), ("neck_down_accel_deg_s2", 400)):
+        self.assertEqual(set(DM_MODULES["neck"]["params"]), {
+            "neck_pos_kp", "neck_ki", "neck_max_torque_nm", "neck_speed_deg_s", "neck_accel_deg_s2",
+            "neck_head_ff", "neck_gravity_scale", "neck_default_gravity_nm"})
+        for name, expected in (("neck_speed_deg_s", 60), ("neck_accel_deg_s2", 700)):
             text, default, low, high = DM_MODULES["neck"]["params"][name]
             self.assertEqual(default, expected)
-            self.assertIsNone(high)
-            for value in ("0", "125.5", "6000", "1e6"):
+            self.assertEqual(high, expected)
+            for value in ("0", "25.5", str(expected)):
                 self.assertEqual(number(value, low, high, text), float(value))
-            for bad in ("-1", "nan", "inf", "-inf", "1e40", "x"):
+            for bad in (str(expected+1), "-1", "nan", "inf", "-inf", "1e40", "x"):
                 with self.assertRaises(ValueError):
                     number(bad, low, high, text)
 
@@ -182,9 +184,7 @@ class GuiTest(unittest.TestCase):
                 self.assertIn((key + "_tau_est_nm", True), [(s[4], s[5]) for s in draw.call_args.args[1]])
                 self.assertTrue(a.readings["tau_est"].winfo_ismapped())
                 self.assertEqual(a.readings["tau_est"]["text"], a._fmt_dm(keys.index(key + "_tau_est_nm"), "N·m"))
-            values = dict(neck_head_ff=.75, neck_speed_deg_s=110, neck_accel_deg_s2=5500,
-                          neck_down_speed_deg_s=105, neck_down_accel_deg_s2=950,
-                          neck_bottom_zone_deg=25, neck_damp_nm_s_per_rad=.25)
+            values = dict(neck_head_ff=.75, neck_speed_deg_s=45, neck_accel_deg_s2=550)
             for k, v in values.items():
                 self.assertTrue(a.dm_entries[k].winfo_ismapped())
                 set_text(a.dm_entries[k], v)
@@ -216,11 +216,10 @@ class GuiTest(unittest.TestCase):
                                    head_gravity_scale=.875, head_motor_kd=2.5)
                     invalid = ("head_jog_speed_deg_s", 230.01)
                 else:
-                    tabs.select(next(tab for tab in tabs.tabs() if tabs.tab(tab, "text") == "运动前馈"))
-                    self.assertEqual(tabs.tab(tabs.select(), "text"), "运动前馈")
-                    changes = dict(neck_gravity_scale=.875, neck_accel_ff=.0125,
-                                   neck_friction_ff=.125, neck_vel_ff=.625)
-                    invalid = ("neck_vel_ff", 1.05)
+                    tabs.select(1)
+                    self.assertEqual(tabs.tab(tabs.select(), "text"), "位置与保持")
+                    changes = dict(neck_gravity_scale=.875, neck_pos_kp=45)
+                    invalid = ("neck_gravity_scale", 1.3)
                 self.root.update()
                 for name, v in changes.items():
                     self.assertTrue(a.dm_entries[name].winfo_ismapped())

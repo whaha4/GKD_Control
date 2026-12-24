@@ -833,9 +833,8 @@ namespace
             }
             const float corrected_rate_deg = filtered_rate_deg - fire_gyro_bias_deg_s;
             pitch_rate_deg_s = corrected_rate_deg;
-            pitch_filt_rad += corrected_rate_deg * kBubinDeg2Rad * dt;
-            while (pitch_filt_rad > M_PIf) pitch_filt_rad -= 2.0f * M_PIf;
-            while (pitch_filt_rad < -M_PIf) pitch_filt_rad += 2.0f * M_PIf;
+            pitch_filt_rad = std::remainder(pitch_filt_rad + corrected_rate_deg * kBubinDeg2Rad * dt,
+                                            2.0f * M_PIf);
             static_dwell_s = 0.0f;
             return;
         }
@@ -883,17 +882,13 @@ namespace
         }
         // ZYX 欧拉角：pitch_dot = gy*cos(roll) - gz*sin(roll)，机体系角速度。
         pitch_rate_deg_s = raw_rate_deg;
-        float pred = pitch_filt_rad + pitch_rate * dt;
-        float err = sample.pitch - pred;
-        while (err > M_PIf) err -= 2.0f * M_PIf;
-        while (err < -M_PIf) err += 2.0f * M_PIf;
+        const float pred = pitch_filt_rad + pitch_rate * dt;
+        const float err = std::remainder(sample.pitch - pred, 2.0f * M_PIf);
         const float tau = std::max(0.1f, pitch_comp_tau_s);
         const float alpha = dt / (tau + dt);
         pitch_filt_rad = pred + alpha * err;
-        // 若误差长期异常大（例如陀螺轴符号/数据异常），重新对齐到四元数，避免滤波发散
-        if (!std::isfinite(pitch_filt_rad) || std::abs(err) > 0.7f) {
-            pitch_filt_rad = sample.pitch;
-        }
+        // 运行中不可用异常四元数覆盖保护角，交给本拍的 IMU 无效处理。
+        pitch_filt_valid = std::isfinite(pitch_filt_rad) && std::abs(err) <= 0.7f;
     }
 
     void GimbalT::bubin_lock(const char *reason, float trip_yaw_deg_s, float trip_limit) {
@@ -926,8 +921,8 @@ namespace
         pitch_slow = false;
         pitch_target = {};
         pitch_target_delta_pending = 0.f;
-        neck_guard = {};
-        neck_ramp = {};
+        level_dwell = {};
+        neck_plan_accel = 0.f;
         neck_tff_log = head_tff_log = 0.f;
         neck_plan_deg_s = head_plan_deg_s = 0.f;
         neck_mit_vel_rad_s = head_mit_vel_rad_s = 0.f;
@@ -936,7 +931,6 @@ namespace
         neck_model_nm = head_model_nm = support_blend = 0.f;
         last_neck_dir = 0;
         neck_reversing = false;
-        approach_wait = {};
         neck_key_dir = 0;
         neck_vel_deg_s = 0.0f;
         neck_integral = 0.0f;
@@ -944,7 +938,6 @@ namespace
         contact_since_s = -1.0;
         gravity_hold_nm = 0.0f;
         preload_nm = 0.0f;
-        neck_hold_trim_nm = 0.0f;
         level_paused = false;
         neck_frozen = false;
         yaw_rate_sensor = {};
@@ -1020,7 +1013,6 @@ namespace
         }
         neck_cmd_deg = neck_now;
         neck_target_deg = neck_now;
-        neck_recovering = neck_now < neck_min_deg;
         pitch_filt_rad = sample.pitch;
         pitch_filt_valid = true;
         pitch_rate_deg_s = 0.0f;
@@ -1033,7 +1025,6 @@ namespace
         contact_since_s = -1.0;
         gravity_hold_nm = 0.0f;
         preload_nm = 0.0f;
-        neck_hold_trim_nm = 0.0f;
         level_paused = false;
         neck_integral = 0.0f;
         yaw_loop.reset();
@@ -1043,8 +1034,8 @@ namespace
         pitch_slow = false;
         pitch_target = {};
         pitch_target_delta_pending = 0.f;
-        neck_guard = {};
-        neck_ramp = {};
+        level_dwell = {};
+        neck_plan_accel = 0.f;
         neck_tff_log = head_tff_log = 0.f;
         neck_plan_deg_s = head_plan_deg_s = 0.f;
         neck_mit_vel_rad_s = head_mit_vel_rad_s = 0.f;
@@ -1053,7 +1044,6 @@ namespace
         neck_model_nm = head_model_nm = support_blend = 0.f;
         last_neck_dir = 0;
         neck_reversing = false;
-        approach_wait = {};
         homing_step = HomingStep::Raise;
         homing = true;
         neck_frozen = false;
@@ -1088,7 +1078,6 @@ namespace
         if (homing_step == HomingStep::Raise) {
             if (neck_state == NeckState::Free) {
                 neck_key_dir = 1;
-                neck_key_time_s = now_s;
             } else if (neck_state == NeckState::Approach) {
                 neck_key_dir = 0;
             } else if (neck_state == NeckState::Hold) {
@@ -1151,90 +1140,35 @@ namespace
             bubin_homing_step(dt);
             return;
         }
-        // 卸预紧期间撤销下降时仍在顶位，直接恢复保持，禁止再进入下降段。
-        if (neck_state == NeckState::Release && (s1 == S1_UP || s2 != S2_DOWN)) {
+        // 每拍根据开关位置产生升降方向。归位由 homing_step 单独接管。
+        const bool freeze = s1 == S1_UP || s2 == S2_UP;
+        const bool lower = !freeze && s2 == S2_DOWN;
+        neck_key_dir = 0;
+        if (neck_state == NeckState::Release && !lower) {
             neck_state = NeckState::Hold;
             preload_nm = preload_torque_nm;
-            mode = 'B';
         }
-        // S1 高=射击时脖子冻结；S2 高=暂不处理也冻结当前姿势
-        if (s1 == S1_UP || s2 == S2_UP) {
-            // 回平期间取消下降，仍保持顶位预紧。
-            if (neck_state == NeckState::Hold) mode = 'B';
-            if (neck_state == NeckState::Approach) {
-                neck_state = NeckState::Free;
-                contact_since_s = -1.0;
-                neck_cmd_deg = std::max(neck_min_deg, bubin_neck_deg());
-                neck_target_deg = neck_cmd_deg;
-                neck_key_dir = 0;
-                neck_vel_deg_s = 0.0f;
-                bubin_log("取消低速接近，回模式A（位置保持）");
+        if (neck_state == NeckState::Hold) {
+            if (lower && mode == 'B') {
+                pitch_target = {};
+                pitch_target_delta_pending = 0.f;
+                yaw_target_deg = 0.f;
             }
-            if (neck_state == NeckState::Free) {
-                neck_key_dir = 0;
-                neck_vel_deg_s = 0.0f;
-                if (!neck_frozen) {
-                    const float actual = bubin_neck_deg();
-                    neck_cmd_deg = std::max(actual, std::min(neck_cmd_deg, neck_min_deg));
-                    neck_target_deg = neck_cmd_deg;
-                    neck_frozen = true;
-                }
-            } else {
-                neck_key_dir = 0;
-                neck_frozen = false;
-            }
-        } else {
-            neck_frozen = false;
-            const bool want_b = (s2 == S2_MIDDLE);
-            if (want_b) {
-                if (neck_state == NeckState::Hold) mode = 'B';
-                if (mode != 'B') {
-                    if (neck_state == NeckState::Free) {
-                        neck_key_dir = 1;
-                        neck_key_time_s = now_s;
-                    } else if (neck_state == NeckState::Approach ||
-                               neck_state == NeckState::Release) {
-                        neck_key_dir = 0;
-                    }
-                } else {
-                    neck_key_dir = 0;
-                }
-            } else {
-                if (mode == 'B' || neck_state == NeckState::Hold ||
-                    neck_state == NeckState::Approach) {
-                    if (neck_state == NeckState::Hold) {
-                        // A + Hold 表示先回平，保留原预紧和漂移保护，允许撤销下降请求。
-                        if (mode == 'B') {
-                            bubin_log("准备下降：保持预紧，等待头部回平");
-                            pitch_target = {};
-                            pitch_target_delta_pending = 0.f;
-                            mode = 'A';
-                        }
-                        yaw_target_deg = 0.0f;
-                        neck_key_dir = 0;
-                        neck_vel_deg_s = 0.0f;
-                    } else if (neck_state == NeckState::Approach) {
-                        neck_state = NeckState::Free;
-                        contact_since_s = -1.0;
-                        neck_cmd_deg = std::max(neck_min_deg, bubin_neck_deg());
-                        neck_target_deg = neck_cmd_deg;
-                        neck_key_dir = 0;
-                        neck_vel_deg_s = 0.0f;
-                        bubin_log("取消低速接近，回模式A（位置保持）");
-                    }
-                }
-                if (neck_state == NeckState::Free) {
-                    if (neck_cmd_deg > neck_min_deg + BubinPitch::bottom_margin_deg + 0.05f) {
-                        neck_key_dir = -1;
-                        neck_key_time_s = now_s;
-                    } else {
-                        neck_key_dir = 0;
-                        neck_vel_deg_s = 0.0f;
-                    }
-                } else if (neck_state == NeckState::Release) {
-                    neck_key_dir = 0;
-                }
-            }
+            mode = lower ? 'A' : 'B';
+        }
+        const bool cancel = neck_state == NeckState::Approach && (freeze || lower);
+        if (cancel || (neck_state == NeckState::Free && freeze && !neck_frozen)) {
+            neck_state = NeckState::Free;
+            neck_cmd_deg = neck_target_deg = bubin_neck_deg();
+            neck_integral = neck_vel_deg_s = 0.f;
+            neck_baseline_valid = false;
+            contact_since_s = -1.;
+        }
+        neck_frozen = freeze && neck_state == NeckState::Free;
+        if (neck_state == NeckState::Free && !freeze) {
+            if (s2 == S2_MIDDLE) neck_key_dir = 1;
+            else if (lower && neck_cmd_deg > neck_min_deg + BubinPitch::bottom_margin_deg)
+                neck_key_dir = -1;
         }
 
         const bool is_mode_b_ready = (mode == 'B' && neck_state == NeckState::Hold);
@@ -1346,59 +1280,36 @@ namespace
                 return;
             }
         }
-        // 反馈保护独立于前馈指令限幅。
-        const bool enabling = enable_deadline_s >= 0.0;
-        {
-            auto check_pitch_motor = [&](Hardware::DMMotor &motor, float vel_limit_deg,
-                                   float feedback_limit_nm, const char *name) -> bool {
-                const auto fb = motor.feedback();
-                char buf[128];
-                if (motor.offline()) {
-                    std::snprintf(buf, sizeof(buf), "%s 反馈超时", name);
-                    bubin_lock(buf);
-                    return false;
-                }
-                if (fb.raw.status != 1 && !enabling) {
-                    std::snprintf(buf, sizeof(buf), "%s 状态异常 %u", name, fb.raw.status);
-                    bubin_lock(buf);
-                    return false;
-                }
-                if (BubinSafety::torque_trip(fb.data.torque, feedback_limit_nm, motor.ranges_.tmax)) {
-                    std::snprintf(buf, sizeof(buf), "%s 反馈力矩保护 %.3f N·m，阈值 %.2f，量程 %.2f",
-                                  name, fb.data.torque, feedback_limit_nm, motor.ranges_.tmax);
-                    bubin_lock(buf);
-                    return false;
-                }
-                if (std::abs(fb.data.velocity) * kBubinRad2Deg > vel_limit_deg) {
-                    std::snprintf(buf, sizeof(buf), "%s 速度 %.1f°/s 超限", name,
-                                  fb.data.velocity * kBubinRad2Deg);
-                    bubin_lock(buf);
-                    return false;
-                }
-                if (std::max<int>(fb.raw.tmos, fb.raw.trot) > temp_limit_c) {
-                    std::snprintf(buf, sizeof(buf), "%s 温度 %u/%u°C 超限", name,
-                                  fb.raw.tmos, fb.raw.trot);
-                    bubin_lock(buf);
-                    return false;
-                }
-                return true;
-            };
-            if (!check_pitch_motor(neck_motor, vel_limit_deg_s, neck_feedback_limit_nm, "颈部4340") ||
-                !check_pitch_motor(head_motor, vel_limit_deg_s, head_feedback_limit_nm, "头部4310")) {
-                return;
-            }
-        }
-
         const auto neck_fb = neck_motor.feedback();
         const auto head_fb = head_motor.feedback();
+        const bool enabling = enable_deadline_s >= 0.0;
+        if (neck_motor.offline() || !std::isfinite(neck_fb.data.torque)) {
+            bubin_lock("颈部4340 反馈超时或无效");
+            return;
+        }
+        // 小 Pitch 仍执行原有的状态、力矩、速度和温度检查。
+        if (head_motor.offline()) {
+            bubin_lock("头部4310 反馈超时");
+            return;
+        }
+        char fault[128] = {};
+        if (head_fb.raw.status != 1 && !enabling)
+            std::snprintf(fault, sizeof(fault), "头部4310 状态异常 %u", head_fb.raw.status);
+        else if (BubinSafety::torque_trip(head_fb.data.torque, head_feedback_limit_nm, head_motor.ranges_.tmax))
+            std::snprintf(fault, sizeof(fault), "头部4310 反馈力矩保护 %.3f N·m，阈值 %.2f",
+                          head_fb.data.torque, head_feedback_limit_nm);
+        else if (std::abs(head_fb.data.velocity) * kBubinRad2Deg > vel_limit_deg_s)
+            std::snprintf(fault, sizeof(fault), "头部4310 速度 %.1f°/s 超限", head_fb.data.velocity * kBubinRad2Deg);
+        else if (std::max<int>(head_fb.raw.tmos, head_fb.raw.trot) > temp_limit_c)
+            std::snprintf(fault, sizeof(fault), "头部4310 温度 %u/%u°C 超限", head_fb.raw.tmos, head_fb.raw.trot);
+        if (*fault) {
+            bubin_lock(fault);
+            return;
+        }
+
         const float neck_actual = neck_fb.data.position * kBubinRad2Deg;
         const float neck_vel_deg = neck_fb.data.velocity * kBubinRad2Deg;
         const float head_now = head_fb.data.position * kBubinRad2Deg;
-        if (neck_actual >= neck_min_deg) neck_recovering = false;
-        if (!neck_recovering && neck_actual <= neck_low_trip_deg) {
-            bubin_lock("颈部实际角度越过下方保护线");
-            return;
-        }
         if (!std::isfinite(neck_actual) || !std::isfinite(neck_vel_deg) ||
             !std::isfinite(head_now) || !std::isfinite(head_fb.data.velocity) ||
             !std::isfinite(dt) || dt <= 0.f) {
@@ -1411,7 +1322,7 @@ namespace
         const float pitch_guard = pitch_filt_rad * kBubinRad2Deg;
         if (!bubin_imu_pitch_deg(pitch_now) || !pitch_filt_valid ||
             !std::isfinite(pitch_guard) || !std::isfinite(pitch_rate_deg_s)) {
-            bubin_lock("Pitch 姿态无效");
+            bubin_lock("IMU Pitch 姿态无效");
             return;
         }
         // 抬头为正，头轴编码器方向相反。
@@ -1434,128 +1345,69 @@ namespace
         const float request = accept ? pitch_request_deg_s : 0.f;
         const float pitch_step = accept ? pitch_target_delta_pending : 0.f;
         pitch_target_delta_pending = 0.f;
-        const bool level_ok = !stale && !pitch_target.suspended &&
+        const bool level_ok = !paused &&
                               std::abs(pitch_now) <= pitch_level_tol_deg &&
                               std::abs(pitch_guard) <= pitch_level_tol_deg;
         const bool returning = mode == 'A' && neck_state == NeckState::Hold;
         const bool still_level = level_ok && std::abs(pitch_rate_deg_s) <= 5.f;
-        const bool settled = neck_guard.level.elapsed(
+        const bool settled = level_dwell.elapsed(
             returning && still_level, now_s, pitch_settle_s);
         if (returning) level_paused = !settled;
         else if (mode == 'B') level_paused = false;
 
         const bool was_approaching = neck_state == NeckState::Approach;
+        const float neck_speed = std::clamp(tune.neck_speed_deg_s, 0.f, neck_speed_deg_s);
+        const float accel = std::clamp(tune.neck_accel_deg_s2, 0.f, neck_accel_deg_s2);
+        const bool can_move = level_ok && neck_speed > 0.f && accel > 0.f;
+        const float previous_plan = neck_plan_deg_s;
         float approach_plan = 0.f;
-        float approach_ff = 0.f;
         if (neck_state == NeckState::Free) {
-            const bool neck_key_active = (now_s - neck_key_time_s) <= key_hold_s && neck_key_dir != 0;
-            const bool moving_up = neck_key_active && neck_key_dir > 0;
-            const float speed = moving_up ? tune.neck_speed_deg_s : tune.neck_down_speed_deg_s;
-            const float accel = moving_up ? tune.neck_accel_deg_s2 : tune.neck_down_accel_deg_s2;
-            float desired_vel = neck_key_active ? neck_key_dir * speed : 0.f;
+            const bool up = neck_key_dir > 0;
             const float bottom = neck_min_deg + BubinPitch::bottom_margin_deg;
-            const float room = moving_up ? neck_slow_zone_deg - std::max(neck_cmd_deg, neck_actual)
-                                         : std::min(neck_cmd_deg, neck_actual) - bottom;
-            const float closing = moving_up ? neck_vel_deg : -neck_vel_deg;
-            if (neck_key_active && last_neck_dir != neck_key_dir &&
-                (last_neck_dir != 0 || closing < -4.f)) {
-                // 冻结、取消接近后也可能仍在滑行。撤掉旧方向的积分和速度，先制动。
-                if (neck_integral * neck_key_dir < 0.f) neck_integral = 0.f;
+            const float closing = neck_vel_deg * neck_key_dir;
+            if (neck_key_dir && last_neck_dir != neck_key_dir &&
+                (last_neck_dir || closing < -4.f)) {
                 neck_cmd_deg = neck_actual;
-                neck_vel_deg_s = 0.f;
-                neck_ramp = {};
+                neck_vel_deg_s = neck_integral = 0.f;
                 neck_reversing = true;
             }
-            last_neck_dir = neck_key_active ? neck_key_dir : 0;
-            if (neck_reversing && (!neck_key_active || closing >= -4.f)) neck_reversing = false;
-            if (neck_reversing) desired_vel = 0.f;
-            if (neck_recovering) desired_vel = std::clamp(desired_vel, 0.f, neck_recovery_deg_s);
-            if (neck_key_active && !level_ok) {
-                if (!level_paused) {
-                    bubin_log("Pitch IMU %+.2f° 保护参考 %+.2f°，暂停升降等待头部回平",
-                              pitch_now, pitch_guard);
-                    level_paused = true;
-                }
-                desired_vel = 0.0f;
-            } else if (level_paused && level_ok) {
-                bubin_log("IMU pitch 回到水平范围，继续");
-                level_paused = false;
-            }
-            if (stale) neck_vel_deg_s = 0.f;
-            if (neck_vel_deg_s == 0.f) neck_ramp = {};
-            const float motion_dt = std::min(dt, 0.010f);
-            // 下行实速短暂掉到零时，不把 25 ms 响应距离突然还给规划器。
-            const float closing_ref = moving_up ? closing : std::max(closing, -neck_vel_deg_s);
-            const float available = BubinPitch::brake_room(room, closing_ref, neck_vel_deg_s, accel);
-            neck_vel_deg_s = neck_ramp.advance(neck_vel_deg_s, desired_vel, available,
-                moving_up ? neck_approach_deg_s : neck_bottom_speed_deg_s,
-                moving_up ? 14.f : tune.neck_bottom_zone_deg,
-                accel, neck_jerk_deg_s3, motion_dt);
-            if (neck_actual <= neck_min_deg && neck_vel_deg_s < 0.f) {
-                neck_vel_deg_s = 0.f;
-                neck_ramp = {};
-                neck_integral = std::max(0.f, neck_integral);
-            }
-            if (neck_vel_deg_s != 0.0f) {
-                const float new_cmd = BubinPitch::travel(neck_cmd_deg, neck_vel_deg_s * motion_dt,
-                                                         bottom, neck_slow_zone_deg);
-                // 限制超前位移，保留 4° 堵转检测窗口。越界恢复只允许向内走。
-                const float bounded = neck_vel_deg_s > 0.f
-                    ? std::min(new_cmd, std::max(neck_cmd_deg, neck_actual + 4.5f))
-                    : std::max(new_cmd, std::min(neck_cmd_deg, neck_actual - 4.5f));
-                if (bounded == neck_cmd_deg) {
-                    neck_vel_deg_s = 0.f;
-                    neck_ramp = {};
-                }
-                neck_cmd_deg = bounded;
-            }
-            neck_target_deg = neck_cmd_deg;
-            const bool near_top = moving_up && speed > 0 && level_ok && !neck_reversing &&
-                                  neck_cmd_deg >= neck_slow_zone_deg - 0.05f;
-            if (approach_wait.elapsed(near_top, now_s, neck_approach_timeout_s)) {
-                bubin_lock("颈部进入低速接近前未能稳定");
-                return;
-            }
-            if (!moving_up || !level_ok || neck_reversing || neck_actual < contact_window_low_deg - 2.f)
-                neck_baseline_valid = false;
-            if (near_top && neck_actual >= neck_slow_zone_deg - 2.f &&
-                std::abs(neck_vel_deg) <= neck_approach_entry_deg_s) {
-                approach_wait = {};
-                last_neck_dir = 0;
+            // 重新起步不继承静止保持时的积分。
+            if (neck_key_dir && !last_neck_dir) neck_integral = 0.f;
+            last_neck_dir = neck_key_dir;
+            if (closing >= -4.f) neck_reversing = false;
+            level_paused = neck_key_dir && !level_ok;
+            const float room = up ? neck_slow_zone_deg - neck_cmd_deg : neck_cmd_deg - bottom;
+            const float vmax = neck_actual < neck_min_deg ? std::min(neck_speed, neck_recovery_deg_s) : neck_speed;
+            const float request_vel = can_move && !neck_reversing ? neck_key_dir * vmax : 0.f;
+            neck_vel_deg_s = BubinPitch::ramp_speed(neck_vel_deg_s, request_vel, room,
+                                                    up ? neck_approach_deg_s : 0.f, accel, dt);
+            if (neck_vel_deg_s < 0.f && neck_actual <= neck_min_deg) neck_vel_deg_s = 0.f;
+            const float next = BubinPitch::travel(neck_cmd_deg, neck_vel_deg_s * dt,
+                                                   bottom, neck_slow_zone_deg);
+            if (next == neck_cmd_deg) neck_vel_deg_s = 0.f;
+            neck_target_deg = neck_cmd_deg = next;
+            if (up && can_move && !neck_reversing && neck_cmd_deg >= neck_slow_zone_deg - .05f &&
+                neck_actual >= neck_slow_zone_deg - 2.f && std::abs(neck_vel_deg) <= neck_approach_entry_deg_s) {
                 neck_state = NeckState::Approach;
-                neck_vel_deg_s = 0.0f;
-                neck_key_dir = 0;
+                neck_baseline_valid = false;
+                neck_key_dir = last_neck_dir = 0;
+                neck_vel_deg_s = 0.f;
                 neck_target_deg = neck_max_deg;
-                contact_since_s = -1.0;
-                bubin_log("进入低速接近：目标顶位 %+.2f°，限速 %.1f°/s，力矩上限 %.1f N·m",
-                          neck_max_deg, neck_approach_deg_s, tune.neck_max_torque_nm);
+                contact_since_s = -1.;
+                bubin_log("进入低速接近，目标顶位 %+.2f°", neck_max_deg);
             }
         }
 
-        // 接近起点与接触窗口下沿重合。提前利用窗外最后 2° 的低速上行样本，
-        // 排除高速制动、停顿和窗内受力；若无合适样本，沿用上次基准或配置值。
-        const float fb_tau = neck_fb.data.torque;
-        const bool sampling_up = neck_state == NeckState::Approach ||
-            (neck_state == NeckState::Free && last_neck_dir > 0 && !neck_reversing);
-        if (sampling_up && level_ok && neck_actual >= contact_window_low_deg - 2.f &&
-            neck_actual < contact_window_low_deg && neck_vel_deg > contact_vel_deg_s &&
-            neck_vel_deg <= neck_approach_entry_deg_s && std::abs(neck_ramp.accel) <= 50.f &&
-            fb_tau > 0.8f && fb_tau <= tune.neck_default_gravity_nm + contact_torque_margin_nm) {
-            if (!neck_baseline_valid) neck_baseline_torque = fb_tau;
-            else neck_baseline_torque += 0.1f * (fb_tau - neck_baseline_torque);
-            neck_baseline_valid = true;
-        }
         if (neck_state == NeckState::Approach) {
-            neck_ramp = {};
-            if (!level_ok) {
-                if (!level_paused) {
-                    bubin_log("Pitch IMU %+.2f° 保护参考 %+.2f°，暂停接近限位等待头部回平",
-                              pitch_now, pitch_guard);
-                    level_paused = true;
-                }
-            } else if (level_paused) {
-                bubin_log("IMU pitch 回到水平范围，继续接近");
-                level_paused = false;
+            level_paused = !level_ok;
+            const float fb_tau = neck_fb.data.torque;
+            // 顶位前 8° 开始慢行，前 4° 取未接触时的基准。
+            if (level_ok && neck_actual < contact_window_low_deg &&
+                neck_vel_deg > contact_vel_deg_s && neck_vel_deg <= neck_approach_entry_deg_s &&
+                fb_tau > .8f && fb_tau <= tune.neck_default_gravity_nm + contact_torque_margin_nm) {
+                if (!neck_baseline_valid) neck_baseline_torque = fb_tau;
+                else neck_baseline_torque += .1f * (fb_tau - neck_baseline_torque);
+                neck_baseline_valid = true;
             }
             if (neck_actual >= contact_window_low_deg && !neck_baseline_valid) {
                 // 起点已经在接触窗口内/上方（例如锁机后重新武装、从顶位附近再次接近）：
@@ -1590,7 +1442,6 @@ namespace
                         neck_last_gravity_valid = true;
                     }
                     preload_nm = preload_torque_nm;
-                    neck_hold_trim_nm = 0.0f;
                     neck_integral = 0.0f;
                     mode = 'B';
                     contact_since_s = -1.0;
@@ -1602,47 +1453,13 @@ namespace
                 }
             } else {
                 contact_since_s = -1.0;
-                if (level_ok && tune.neck_accel_deg_s2 > 0.f) {
-                    const float leading = std::max(neck_actual, neck_cmd_deg);
-                    approach_ff = BubinPitch::approach_weight(leading, neck_slow_zone_deg, neck_max_deg);
-                    // 只推迟位置规划的末次减速，速度与摩擦前馈仍从接近起点逐渐撤掉。
-                    const float cap = neck_probe_deg_s + (neck_approach_deg_s - neck_probe_deg_s) *
-                        BubinPitch::approach_weight(leading, neck_max_deg - neck_probe_zone_deg, neck_max_deg);
-                    const float motion_dt = std::min(dt, .010f);
-                    // 运动中切换时保留上一拍速度，不在 Free 已推进位置的同一拍再提速。
-                    const float prior = std::max(0.f, neck_plan_deg_s);
-                    const float dv = was_approaching || prior == 0.f
-                        ? tune.neck_accel_deg_s2 * motion_dt : 0.f;
-                    approach_plan = std::min({cap, tune.neck_speed_deg_s, prior + dv});
-                    if (was_approaching) {
-                        neck_cmd_deg = bubin_approach(neck_cmd_deg, neck_approach_target_deg,
-                                                     approach_plan * motion_dt);
-                    }
+                if (can_move && was_approaching && neck_cmd_deg < neck_approach_target_deg) {
+                    approach_plan = std::min(neck_speed, neck_approach_deg_s);
+                    neck_cmd_deg = std::min(neck_approach_target_deg, neck_cmd_deg + approach_plan * dt);
                 }
             }
-            if (neck_state == NeckState::Approach && neck_actual > contact_window_high_deg) {
-                bubin_lock("接近限位未检测到接触，停机");
-                return;
-            }
         } else if (neck_state == NeckState::Hold) {
-            if (std::abs(neck_actual - contact_angle_deg) > hold_drift_limit_deg) {
-                bubin_lock("预紧保持异常：颈部相对接触角度偏移超限，停机");
-                return;
-            }
             neck_cmd_deg = contact_angle_deg;
-            // 有界比例修正：只按相对接触角度的偏移补一点力矩（不积分，不随时间累积），
-            // 补偿重力基准的小偏差/头部动作带来的负载变化；最大 ±trim_max，总力矩仍受 5 N·m 限幅。
-            const float hold_err_deg = contact_angle_deg - neck_actual;
-            const float dead = 0.4f;
-            const float kp_hold = tune.neck_hold_kp_nm_per_deg;
-            const float trim_max = std::max(0.0f, tune.neck_hold_trim_max_nm);
-            if (hold_err_deg > dead) {
-                neck_hold_trim_nm = std::min(kp_hold * (hold_err_deg - dead), trim_max);
-            } else if (hold_err_deg < -dead) {
-                neck_hold_trim_nm = std::max(kp_hold * (hold_err_deg + dead), -trim_max);
-            } else {
-                neck_hold_trim_nm = 0.0f;
-            }
             if (settled) {
                 neck_state = NeckState::Release;
                 release_start_s = now_s;
@@ -1650,14 +1467,9 @@ namespace
                 bubin_log("头部已稳定回平，开始卸预紧");
             }
         } else if (neck_state == NeckState::Release) {
-            if (std::abs(neck_actual - contact_angle_deg) > hold_drift_limit_deg) {
-                bubin_lock("卸预紧时颈部偏移超限");
-                return;
-            }
             const float elapsed = static_cast<float>(now_s - release_start_s);
             const float ratio = std::clamp(1.0f - elapsed / release_time_s, 0.0f, 1.0f);
             preload_nm = release_from_preload * ratio;
-            neck_hold_trim_nm = 0.0f;
             if (!level_ok || (elapsed >= release_time_s && !still_level)) {
                 neck_state = NeckState::Hold;
                 preload_nm = preload_torque_nm;
@@ -1684,59 +1496,33 @@ namespace
             neck_integral = 0.f;
         }
         const bool approaching = neck_state == NeckState::Approach;
-        const bool tracking = neck_state == NeckState::Free ||
-                              (approaching && neck_actual < contact_window_low_deg);
-        if (const auto *reason = neck_guard.fault(now_s, approaching, tracking,
-                neck_cmd_deg - neck_actual, neck_vel_deg, neck_approach_timeout_s,
-                neck_stall_timeout_s)) {
-            bubin_lock(reason);
-            return;
-        }
-
         neck_plan_deg_s = approaching ? approach_plan : neck_vel_deg_s;
-
-        const bool free_neck = neck_state == NeckState::Free;
-        const bool dynamic = free_neck && !neck_recovering && !neck_frozen &&
-                             !neck_reversing && !level_paused && !stale;
-        const float neck_rate = dynamic ? neck_plan_deg_s * kBubinDeg2Rad : 0.f;
-        const float neck_acc = dynamic && neck_rate != 0.f
-            ? std::clamp(neck_ramp.accel, -700.f, 700.f) * kBubinDeg2Rad : 0.f;
+        neck_plan_accel = (neck_plan_deg_s - previous_plan) / dt;
+        // DM4340 的 MIT 位置和速度目标恒为 0，驱动器 Kd 只提供阻尼。
         BubinPitch::MitCommand neck_out;
         if (neck_state == NeckState::Hold || neck_state == NeckState::Release) {
-            const float trim = neck_state == NeckState::Hold ? neck_hold_trim_nm : 0.f;
-            neck_model_nm = gravity_hold_nm + preload_nm + trim;
+            neck_model_nm = gravity_hold_nm + preload_nm;
             neck_integral = 0.f;
-            neck_out = BubinPitch::mit_command(0, neck_fb.data.velocity, neck_motor.kd_,
+            neck_out = BubinPitch::mit_command(0.f, neck_fb.data.velocity, neck_motor.kd_,
                 neck_model_nm, tune.neck_max_torque_nm, neck_integral, 0.f);
         } else {
             const float err = (neck_cmd_deg - neck_actual) * kBubinDeg2Rad;
-            const float motion_rate = approaching ? approach_plan * kBubinDeg2Rad : neck_rate;
-            const float ff_weight = approaching ? approach_ff : 1.f;
-            const float vel = tune.neck_vel_ff * motion_rate * ff_weight;
             const float gravity = tune.neck_gravity_scale * BubinPitch::neck_gravity(neck_fb.data.position);
-            const float inertia = std::clamp(tune.neck_accel_ff * neck_acc, -.65f, .65f);
-            neck_model_nm = gravity + support_blend * (gravity_hold_nm - gravity)
-                          + inertia + tune.neck_friction_ff * std::tanh(motion_rate / .16f) * ff_weight;
+            neck_model_nm = gravity + support_blend * (gravity_hold_nm - gravity);
             support_blend = std::max(0.f, support_blend - dt / .15f);
-            const float p = BubinPitch::tracking_torque(tune.neck_pos_kp * err, motion_rate,
-                                                         neck_fb.data.velocity);
-            const float damp = free_neck ? tune.neck_damp_nm_s_per_rad * (vel - neck_fb.data.velocity) : 0.f;
-            const bool descending = dynamic && neck_key_dir < 0 && now_s - neck_key_time_s <= key_hold_s &&
-                                    tune.neck_down_speed_deg_s > 0.f;
-            const float bottom_trim = neck_ramp.bottom_trim.update(
-                neck_actual - (neck_min_deg + BubinPitch::bottom_margin_deg),
-                descending ? neck_plan_deg_s : 0.f, neck_vel_deg, dt);
             const bool low = neck_actual <= neck_min_deg;
             if (low) neck_integral = std::max(0.f, neck_integral);
-            // 标称顶位以外，即使接触信号短暂丢失也不恢复满力矩。只限力，不补到判据。
-            const bool probing = approaching && (neck_actual >= neck_max_deg ||
-                (neck_actual >= contact_window_low_deg && approach_plan == 0.f));
+            const bool probing = approaching && neck_baseline_valid &&
+                (neck_actual >= neck_max_deg || (neck_actual >= contact_window_low_deg && approach_plan == 0.f));
             const float limit = probing ? std::min(tune.neck_max_torque_nm,
                 neck_baseline_torque + contact_torque_margin_nm + contact_cap_margin_nm)
                 : tune.neck_max_torque_nm;
-            const bool freeze_i = (low && err < 0.f) || (approaching && approach_plan == 0.f);
-            neck_out = BubinPitch::mit_command(vel, neck_fb.data.velocity, neck_motor.kd_,
-                neck_model_nm + p + damp + bottom_trim, limit, neck_integral,
+            // 巡航跟踪误差随速度产生，避免把它积累成端点持续推力。
+            // 顶位附近启动时目标可能先到上界。确认接触前仍允许 PI 在限矩内建立预紧。
+            const bool freeze_i = stale || std::abs(neck_plan_deg_s) > neck_approach_deg_s ||
+                                  (low && err < 0.f) || (approaching && (!can_move || contact_since_s >= 0.));
+            neck_out = BubinPitch::mit_command(0.f, neck_fb.data.velocity, neck_motor.kd_,
+                neck_model_nm + tune.neck_pos_kp * err, limit, neck_integral,
                 freeze_i ? 0.f : tune.neck_ki * err * dt, low);
         }
 
@@ -1923,7 +1709,6 @@ namespace
             robot_set->bubin_imu_yaw_deg = iok ? imu_yaw_deg : 0.0f;
             robot_set->bubin_gravity_hold_nm = gravity_hold_nm;
             robot_set->bubin_preload_nm = preload_nm;
-            robot_set->bubin_neck_hold_trim_nm = neck_hold_trim_nm;
             robot_set->bubin_neck_frozen = neck_frozen;
             robot_set->bubin_level_paused = level_paused;
         }
@@ -2267,7 +2052,7 @@ namespace
                   << "," << bubin_yaw_rel_deg()
                   << "," << yaw_target_deg << "," << yaw_cmd_deg << "," << yfb.data.torque
                   << "," << (pv ? pitch_deg : 0.0f)
-                  << "," << gravity_hold_nm << "," << preload_nm << "," << neck_hold_trim_nm
+                  << "," << gravity_hold_nm << "," << preload_nm << "," << 0.f
                   << "," << (friction_ready_snap ? 1 : 0)
                   << "," << yaw_world_deg << "," << yaw_world_target_deg
                   << "," << yaw_world_control << "," << yfb.data.velocity * kBubinRad2Deg
@@ -2298,18 +2083,18 @@ namespace
                   << std::setprecision(6) << "," << tune.follow_kp << "," << tune.follow_ki
                   << "," << tune.follow_kd << std::setprecision(3)
                   << "," << pitch_target.deg << "," << pitch_target.suspended << "," << level_paused
-                  << "," << neck_plan_deg_s << "," << neck_ramp.accel
+                  << "," << neck_plan_deg_s << "," << neck_plan_accel
                   << "," << nfb.data.velocity * kBubinRad2Deg << "," << hfb.data.velocity * kBubinRad2Deg
                   << "," << neck_integral << ",0," << neck_tff_log << "," << head_tff_log
                   << "," << (pitch_target.suspended ? 0 : 1) << "," << pitch_target.rate << "," << csv_log.dropped()
-                  << "," << head_plan_deg_s << "," << tune.neck_head_ff << "," << tune.neck_damp_nm_s_per_rad
-                  << "," << tune.neck_down_speed_deg_s << "," << tune.neck_down_accel_deg_s2
-                  << "," << tune.neck_bottom_zone_deg
+                  << "," << head_plan_deg_s << "," << tune.neck_head_ff << "," << 0.f
+                  << "," << tune.neck_speed_deg_s << "," << tune.neck_accel_deg_s2
+                  << "," << 0.f
                   << "," << neck_mit_vel_rad_s * kBubinRad2Deg << "," << head_mit_vel_rad_s * kBubinRad2Deg
                   << "," << neck_tau_est_nm << "," << head_tau_est_nm
                   << "," << neck_model_nm << "," << head_model_nm
-                  << "," << tune.neck_vel_ff << "," << tune.neck_gravity_scale
-                  << "," << tune.neck_accel_ff << "," << tune.neck_friction_ff
+                  << "," << 0.f << "," << tune.neck_gravity_scale
+                  << "," << 0.f << "," << 0.f
                   << ",1," << tune.head_gravity_scale
                   << ",0,0,0"  // 已移除的头部前馈与积分字段在旧 CSV 中保留为零
                   << "," << tune.neck_speed_deg_s << "," << tune.neck_accel_deg_s2

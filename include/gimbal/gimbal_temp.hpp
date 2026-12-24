@@ -98,9 +98,8 @@ namespace Gimbal
         bool level_paused = false;
         float neck_cmd_deg = 0.f;
         float neck_target_deg = 0.f;
-        BubinPitch::NeckGuard neck_guard;
-        BubinPitch::NeckRamp neck_ramp;
-        bool neck_recovering = false;
+        BubinPitch::Dwell level_dwell;
+        float neck_plan_accel = 0.f;  // 仅记录指令速度变化率
         float neck_tff_log = 0.f, head_tff_log = 0.f;
         float neck_plan_deg_s = 0.f, head_plan_deg_s = 0.f;
         float neck_mit_vel_rad_s = 0.f, head_mit_vel_rad_s = 0.f;
@@ -110,16 +109,13 @@ namespace Gimbal
         float support_blend = 0.f;
         int last_neck_dir = 0;
         bool neck_reversing = false;
-        BubinPitch::Dwell approach_wait;
         float neck_vel_deg_s = 0.f;
         int neck_key_dir = 0;
-        double neck_key_time_s = -1e9;
         float neck_integral = 0.f;
         float neck_baseline_torque = 0.f;
         bool neck_baseline_valid = false;
         float neck_last_gravity_nm = 0.f;   // 最近一次在接近区（未接触）测得的有效重力基准
         bool neck_last_gravity_valid = false;
-        float neck_hold_trim_nm = 0.f;      // Hold 有界位置修正力矩（不累积）
         double contact_since_s = -1.0;
         float contact_angle_deg = 0.f;
         float gravity_hold_nm = 0.f;

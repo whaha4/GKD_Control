@@ -247,6 +247,13 @@ int main() {
     assert(rs.bubin_tune.yaw_accel_deg_s2 == Config::Bubin::yaw_accel_deg_s2);
     const auto &gains=rs.bubin_tune;
     using namespace Config::Bubin;
+    for (const auto *cmd : {"SET neck_speed_deg_s 61", "SET neck_accel_deg_s2 701",
+                            "SET neck_down_speed_deg_s 30", "SET neck_down_accel_deg_s2 100",
+                            "SET neck_vel_ff 0.5", "SET neck_hold_kp_nm_per_deg 1"}) {
+        IO::handle_command(cmd,rs,reply,now);
+        assert(reply.starts_with("ERR"));
+    }
+    assert(gains.neck_speed_deg_s == neck_speed_deg_s && gains.neck_accel_deg_s2 == neck_accel_deg_s2);
     assert(gains.head_imu_ki == head_imu_ki);
     assert(gains.head_motor_kd == head_motor_kd);
     for (auto kd : {0.f, 2.5f, 5.f}) {

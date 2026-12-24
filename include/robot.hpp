@@ -135,20 +135,11 @@ namespace Robot
             float neck_pos_kp = 50.0f;
             float neck_ki = 80.0f;
             float neck_max_torque_nm = 5.0f;
-            float neck_speed_deg_s = 300.0f;
-            float neck_accel_deg_s2 = 400.0f;
-            float neck_down_speed_deg_s = 300.0f;
-            float neck_down_accel_deg_s2 = 400.0f;
-            float neck_bottom_zone_deg = 20.0f;
-            float neck_damp_nm_s_per_rad = 0.0f;
+            float neck_speed_deg_s = 60.0f;
+            float neck_accel_deg_s2 = 700.0f;
             float neck_head_ff = 1.0f;
-            float neck_vel_ff = 0.85f;
             float neck_gravity_scale = 1.0f;
-            float neck_accel_ff = 0.025f;
-            float neck_friction_ff = 0.25f;
             float head_gravity_scale = 1.0f;
-            float neck_hold_kp_nm_per_deg = 0.5f;
-            float neck_hold_trim_max_nm = 0.8f;
             float neck_default_gravity_nm = 2.45f;
 
             float yaw_pos_kp = 20.0f;
@@ -228,7 +219,6 @@ namespace Robot
         float bubin_imu_yaw_deg = 0.0f;
         float bubin_gravity_hold_nm = 0.0f;
         float bubin_preload_nm = 0.0f;
-        float bubin_neck_hold_trim_nm = 0.0f;
         bool bubin_neck_frozen = false;
         bool bubin_level_paused = false;
         float bubin_follow_rel_deg = 0.0f;

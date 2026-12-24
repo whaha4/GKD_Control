@@ -35,8 +35,6 @@ namespace IO
             float max_v;
         };
 
-        // 无业务上限的参数仍须能安全存入 Bubin_tune 的 float 字段。
-        constexpr float kFloatMax = std::numeric_limits<float>::max();
         constexpr float kYawMaxNm = Hardware::DMProtocol::kDM4310.tmax;
         using YawCascade = Gimbal::BubinYaw::Cascade;
         // Gain ranges are software input bounds, not stable operating points.
@@ -61,20 +59,11 @@ namespace IO
             {"neck_pos_kp", offsetof(Robot::Robot_set::Bubin_tune, neck_pos_kp), 0.0f, 300.0f},
             {"neck_ki", offsetof(Robot::Robot_set::Bubin_tune, neck_ki), 0.0f, 500.0f},
             {"neck_max_torque_nm", offsetof(Robot::Robot_set::Bubin_tune, neck_max_torque_nm), 0.0f, 5.0f},
-            {"neck_speed_deg_s", offsetof(Robot::Robot_set::Bubin_tune, neck_speed_deg_s), 0.0f, kFloatMax},
-            {"neck_accel_deg_s2", offsetof(Robot::Robot_set::Bubin_tune, neck_accel_deg_s2), 0.0f, kFloatMax},
-            {"neck_down_speed_deg_s", offsetof(Robot::Robot_set::Bubin_tune, neck_down_speed_deg_s), 0.0f, kFloatMax},
-            {"neck_down_accel_deg_s2", offsetof(Robot::Robot_set::Bubin_tune, neck_down_accel_deg_s2), 0.0f, kFloatMax},
-            {"neck_bottom_zone_deg", offsetof(Robot::Robot_set::Bubin_tune, neck_bottom_zone_deg), 12.0f, 35.0f},
-            {"neck_damp_nm_s_per_rad", offsetof(Robot::Robot_set::Bubin_tune, neck_damp_nm_s_per_rad), 0.0f, 1.0f},
+            {"neck_speed_deg_s", offsetof(Robot::Robot_set::Bubin_tune, neck_speed_deg_s), 0.0f, Config::Bubin::neck_speed_deg_s},
+            {"neck_accel_deg_s2", offsetof(Robot::Robot_set::Bubin_tune, neck_accel_deg_s2), 0.0f, Config::Bubin::neck_accel_deg_s2},
             {"neck_head_ff", offsetof(Robot::Robot_set::Bubin_tune, neck_head_ff), 0.5f, 1.5f},
-            {"neck_vel_ff", offsetof(Robot::Robot_set::Bubin_tune, neck_vel_ff), 0.0f, 1.0f},
             {"neck_gravity_scale", offsetof(Robot::Robot_set::Bubin_tune, neck_gravity_scale), 0.0f, 1.2f},
-            {"neck_accel_ff", offsetof(Robot::Robot_set::Bubin_tune, neck_accel_ff), 0.0f, 0.15f},
-            {"neck_friction_ff", offsetof(Robot::Robot_set::Bubin_tune, neck_friction_ff), 0.0f, 0.6f},
             {"head_gravity_scale", offsetof(Robot::Robot_set::Bubin_tune, head_gravity_scale), 0.0f, 1.2f},
-            {"neck_hold_kp_nm_per_deg", offsetof(Robot::Robot_set::Bubin_tune, neck_hold_kp_nm_per_deg), 0.0f, 5.0f},
-            {"neck_hold_trim_max_nm", offsetof(Robot::Robot_set::Bubin_tune, neck_hold_trim_max_nm), 0.0f, 10.0f},
             {"neck_default_gravity_nm", offsetof(Robot::Robot_set::Bubin_tune, neck_default_gravity_nm), 0.0f, 15.0f},
             {"yaw_pos_kp", offsetof(Robot::Robot_set::Bubin_tune, yaw_pos_kp), 0.0f, 500.f},
             {"yaw_angle_kp", offsetof(Robot::Robot_set::Bubin_tune, yaw_angle_kp), .1f, 72.f},
@@ -281,7 +270,7 @@ namespace IO
                 add(rs.bubin_imu_yaw_deg);
                 add(rs.bubin_gravity_hold_nm);
                 add(rs.bubin_preload_nm);
-                add(rs.bubin_neck_hold_trim_nm);
+                add(0.f); // 兼容旧版 Hold 修正列
                 addi(rs.bubin_neck_frozen ? 1 : 0);
                 addi(rs.bubin_level_paused ? 1 : 0);
                 addi(rs.bubin_friction_ready ? 1 : 0);

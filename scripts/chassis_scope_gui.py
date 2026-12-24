@@ -265,8 +265,6 @@ class Scope:
             if key == "neck":
                 hold = box(tabs)
                 tabs.add(hold, text="位置与保持")
-                feedforward = box(tabs)
-                tabs.add(feedforward, text="运动前馈")
             else:
                 move = box(tabs)
                 tabs.add(move, text="Yaw 联动")
@@ -378,13 +376,7 @@ class Scope:
             elif key == "head":
                 parent = motion
             elif key == "neck":
-                if name.endswith(("_vel_ff", "_gravity_scale", "_accel_ff", "_friction_ff")):
-                    parent = feedforward
-                elif name in ("neck_pos_kp", "neck_ki", "neck_max_torque_nm",
-                              "neck_default_gravity_nm") or name.startswith("neck_hold_"):
-                    parent = hold
-                else:
-                    parent = motion
+                parent = motion if name in ("neck_speed_deg_s", "neck_accel_deg_s2", "neck_head_ff") else hold
             row = box(parent)
             row.pack(fill="x", pady=2)
             self.dm_param_rows[name] = label(row, text, 13, MUTED)
@@ -393,7 +385,7 @@ class Scope:
             entry.pack(side="right", ipady=2)
             self.dm_entries[name] = entry
         if key == "neck":
-            label(feedforward, "MIT 速度比例控制下发的目标速度。\n估算总力矩包含驱动器的速度反馈。",
+            label(hold, "升降使用位置 PI 和重力补偿，MIT 目标速度为 0。\n顶位只保持重力基准和预紧力矩。",
                   12, MUTED, justify="left").pack(anchor="w", pady=(7, 2))
         elif key == "head":
             label(motion, "Kp 将角度误差换算为目标角速度。\nKi 用于回平和保持，设为 0 关闭积分。\nMIT Kd 协议范围 0～5，0 关闭速度反馈。\n实测颈速联动在「颈部」页调节。",
@@ -410,11 +402,6 @@ class Scope:
         values = self.wire.all_params if self.wire.all_params else {}
         if self.module == "yaw":
             self.yaw_layout(not self.sock or not values or "yaw_angle_kp" in values)
-        if self.module == "neck":
-            shared = self.sock and values and "neck_down_speed_deg_s" not in values
-            for key in ("neck_speed_deg_s", "neck_accel_deg_s2"):
-                title = meta["params"][key][0]
-                self.dm_param_rows[key].configure(text=title.replace("抬升", "升降") if shared else title)
         for name, entry in self.dm_entries.items():
             _, default, _, _ = meta["params"][name]
             entry.configure(state="normal")
@@ -1707,7 +1694,7 @@ class Scope:
         if live.get("fault"):
             return "整机保护锁定，请检查车端日志和故障原因"
         if self.module == "neck":
-            return f"预紧 {live.get('preload_nm', 0):.2f} N·m  ·  Hold修正 {live.get('neck_hold_trim_nm', 0):+.2f} N·m"
+            return f"预紧 {live.get('preload_nm', 0):.2f} N·m  ·  重力基准 {live.get('gravity_hold_nm', 0):.2f} N·m"
         if self.module == "head":
             return "模式 A 由 IMU pitch 自动水平；模式 B 用 ch1 手动抬头/低头"
         if self.module == "trigger":

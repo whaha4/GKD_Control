@@ -64,17 +64,12 @@ namespace Config
         inline constexpr float imu_pitch_max_deg = 20.0f;
         inline constexpr float pitch_level_tol_deg = 3.0f;
         inline constexpr float pitch_settle_s = 0.20f;  // 持续回平后才卸预紧
-        inline constexpr float neck_approach_timeout_s = 4.0f;
-        inline constexpr float neck_stall_timeout_s = 0.8f;
         static_assert(imu_pitch_min_deg < 0 && imu_pitch_max_deg > 0);
         inline constexpr float head_enc_soft_min_deg = -360.0f;
         inline constexpr float head_enc_soft_max_deg = 360.0f;
         inline constexpr float neck_ki = 80.0f;
-        inline constexpr float neck_speed_deg_s = 300.0f;
-        inline constexpr float neck_accel_deg_s2 = 400.0f;
-        inline constexpr float neck_down_speed_deg_s = 300.0f;
-        inline constexpr float neck_down_accel_deg_s2 = 400.0f;
-        inline constexpr float neck_damp_nm_s_per_rad = 0.0f; // 驱动器自身阻尼之外的软件阻尼
+        inline constexpr float neck_speed_deg_s = 60.0f;
+        inline constexpr float neck_accel_deg_s2 = 700.0f;
         // 小 Pitch：世界角 PI + 目标速度和实测颈速前馈。MIT Kd 在线可调，指令过期恢复默认阻尼。
         inline constexpr float head_jog_speed_deg_s = 230.f;
         inline constexpr float head_motor_kd = 1.5f;
@@ -86,44 +81,28 @@ namespace Config
         // 抑制行驶加减速时 DM IMU 四元数姿态估计的加速度干扰。
         inline constexpr float pitch_comp_tau_s = 2.5f;
         inline constexpr float neck_head_ff = 1.0f;
-        // MIT 速度比例、重力比例、等效惯量 (kg·m²)、平滑摩擦力矩 (N·m)。
-        inline constexpr float neck_vel_ff = 0.85f;
         inline constexpr float neck_gravity_scale = 1.0f;
-        inline constexpr float neck_accel_ff = 0.025f;
-        inline constexpr float neck_friction_ff = 0.25f;
         inline constexpr float head_gravity_scale = 1.0f;
         inline constexpr float pitch_sign = -1.0f;
-        inline constexpr float key_hold_s = 0.15f;
 
-        inline constexpr float neck_slow_zone_deg = neck_max_deg - 4.0f;
-        inline constexpr float neck_bottom_zone_deg = 20.0f;
-        inline constexpr float neck_bottom_speed_deg_s = 5.f;
-        inline constexpr float neck_jerk_deg_s3 = 18000.f;
-        inline constexpr float neck_low_trip_deg = -137.f; // 正常行程内越界保护，启动恢复除外
+        inline constexpr float neck_slow_zone_deg = neck_max_deg - 8.0f;
         inline constexpr float contact_window_low_deg = neck_max_deg - 4.0f;
         inline constexpr float contact_window_high_deg = neck_max_deg + 3.0f;
-        inline constexpr float neck_approach_target_deg = neck_max_deg + 20.0f;
+        inline constexpr float neck_approach_target_deg = contact_window_high_deg;
         inline constexpr float neck_recovery_deg_s = 12.0f;  // 下限外恢复
         inline constexpr float neck_approach_entry_deg_s = 18.0f; // 实测入段门槛
-        // 自由上行末速与接近段上限一致。实测入段门槛独立检查。
-        inline constexpr float neck_approach_deg_s = 18.0f;
-        inline constexpr float neck_probe_zone_deg = 1.0f;  // 标称顶位前的末次减速距离
-        inline constexpr float neck_probe_deg_s = 10.5f;    // 探触时的位置指令推进速度
-        static_assert(neck_probe_deg_s > 0.f && neck_probe_deg_s <= neck_approach_deg_s &&
-                      neck_approach_deg_s <= neck_approach_entry_deg_s &&
-                      neck_probe_zone_deg > 0.f && neck_probe_zone_deg <= neck_max_deg - neck_slow_zone_deg);
+        inline constexpr float neck_approach_deg_s = 7.0f; // 单档接近，延迟模型下减小触顶冲击
+        static_assert(neck_slow_zone_deg < contact_window_low_deg &&
+                      neck_approach_deg_s <= neck_approach_entry_deg_s);
         inline constexpr float contact_cap_margin_nm = 0.25f; // 顶位探触与确认限力，留出反馈余量
         inline constexpr float contact_vel_deg_s = 1.5f;
         inline constexpr float contact_torque_margin_nm = 0.5f;
         inline constexpr float contact_confirm_s = 0.25f;
         inline constexpr float preload_torque_nm = 0.5f;
         inline constexpr float release_time_s = 0.5f;
-        inline constexpr float hold_drift_limit_deg = 4.0f;
         inline constexpr float neck_max_torque_nm = 5.0f;
         inline constexpr float head_max_torque_nm = 5.0f;
         inline constexpr float neck_pos_kp = 50.0f;   // N·m/rad
-        inline constexpr float neck_hold_kp_nm_per_deg = 0.5f;   // Hold 位置修正系数
-        inline constexpr float neck_hold_trim_max_nm = 0.8f;     // Hold 位置修正上限（有界，不累积）
         inline constexpr float neck_default_gravity_nm = 2.45f;  // 没有有效基准时的保守重力力矩
 
         inline constexpr float yaw_zero_deg = -17.781f;
@@ -156,18 +135,15 @@ namespace Config
 
         // ---- 安全 ----
         // 反馈力矩含 MIT 阻尼。独立于在线可调的前馈限幅，达到阈值立即锁定。
-        inline constexpr float neck_feedback_limit_nm = 10.0f;
         inline constexpr float head_feedback_limit_nm = 9.5f;
         static_assert(yaw_tau_limit > 0 && yaw_tau_limit <= yaw_max_torque_nm &&
                       yaw_max_torque_nm == Hardware::DMProtocol::kDM4310.tmax);
-        static_assert(BubinSafety::valid_limit(neck_feedback_limit_nm, Hardware::DMProtocol::kDM4340.tmax));
         static_assert(BubinSafety::valid_limit(head_feedback_limit_nm, Hardware::DMProtocol::kDM4310.tmax));
-        inline constexpr float vel_limit_deg_s = 360.0f; // 颈部与头部 Pitch 的实测超速锁机阈值
+        inline constexpr float vel_limit_deg_s = 360.0f; // 头部 Pitch 的实测超速锁机阈值
         // MIT 速度指令受运行时力矩上限 / MIT Kd 限速，默认约 191°/s。
         static_assert(head_jog_speed_deg_s < vel_limit_deg_s &&
                       head_motor_kd > 0 && head_motor_kd <= Hardware::DMProtocol::kDM4310.kd_max);
         inline constexpr int temp_limit_c = 80;
-        inline constexpr float feedback_timeout_s = 0.15f;
         inline constexpr float imu_timeout_s = 0.20f;
         inline constexpr float enable_timeout_s = 0.50f;
         inline constexpr auto yaw_period = std::chrono::milliseconds(1);

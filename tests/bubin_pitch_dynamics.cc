@@ -56,7 +56,7 @@ struct Rig {
     double drag_nm=0, drag_center=0;
     double head_bias_nm=0;
     double tick_lo=0, tick_hi=0; // include excursions between feedback samples
-    bool legacy=false;
+    bool reduced_accel=false;
     const char *phase="initial";
     std::FILE *trace;
     double pitch() const { return n-top-(h-head_at_top); }
@@ -90,6 +90,8 @@ struct Rig {
         assert(!g.neck_motor.registered() && !g.head_motor.registered() && !g.yaw_motor.registered());
         if (!g.armed) return;
         const double nref=g.neck_mit_vel_rad_s, href=g.head_mit_vel_rad_s;
+        assert(nref == 0. && std::abs(g.neck_tff_log) <= Config::Bubin::neck_max_torque_nm);
+        assert(std::abs(g.neck_plan_deg_s) <= Config::Bubin::neck_speed_deg_s + .001f);
         if (trace) std::fprintf(trace,"%s,%s,%.3f,%d,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f\n",
             L.name,phase,g.now_s,int(g.neck_state),int(g.level_paused),n,g.neck_cmd_deg,nv/rad,
             g.neck_plan_deg_s,nref/rad,nt,g.neck_tff_log,h,hv/rad,href/rad,ht,g.head_tff_log,
@@ -183,13 +185,13 @@ struct Rig {
         if(down_min<1e3) std::printf(" down_min=%.2f rebound=%.2f",down_min,rebound);
         std::putchar('\n');
         // Regression bounds for these five models only. Hardware guards are independent.
-        const double peak_limit = legacy ? 100. : 160.;
+        const double peak_limit = reduced_accel ? 100. : 160.;
         if (min_n < low - .001 || pauses != 0 || max_v > peak_limit || min_v < -peak_limit ||
             max_p > 3. || approach_v > 18.) return false;
         if (sw==S2_MIDDLE && (impact_v<=0. || impact_v>13. || approach_s>.88 ||
             approach_sat_s>0. || confirm_peak<=0. || confirm_peak>3.5 || drop>.05)) return false;
         if(sw==S2_MIDDLE && (up_min<4. || head_min<4. || head_drop>2. || up_min==1e3)) return false;
-        if(!legacy && sw==S2_MIDDLE && (up_min<10. || head_min<10. ||
+        if(!reduced_accel && sw==S2_MIDDLE && (up_min<10. || head_min<10. ||
             up_rebound > (n0<-130. ? 6. : 9.))) return false;
         if(sw==S2_DOWN && n<-133. && (down_min<3. || rebound>1. || down_min==1e3)) return false;
         return reached && g.armed;
@@ -211,11 +213,13 @@ struct Rig {
             if(g.level_paused || std::abs(pitch())>3.) return false;
             if(impact_v>=0 && contact<0) contact=g.now_s;
         }
-        std::printf("%s stop=%.2f from80=%.3f toB=%.3f impact=%.2f sampled=%d\n",
-                    L.name,stop,contact-at80,g.now_s-at80,impact_v,int(sampled));
-        return g.armed && g.neck_state==State::Hold && g.mode=='B' && sampled &&
-               at80>0 && contact>at80 && impact_v>0 && impact_v<=13. && drop<=.05 &&
-               g.now_s-contact>=contact_confirm_s && contact-at80<=.680 && g.now_s-at80<=1.;
+        const bool contact_ok = g.armed && g.neck_state==State::Hold && g.mode=='B' && sampled &&
+            at80>0 && contact>at80 && impact_v>0 && impact_v<=13. && drop<=.05 &&
+            g.now_s-contact>=contact_confirm_s;
+        const bool timing_ok = contact-at80<=.680 && g.now_s-at80<=1.;
+        std::printf("%s stop=%.2f from80=%.3f toB=%.3f impact=%.2f sampled=%d contact_ok=%d timing_ok=%d\n",
+                    L.name,stop,contact-at80,g.now_s-at80,impact_v,int(sampled),int(contact_ok),int(timing_ok));
+        return contact_ok && timing_ok;
     }
     bool lower_with_drag(double center, double torque) {
         for(int j=0; j<1200 && g.armed && g.neck_state!=State::Hold; ++j) tick(S2_MIDDLE);
@@ -229,9 +233,10 @@ struct Rig {
             if (n <= -133.) final_peak=std::max(final_peak,-nv/rad);
             lowest=std::min(lowest,n);
         }
-        std::printf("%s drag=%.2f at=%.2f slow=%.3f low=%.3f end_peak=%.2f\n",
-                    L.name,torque,center,slow,lowest,final_peak);
-        return g.armed && n<-133. && lowest>=low && slow<=.0301 && final_peak<8.;
+        const bool travel_ok = g.armed && n<-133. && lowest>=low && final_peak<8.;
+        std::printf("%s drag=%.2f at=%.2f slow=%.3f low=%.3f end_peak=%.2f travel_ok=%d smooth_ok=%d\n",
+                    L.name,torque,center,slow,lowest,final_peak,int(travel_ok),int(slow<=.0301));
+        return travel_ok && slow<=.0301;
     }
     void start_hold() {
         n=top;
@@ -376,12 +381,39 @@ struct Rig {
         std::printf("%s stuck=%+.1f true_peak=%.3f armed=%d\n", L.name,stuck_pitch_deg,peak,int(g.armed));
         return true;
     }
-    // Stress the remaining-travel calculation in the model only. These are not presets.
+    // 独立跑完往返和换向，旧高速档的时长/平顺性要求失败也不跳过下一段。
+    bool neck_cycle() {
+        auto hold = [&] {return g.neck_state == State::Hold && g.mode == 'B';};
+        double lowest = 0., max_pitch = 0., peak_impact = 0.;
+        auto move = [&](int sw, const char* name, auto done) {
+            phase = name;
+            impact_v = -1;
+            for (int i=0; i<1200 && g.armed; ++i) {
+                tick(sw);
+                lowest = std::min(lowest,n);
+                max_pitch = std::max({max_pitch,std::abs(tick_lo),std::abs(tick_hi)});
+                peak_impact = std::max(peak_impact, impact_v);
+                if (done()) return g.armed;
+            }
+            return false;
+        };
+        int settled = 0;
+        bool complete = move(S2_MIDDLE,"up",hold) &&
+            move(S2_DOWN,"down",[&]{
+                settled = (n <= low + 1. && std::abs(nv/rad) < 3.) ? settled+1 : 0;
+                return settled >= 100;
+            }) && move(S2_MIDDLE,"back",hold) &&
+            move(S2_DOWN,"partial",[&]{return n < -102.;}) &&
+            move(S2_MIDDLE,"reverse_up",hold);
+        std::printf("%s neck cycle complete=%d low=%.4f pitch=%.3f impact=%.3f\n",
+                    L.name, int(complete), lowest, max_pitch, peak_impact);
+        return complete && lowest >= low - .001 && max_pitch <= 3. && peak_impact <= 13.;
+    }
+    // 测试超过 GUI 范围的输入是否仍被限制到共用规划参数。
     bool high_request() {
         auto& t = g.robot_set->bubin_tune;
-        t.neck_speed_deg_s = t.neck_down_speed_deg_s = 200.f;
+        t.neck_speed_deg_s = 200.f;
         t.neck_accel_deg_s2 = 2500.f;
-        t.neck_down_accel_deg_s2 = 1900.f;
         for(int i=0; i<1200 && g.armed && g.neck_state!=State::Hold; ++i) tick(S2_MIDDLE);
         if(!g.armed || g.neck_state!=State::Hold || g.mode!='B') return false;
         double lowest=n;
@@ -407,8 +439,8 @@ struct Rig {
         double min_after=before;
         if(!run("reverse",S2_MIDDLE,6,[&]{min_after=std::min(min_after,n);return hold();}))return false;
         std::printf("%s reversal travel %.2f deg\n",L.name,before-min_after);
-        // 旧档和新档换向开始时实速分别约为 85 和 120°/s。
-        if(before - min_after > (legacy ? 5. : 5.5))return false;
+        // 保留旧版换向行程判据。
+        if(before - min_after > (reduced_accel ? 5. : 5.5))return false;
         // Under upper preload, check both signs of a manual pitch request.
         double peak=0;
         phase="jog";
@@ -430,16 +462,17 @@ int main(int argc,char **argv) {
     if(file)std::fputs("case,phase,time,state,paused,neck,cmd,v,plan,mit_vel,tau,tff,head,head_v,head_mit_vel,head_tau,head_tff,pitch,raw,target,integral\n",file);
     bool ok=true;
     for(const auto &l:cases) {
+        Rig cycle(l,file);
+        if (!cycle.neck_cycle()) ok=false;
         Rig r(l,file);
-        std::puts("default 300/400");
+        std::puts("default 60/700");
         if(!r.test())ok=false;
-        std::puts("legacy 85/450 and 85/400");
+        std::puts("reduced acceleration 60/450");
         Rig previous(l,nullptr);
-        previous.legacy=true;
+        previous.reduced_accel=true;
         auto& t=previous.g.robot_set->bubin_tune;
-        t.neck_speed_deg_s=t.neck_down_speed_deg_s=85.f;
+        t.neck_speed_deg_s=60.f;
         t.neck_accel_deg_s2=450.f;
-        t.neck_down_accel_deg_s2=400.f;
         if(!previous.test())ok=false;
         Rig loaded(l,nullptr);
         if(!loaded.loaded_raise())ok=false;
