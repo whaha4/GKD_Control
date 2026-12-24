@@ -170,7 +170,6 @@ namespace Chassis
         const fp32 dt = static_cast<fp32>(config.ControlTime) * 0.001f;
         int last_test = -1;
         BubinFollow follow;
-        BubinFollow::EncoderAngle follow_angle;
         auto previous = std::chrono::steady_clock::now();
         auto axis = [](int value) -> fp32 {
             const fp32 mag = std::clamp((std::abs(value) - rc_deadband) / (660.0f - rc_deadband), 0.0f, 1.0f);
@@ -221,16 +220,6 @@ namespace Chassis
                     std::min(max_wheel_mps, tune.chassis_max_wheel_mps));
                 bench = robot_set->wheel_bench;
                 if (bench.enabled) active = bench.wheel >= 0;
-                if (!yaw_world_follow || !robot_set->bubin_armed || robot_set->bubin_homing ||
-                    yaw_test || bench.enabled) {
-                    follow_angle = {};
-                } else if (!follow_angle.observe(rel_rad)) {
-                    active = false;
-                    if (!robot_set->bubin_fault) {
-                        robot_set->bubin_fault_reason = "ID7 多圈角反馈不连续，停止底盘跟随";
-                        robot_set->bubin_fault = true;
-                    }
-                }
                 if (yaw_test) {
                     if (robot_set->yaw_sweep.fine) robot_set->yaw_sweep.override_gains(tune);
                     active = active && robot_set->yaw_sweep.allow_follow(now) && !bench.enabled &&
@@ -290,7 +279,7 @@ namespace Chassis
 
             fp32 w_follow = 0.0f;
             // 仅平移变换和旧整定使用单圈朝向。普通跟随保留 ID7 的圈数和方向。
-            const fp32 follow_error = follow_angle.valid ? follow_angle.radians : heading;
+            const fp32 follow_error = yaw_test || bench.enabled || !yaw_world_follow ? heading : rel_rad;
             if (!bench.enabled && yaw_world_follow) {
                 w_follow = follow.step(tune, follow_error, rotor_rad_s, target_deg_s,
                                        follow_dt, config.follow_dir, yaw_test);

@@ -14,6 +14,30 @@ bool Can_interface::send(const can_frame &f) { frames.push_back(f); return true;
 bool Can_interface::task() { return false; }
 }
 
+static void schedule_test() {
+    using namespace std::chrono;
+    using namespace Config::Bubin;
+    using Schedule = Gimbal::BubinYaw::ControlSchedule;
+    const Schedule::Time start{1s};
+    Schedule schedule(start, yaw_period, pitch_period);
+    int pitch = 0, yaw = 0;
+    while (schedule.next < start + 1s) {
+        if (schedule.advance(schedule.next)) {
+            assert(schedule.pitch_dt == .005f && yaw % 5 == 0);
+            ++pitch;
+        }
+        assert(schedule.yaw_dt == .001f);
+        ++yaw;
+    }
+    assert(yaw == 1000 && pitch == 200);
+    assert(schedule.advance(start + 1012ms));
+    assert(schedule.next == start + 1013ms && schedule.next_pitch == start + 1015ms);
+    assert(schedule.yaw_dt == .013f && schedule.pitch_dt == .017f);
+    assert(!schedule.advance(start + 1013ms));
+    Schedule bench(start, pitch_period, pitch_period);
+    assert(bench.advance(start) && bench.next == start + 5ms);
+}
+
 static void timed_damping(CAN &bus) {
     using namespace Hardware;
     using namespace std::chrono;
@@ -96,9 +120,9 @@ static void follow_position() {
         rc.rx_ms = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
         g.now_s += .005;
         g.bubin_apply_controls(0,0,0,0,rc.s1,s2,.005f);
+        g.bubin_yaw_tick(.001f,rc);
         g.bubin_demo_tick(.005f);
         assert(g.armed && m.active);
-        assert(m.drive_guard == (s2 == S2_MIDDLE));
         g.bubin_publish_shared();
         g.bubin_publish_telemetry();
         g.bubin_write_csv();
@@ -111,44 +135,63 @@ static void follow_position() {
         assert(frames.back().can_id == 7 && !std::memcmp(frames.back().data,expected.data,8));
     };
     tick(S2_UP, yaw_zero_deg, 0);
-    m.stationary -= 310ms;
-    tick(S2_UP, yaw_zero_deg, 0);
+    assert(!m.ready);
+    tick(S2_MIDDLE, yaw_zero_deg, 0);
     assert(m.ready);
     std::string reply;
     IO::handle_command("YGO ABS -179 0",rs,reply,steady_clock::now());
-    assert(reply == "OK YGO\n");
-    m.requested -= 110ms;
-    tick(S2_UP, yaw_zero_deg, 0);
-    tick(S2_MIDDLE, yaw_zero_deg, 2 * yaw_angle_kp + 2 * yaw_angle_ki * .005f);
+    assert(reply == "OK YGO\n" && m.phase == Trial::turning);
+    tick(S2_MIDDLE, yaw_zero_deg, 2 * yaw_angle_kp + 2 * yaw_angle_ki * .001f);
     assert(m.torque>0);
     assert(rs.yaw_error_deg == 2 && rs.bubin_yaw_world_target_deg == -179);
     // Chassis motion changes the encoder while the IMU still reports 0.5° error.
     g.yaw_world_deg = -179.5f;
-    tick(S2_MIDDLE, yaw_zero_deg - .3f, .5f * yaw_angle_kp + 2.5f * yaw_angle_ki * .005f);
+    tick(S2_MIDDLE, yaw_zero_deg - .3f, .5f * yaw_angle_kp + 2.5f * yaw_angle_ki * .001f);
     tick(S2_UP, yaw_zero_deg - .3f, 0);
     assert(m.phase == Trial::cancelled && rs.yaw_error_deg == 0);
-    // A measured release is subject to the same direct trip in either direction.
-    g.bubin_state = G::BubinState::Drive;
-    g.yaw_rate_sensor.filtered = -340.803f * rad;
-    g.yaw_motor.data_ = {(yaw_zero_deg-80.317f)*rad,-109.555f*rad,0};
-    g.bubin_apply_controls(660,0,0,0,S1_MIDDLE,S2_MIDDLE,.005f);
-    assert(m.phase == Trial::manual);
-    g.yaw_motor.data_.velocity = -(yaw_drive_vel_limit_deg_s-1.f)*rad;
-    g.bubin_demo_tick(.005f);
-    assert(g.armed && m.drive_guard && m.rate == -25.f);
-    g.yaw_motor.data_.velocity = -109.555f*rad;
-    g.bubin_apply_controls(0,0,0,0,S1_MIDDLE,S2_MIDDLE,.005f);
-    g.bubin_demo_tick(.005f);
-    assert(g.armed && m.rate == 0 && m.output_limit == 10 && m.torque > 8);
-    g.yaw_motor.data_ = {(yaw_zero_deg-66.574f)*rad,549.f*rad,0};
-    g.bubin_demo_tick(.005f);
-    assert(g.armed && m.drive_guard);
+    // Five independent 1 ms updates, each with a new torque command.
+    auto &rc = rs.bubin_rc;
+    rc.s2 = S2_MIDDLE;
+    rc.ch0 = 660;
+    const float start = m.goal;
+    for (int i=1;i<=5;++i) {
+        g.bubin_yaw_tick(.001f, rc);
+        assert(m.phase == Trial::manual && std::abs(m.error + .42f*i) < .001f);
+        const auto count = frames.size();
+        g.yaw_motor.send_frame(mock,steady_clock::now());
+        assert(frames.size() > count);
+        const auto expected = DMProtocol::encode_mit(0,0,0,0,m.torque,7,g.yaw_motor.ranges_);
+        assert(!std::memcmp(frames.back().data,expected.data,8));
+    }
+    rc.ch0=0;
     g.yaw_motor.data_.velocity = 551.f*rad;
+    g.yaw_motor.data_.torque = 9.6f;
+    g.yaw_motor.motor_measure_.tmos = 85;
+    g.bubin_yaw_tick(.001f,rc);
     g.bubin_demo_tick(.005f);
-    assert(!g.armed && !rs.bubin_drive && rs.rearm_blocked);
-    assert(rs.lock_yaw_velocity_deg_s > 550 && rs.last_lock_reason.find("ID7") != std::string::npos);
-    assert(rs.lock_yaw_trip_deg_s == 550 && std::abs(rs.lock_yaw_world_deg_s+340.803f)<.01f);
+    assert(g.armed && !rs.rearm_blocked && m.phase==Trial::holding);
+    assert(std::abs(Gimbal::BubinYaw::wrap(m.goal-start)+2.1f)<.001f);
     g.bubin_write_csv();
+    g.mode='A';
+    g.yaw_motor.data_.position=(yaw_zero_deg+12)*rad;
+    g.yaw_motor.data_.velocity=0;
+    g.bubin_yaw_tick(.001f,rc);
+    assert(!m.active && std::abs(m.error+.03f)<.001f && m.output_limit==1.2f);
+    assert(std::abs(m.rate - (yaw_angle_kp + yaw_angle_ki*.001f)*m.error)<.0001f);
+    g.yaw_motor.send_frame(mock,steady_clock::now());
+    auto expected=DMProtocol::encode_mit(0,0,0,0,m.torque,7,g.yaw_motor.ranges_);
+    assert(!std::memcmp(frames.back().data,expected.data,8));
+    g.homing=true;
+    g.homing_step=G::HomingStep::YawZero;
+    g.yaw_target_deg=g.yaw_cmd_deg=12;
+    for (int j=1;j<=5;++j) {
+        g.bubin_yaw_tick(.001f,rc);
+        assert(std::abs(g.yaw_cmd_deg-(12-.03f*j))<.0001f);
+    }
+    g.homing=false;
+    g.mode='B';
+    g.bubin_yaw_tick(.001f,rc);
+    assert(m.active && !m.error && !m.integral && !m.torque);
 }
 
 int main() {
@@ -157,10 +200,10 @@ int main() {
     using Clock = Trial::Clock;
     CAN bus("mock");
     IO::io<CAN>.insert(bus);
+    schedule_test();
     timed_damping(bus);
     DMMotor motor(DMMotorConfig(DMMotorType::DM4310, "mock", 7, 0x17, 0.f, 1.5f));
     motor.enable();
-    assert(!motor.set_mit_torque(0,Clock::now()));
     can_frame fb{};
     fb.can_id = 0x17;
     fb.len = 8;
@@ -169,10 +212,8 @@ int main() {
     fb.data[3] = 0x80;
     fb.data[4] = 8;
     motor.unpack(fb);
-    const auto sample = motor.feedback();
     const float p = .37f;
-    assert(!motor.set_mit_torque(p,sample.received - std::chrono::seconds(1)));
-    assert(motor.set_mit_torque(p,sample.received));
+    motor.set_mit_torque(p);
     motor.send_frame(bus,Clock::now());
     auto check = [&](float kd, float ff) {
         const auto f = DMProtocol::encode_mit(0,0,0,kd,ff,7,motor.ranges_);
@@ -182,13 +223,12 @@ int main() {
     motor.set_pos_vel(0,0,.5f);
     motor.send_frame(bus,Clock::now());
     check(1.5f,.5f);
-    assert(!motor.set_mit_torque(NAN,sample.received));
-    assert(motor.set_mit_torque(p,sample.received));
-    std::this_thread::sleep_for(std::chrono::milliseconds(35));
+    motor.set_mit_torque(p);
     motor.send_frame(bus,Clock::now());
-    assert(motor.faulted() && frames.back().data[7] == 0xfd);
-    motor.unpack(fb);
-    assert(!motor.set_mit_torque(p,motor.feedback().received));
+    check(0,p);
+    const auto sent = frames.size();
+    motor.send_frame(bus,Clock::now());
+    assert(frames.size()==sent && !motor.faulted());
 
     Robot::Robot_set rs;
     std::string reply;
@@ -200,7 +240,8 @@ int main() {
     assert(reply.starts_with("ERR"));
     rs.wheel_bench.enabled = false;
     static_assert(Config::Bubin::yaw_rate_limit == 420.f);
-    static_assert(Config::Bubin::yaw_rel_base(true)==550 && Config::Bubin::yaw_rel_base(false)==420);
+    static_assert(Config::Bubin::yaw_period == std::chrono::milliseconds(1));
+    static_assert(Config::Bubin::pitch_period == std::chrono::milliseconds(5));
     static_assert(Config::Bubin::yaw_accel_deg_s2 == 5000);
     static_assert(Config::Bubin::yaw_bench_accel_deg_s2 == 350);
     assert(rs.bubin_tune.yaw_accel_deg_s2 == Config::Bubin::yaw_accel_deg_s2);
@@ -237,7 +278,7 @@ int main() {
     IO::handle_command("SET yaw_rate_limit 2000.01",rs,reply,now);
     assert(reply.starts_with("ERR") && gains.yaw_rate_limit==2000);
     IO::handle_command("SET yaw_rate_limit 360",rs,reply,now);
-    static_assert(yaw_tau_limit == 10 && yaw_max_torque_nm == 10 && yaw_feedback_limit_nm == 9.5f);
+    static_assert(yaw_tau_limit == 10 && yaw_max_torque_nm == 10);
     assert(gains.yaw_tau_limit == 10 && gains.yaw_max_torque_nm == 10 && gains.yaw_rel_limit_nm == 1.2f);
     for (const std::string key : {"yaw_tau_limit","yaw_max_torque_nm","yaw_rel_limit_nm"}) {
         IO::handle_command("SET "+key+" 10",rs,reply,now);
@@ -271,9 +312,8 @@ int main() {
     assert(reply.starts_with("ERR") && rs.bubin_tune.yaw_rate_kd == 1);
     now = Clock::now();
     rs.yaw_cascade.active = rs.yaw_cascade.ready = true;
-    rs.yaw_cascade.last = now;
     IO::handle_command("YGO REL 1 0",rs,reply,now);
-    assert(reply == "OK YGO\n" && rs.yaw_cascade.phase == Trial::waiting);
+    assert(reply == "OK YGO\n" && rs.yaw_cascade.phase == Trial::turning);
     int locks = 0;
     std::string ch = IO::build_channels_line();
     std::string data = IO::build_data_line(rs,0,locks);
@@ -286,15 +326,14 @@ int main() {
     assert(reply == "OK YHOLD\n" && rs.yaw_cascade.stop);
     rs.yaw_cascade.reset();
     rs.yaw_cascade.active = rs.yaw_cascade.ready = true;
-    rs.yaw_cascade.last = now;
     IO::handle_command("YOSC 30 4 0",rs,reply,now);
-    assert(reply == "OK YOSC\n" && rs.yaw_cascade.phase == Trial::waiting &&
-           rs.yaw_cascade.osc_pending && rs.yaw_cascade.osc_amp == 30 &&
+    assert(reply == "OK YOSC\n" && rs.yaw_cascade.phase == Trial::oscillating &&
+           rs.yaw_cascade.osc_amp == 30 &&
            rs.yaw_cascade.osc_period == 4);
     ch = IO::build_channels_line();
     data = IO::build_data_line(rs,0,locks);
     assert(ch.find("yc_osc_period") != std::string::npos);
-    for (auto key : {"yc_simple","yc_osc_center_deg", "yc_osc_ff_deg_s", "yc_rel_limited", "yc_id7_diff_deg_s",
+    for (auto key : {"yc_simple","yc_continuous","yc_osc_center_deg", "yc_osc_ff_deg_s", "yc_rel_limited", "yc_id7_diff_deg_s",
                      "yc_id7_diff_valid", "yc_id7_pred_deg_s", "yc_rel_budget_deg_s", "yc_torque_scale",
                      "yc_output_limit_nm", "yc_reverse_brake", "yc_follow_scale", "lock_yaw_trip_deg_s",
                      "lock_yaw_world_deg_s","lock_yaw_pred_deg_s","lock_yaw_diff_deg_s","lock_yaw_diff_valid"})

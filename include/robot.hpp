@@ -118,13 +118,13 @@ namespace Robot
             float chassis_max_iout = 2000.0f;
             float chassis_accel_mps2 = 2.5f;
             float chassis_max_wheel_mps = 0.85f;
-            // B-mode follow, with legacy I/D units at 2 ms.
+            // B-mode follow, with legacy D units at 2 ms.
             float follow_kp = 1.2f;
-            float follow_ki = .0004f;
+            float follow_ki = 0.f;
             float follow_kd = 25.f;
-            float follow_rate_ff = 1.0f;
+            float follow_rate_ff = 0.f;
             float follow_max_out = 6.0f;
-            float follow_max_iout = .04f;
+            float follow_max_iout = 0.f;
 
             float head_imu_kp = 30.f;
             float head_imu_ki = 10.f;

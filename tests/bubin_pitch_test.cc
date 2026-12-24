@@ -104,7 +104,7 @@ int main(int argc, char** argv) {
     test_head_kd();
     if (argc == 2 && std::string_view(argv[1]) == "--head-kd") return 0;
     {
-        static_assert(vel_limit_deg_s == 360.f && yaw_vel_limit_deg_s == 420.f);
+        static_assert(vel_limit_deg_s == 360.f);
         static_assert(head_motor_kd == 1.5f && head_jog_speed_deg_s == 230.f);
         static_assert(neck_speed_deg_s == 300.f && neck_down_speed_deg_s == 300.f);
         static_assert(neck_accel_deg_s2 == 400.f && neck_down_accel_deg_s2 == 400.f);
@@ -128,14 +128,6 @@ int main(int argc, char** argv) {
                 }
                 assert(r.g.rearm.blocked);
             }
-            Rig yaw(-100.f);
-            yaw.step(S2_UP,0);
-            yaw.g.yaw_motor.data_.velocity = sign * (yaw_vel_limit_deg_s - 1.f) * rad;
-            yaw.g.bubin_demo_tick(dt);
-            assert(yaw.g.armed && !yaw.g.rearm.blocked);
-            yaw.g.yaw_motor.data_.velocity = sign * (yaw_vel_limit_deg_s + 1.f) * rad;
-            yaw.g.bubin_demo_tick(dt);
-            assert(!yaw.g.armed && yaw.g.rearm.blocked);
             // 理想跟随时，验证两向自由升降均能越过原来的 90°/s 硬截断。
             Rig r(sign > 0 ? -132.f : -75.f);
             auto& tune = r.g.robot_set->bubin_tune;
@@ -682,7 +674,7 @@ int main(int argc, char** argv) {
         assert(dir*target.rate<0 && dir*g.head_mit_vel_rad_s>0);
         // No catch-up step after a control overrun or a stale IMU sample.
         const float before=target.deg;
-        // Above the 10 ms Pitch gate but below the independent 25 ms yaw trip.
+        // Above the 10 ms Pitch gate.
         r.step(S2_MIDDLE,before,-dir*660.f,0,0,S1_MIDDLE,.015f);
         assert(g.armed && target.rate==0 && target.deg==before && !g.head_mit_vel_rad_s);
         r.g.sample.age_s=.030f;

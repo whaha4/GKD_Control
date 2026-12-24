@@ -8,14 +8,84 @@
 #include <string>
 
 namespace Gimbal::BubinYaw {
-// Normal B mode only. The gimbal thread advances both loops, the scope thread
-// can only put a target in the mailbox. Caller holds Robot_set::bubin_mtx.
-struct Cascade {
-    static constexpr float max_world_rate = 2000.f; // °/s, command only, independent of encoder trip
+// Absolute deadlines keep the two rates aligned. A late wakeup processes
+// one sample with the measured dt and skips missed slots.
+struct ControlSchedule {
+    using Clock = std::chrono::steady_clock;
+    using Time = Clock::time_point;
+    using Period = std::chrono::milliseconds;
+    Period yaw_period, pitch_period;
+    Time next, next_pitch, last_yaw, last_pitch;
+    float yaw_dt = 0, pitch_dt = 0;
+
+    ControlSchedule(Time start, Period yaw, Period pitch)
+        : yaw_period(yaw), pitch_period(pitch), next(start), next_pitch(start),
+          last_yaw(start - yaw), last_pitch(start - pitch) {}
+
+    bool advance(Time now) {
+        next += yaw_period * (1 + (now - next) / yaw_period);
+        yaw_dt = std::chrono::duration<float>(now - last_yaw).count();
+        last_yaw = now;
+        if (now < next_pitch) return false;
+        next_pitch += pitch_period * (1 + (now - next_pitch) / pitch_period);
+        pitch_dt = std::chrono::duration<float>(now - last_pitch).count();
+        last_pitch = now;
+        return true;
+    }
+};
+
+// Both coordinates use the same PID state. The caller supplies the signed
+// error (multi-turn for homing, wrapped for world control) and rate in rad/s.
+struct CascadePid {
+    float error = 0, rate = 0, rate_error = 0, torque = 0, output_limit = 0;
+    float angle_integral = 0, integral = 0, angle_d = 0, rate_d_nm = 0;
+    float gyro_prev = 0, gyro_accel = 0;
+    bool rate_deriv_valid = false, saturated = false;
+
+    void clear_pid() { *this = {}; }
+
+    static float integrate(float i, float delta, float base, float limit, float cap) {
+        const float raw = base + i;
+        if (std::abs(raw) < limit || raw * delta < 0) i += delta;
+        return std::clamp(i, -cap, cap);
+    }
+
+    template<class Tune>
+    void control(const Tune &p, float angle_error, float gyro_rad_s, float dt,
+                 float vmax, float torque_limit, float reference_rate = 0, float feedforward = 0) {
+        error = angle_error;
+        output_limit = torque_limit;
+        angle_d = rate_deriv_valid ? p.yaw_angle_kd * (reference_rate - gyro_rad_s / rad) : 0.f;
+        const float outer = feedforward + p.yaw_angle_kp * error + angle_d;
+        if (!p.yaw_angle_ki || !output_limit) angle_integral = 0;
+        else if (!saturated || torque * error <= 0)
+            angle_integral = integrate(angle_integral, p.yaw_angle_ki * error * dt, outer, vmax, 3.f);
+        rate = std::clamp(outer + angle_integral, -vmax, vmax);
+
+        rate_error = rate - gyro_rad_s / rad;
+        gyro_accel = rate_deriv_valid ?
+            (.020f * gyro_accel + gyro_rad_s - gyro_prev) / (.020f + dt) : 0.f;
+        gyro_prev = gyro_rad_s;
+        rate_deriv_valid = true;
+        rate_d_nm = -p.yaw_rate_kd * gyro_accel;
+        const float inner = p.yaw_rate_kp * rate_error * rad + rate_d_nm;
+        if (!p.yaw_rate_ki || !output_limit) integral = 0;
+        else integral = integrate(integral, p.yaw_rate_ki * rate_error * rad * dt,
+                                  inner, output_limit, std::min(.25f, output_limit));
+        const float raw = inner + integral;
+        saturated = std::abs(raw) >= output_limit;
+        torque = std::clamp(raw, -output_limit, output_limit);
+    }
+};
+
+// Only the gimbal thread advances the PID. Scope updates the B-mode
+// reference under the same Robot_set::bubin_mtx as the control thread.
+struct Cascade : CascadePid {
+    static constexpr float max_world_rate = 2000.f; // °/s
     static constexpr float max_accel = 5000.f;      // °/s²
     using Clock = std::chrono::steady_clock;
     using Time = Clock::time_point;
-    // Encoder difference is diagnostic only. The motor guard checks raw velocity.
+    // Encoder difference is diagnostic only.
     struct EncoderDifference {
         Time anchor{};
         float position = 0, diff = 0;
@@ -31,23 +101,15 @@ struct Cascade {
             position = angle;
         }
     } rotor;
-    bool drive_guard = false; // For the trip threshold displayed in Scope and CSV.
-    float output_limit = 0;
-    enum Phase { holding, waiting, turning, settled, manual, cancelled, oscillating };
+    // Keep the original wire values for existing log readers.
+    enum Phase { holding = 0, turning = 2, settled, manual, cancelled, oscillating };
     enum class Kind { absolute, relative };
     bool active = false, ready = false, from_tcp = false, stop = false;
-    bool seen_up = false, was_up = false, inhibit = false, saturated = false;
+    bool was_up = false, inhibit = false, tracking_goal = false;
     Phase phase = holding;
-    Time last{}, stationary{}, requested{}, deadline{}, quiet{};
-    float world = 0, goal = 0, pending = 0, stick_rate = 0;
-    float pending_pitch = 0, head_pitch_delta = 0; // 联动目标附带的相对 pitch 变化（°）
-    float error = 0, rate = 0, rate_error = 0, integral = 0, torque = 0, direction = 0;
-    // 外环积分单位 °/s。内环 D 对 IMU 反馈做微分，目标跳变不产生微分冲击。
-    float angle_integral = 0, gyro_prev = 0, gyro_accel = 0;
-    float angle_d = 0, rate_d_nm = 0;
-    bool rate_deriv_valid = false;
-    // Freeze the center on S2 confirmation. Only advance phase after that sample.
-    bool osc_pending = false;
+    Time quiet{};
+    float world = 0, goal = 0, stick_rate = 0, head_pitch_delta = 0;
+    float direction = 0;
     float osc_amp = 0, osc_period = 0, osc_center = 0, osc_ff = 0;
     Time osc_start{};
     struct Input {
@@ -57,43 +119,34 @@ struct Cascade {
     void reset() { *this = {}; }
     void hold() { stop = active; ready = false; }
     void disconnect() {
-        if (from_tcp && (phase == waiting || phase == turning || phase == oscillating)) hold();
+        if (from_tcp && (phase == turning || phase == oscillating)) hold();
     }
-    bool request(Kind kind, float degrees, Time now, bool tcp = false, float head_pitch = 0.f) {
-        using namespace std::chrono;
-        if (!active || !ready || stop || now < last || now - last >= milliseconds(25) ||
-            !(std::abs(degrees) <= 180) || !(std::abs(head_pitch) <= 30.f)) return false;
-        pending = kind == Kind::absolute ? degrees : wrap(world + degrees);
-        pending_pitch = kind == Kind::relative ? head_pitch : 0.f;
-        direction = kind == Kind::relative ? degrees : wrap(pending - world);
-        osc_pending = false;
-        osc_amp = osc_period = osc_center = 0;
-        ready = seen_up = false;
+    bool request(Kind kind, float degrees, bool tcp = false, float head_pitch = 0.f) {
+        if (!active || !ready || stop || !(std::abs(degrees) <= 180) ||
+            !(std::abs(head_pitch) <= 30.f)) return false;
+        phase = turning;
+        tracking_goal = true;
+        ready = false;
+        quiet = {};
         from_tcp = tcp;
-        phase = waiting;
-        requested = now;
-        deadline = now + seconds(10);
+        goal = kind == Kind::absolute ? degrees : wrap(world + degrees);
+        direction = kind == Kind::relative ? degrees : wrap(goal - world);
+        head_pitch_delta = kind == Kind::relative ? head_pitch : 0.f;
+        osc_amp = osc_period = osc_center = osc_ff = 0;
         return true;
     }
-    // 周期往复：振幅 0.5..180°，周期 0.5..120 s。确认流程与 YGO 相同。
     bool request_osc(float amplitude, float period_s, Time now, bool tcp = true) {
-        using namespace std::chrono;
-        if (!active || !ready || stop || now < last || now - last >= milliseconds(25) ||
-            !std::isfinite(amplitude) || !(std::abs(amplitude) <= 180.f) ||
-            !(std::abs(amplitude) >= 0.5f) || !std::isfinite(period_s) ||
-            !(period_s >= 0.5f && period_s <= 120.f)) return false;
-        osc_pending = true;
+        if (!active || !ready || stop || !(std::abs(amplitude) <= 180.f) ||
+            !(std::abs(amplitude) >= .5f) || !(period_s >= .5f && period_s <= 120.f)) return false;
+        phase = oscillating;
+        tracking_goal = false;
+        ready = false;
+        from_tcp = tcp;
         osc_amp = std::abs(amplitude);
         osc_period = period_s;
-        osc_center = world; // preview only, recaptured at execution
-        pending = osc_amp;
-        pending_pitch = 0;
-        direction = 0;
-        ready = seen_up = false;
-        from_tcp = tcp;
-        phase = waiting;
-        requested = now;
-        deadline = now + seconds(10);
+        osc_start = now;
+        goal = osc_center = world;
+        head_pitch_delta = 0;
         return true;
     }
     std::string command(const std::string &line, Time now, double elapsed) {
@@ -109,7 +162,7 @@ struct Cascade {
                 return "ERR YMOVE REL yaw_deg pitch_deg timestamp\n";
             if (!(stamp >= 0 && stamp <= elapsed + .001 && elapsed - stamp <= .15))
                 return "ERR stale yaw telemetry\n";
-            return request(Kind::relative, degrees, now, true, pitch)
+            return request(Kind::relative, degrees, true, pitch)
                 ? "OK YMOVE\n" : "ERR yaw cascade not ready\n";
         }
         if (op == "YOSC") {
@@ -130,58 +183,49 @@ struct Cascade {
             return "ERR YGO ABS|REL degrees timestamp\n";
         if (!(stamp >= 0 && stamp <= elapsed + .001 && elapsed - stamp <= .15))
             return "ERR stale yaw telemetry\n";
-        return request(kind == "ABS" ? Kind::absolute : Kind::relative, degrees, now, true)
+        return request(kind == "ABS" ? Kind::absolute : Kind::relative, degrees, true)
             ? "OK YGO\n" : "ERR yaw cascade not ready\n";
     }
     void capture(Phase next) {
         phase = next;
+        tracking_goal = false;
         goal = world;
-        rate = stick_rate = osc_ff = integral = angle_integral = 0;
-        angle_d = gyro_accel = rate_d_nm = 0;
-        saturated = rate_deriv_valid = from_tcp = osc_pending = false;
-        quiet = stationary = {};
-        pending_pitch = head_pitch_delta = 0;
+        clear_pid();
+        stick_rate = osc_ff = 0;
+        from_tcp = false;
+        quiet = {};
+        head_pitch_delta = 0;
     }
 
     // Only transitions capture the current angle. Holding and settled keep
     // their reference even when the chassis rotates underneath the gimbal.
-    void update_target(Time now, const Input &x, bool still, float vmax, float accel) {
+    float update_target(Time now, const Input &x, float vmax, float kp) {
         using namespace std::chrono;
-        const bool abort_wait = phase == waiting &&
-            (!still || now >= deadline || (!x.up && !(x.middle && seen_up)));
-        const bool abort_turn = (phase == turning || phase == oscillating) &&
-            (!x.middle || !x.neutral || (phase == turning && now >= deadline));
-        if (stop || abort_wait || abort_turn || (x.up && !was_up)) {
+        const bool takeover = (phase == turning || phase == oscillating) &&
+            (!x.middle || !x.neutral || x.stick != 0);
+        if (stop || takeover || (x.up && !was_up)) {
             inhibit = stop && x.stick != 0;
             stop = false;
             capture(cancelled);
         }
         if (x.stick == 0) inhibit = false;
         was_up = x.up;
-        if (phase == waiting) {
-            if (x.up && now - requested >= 100ms) seen_up = true;
-            if (x.middle && seen_up) {
-                const bool sine = osc_pending, tcp = from_tcp;
-                const float pitch = pending_pitch;
-                capture(sine ? oscillating : turning);
-                from_tcp = tcp;
-                if (sine) {
-                    osc_start = now;
-                    osc_center = world;
-                } else {
-                    goal = pending;
-                    head_pitch_delta = pitch;
-                    deadline = now + duration_cast<Clock::duration>(
-                        duration<float>(4 + 2 * std::abs(wrap(goal - world)) / vmax + vmax / accel));
-                }
-            }
-        }
         if (!x.up && !inhibit && x.stick != 0) {
-            if (phase != manual) capture(manual);
+            phase = manual;
+            tracking_goal = false;
             stick_rate = x.stick * vmax;
-            goal = world; // manual is a rate command, with no queued position error
+            // Stop winding up a moving reference at the position loop's speed
+            // limit. Never wrap a stalled target into the opposite direction.
+            const float lead = wrap(goal - world);
+            const float span = std::min(vmax / kp, 179.99f);
+            const float delta = stick_rate * x.dt;
+            const float advance = std::clamp(delta, std::min(0.f, -span - lead),
+                                                    std::max(0.f, span - lead));
+            goal = wrap(goal + advance);
+            return advance / x.dt;
         } else if (phase == manual) {
-            capture(holding);
+            phase = holding;
+            stick_rate = 0;
         }
         if (phase == oscillating) {
             const double omega = 2 * std::numbers::pi / osc_period;
@@ -190,69 +234,13 @@ struct Cascade {
             // Analytic reference velocity, no preview or extra motor torque.
             osc_ff = now == osc_start ? 0.f : static_cast<float>(osc_amp * omega * std::cos(theta));
         }
-    }
-
-    // Conditional integration: freeze only the direction that pushes further
-    // into saturation. Ki=0 discards the old contribution on the same tick.
-    static float integrate(float i, float delta, float base, float limit, float cap) {
-        const float raw = base + i;
-        if (std::abs(raw) < limit || raw * delta < 0) i += delta;
-        return std::clamp(i, -cap, cap);
+        return osc_ff;
     }
 
     template<class Tune>
-    float position_pid(const Tune &p, float gyro, float dt) {
-        error = wrap(goal - world);
-        if (phase == turning && std::abs(error) > 175 && error * direction < 0)
-            error += std::copysign(360.f, direction);
-        if (phase == manual) return stick_rate;
-        angle_d = rate_deriv_valid ? p.yaw_angle_kd * (osc_ff - gyro) : 0.f;
-        const float base = osc_ff + p.yaw_angle_kp * error + angle_d;
-        if (!p.yaw_angle_ki || !output_limit || error * angle_integral < 0) angle_integral = 0;
-        const float change = base + angle_integral - rate;
-        const bool ramp_limited = std::abs(change) > p.yaw_accel_deg_s2 * dt && change * error > 0;
-        const bool torque_limited = saturated && torque * error > 0;
-        if (output_limit && !ramp_limited && !torque_limited)
-            angle_integral = integrate(angle_integral, p.yaw_angle_ki * error * dt,
-                                       base, p.yaw_rate_limit, 3.f);
-        return base + angle_integral;
-    }
-
-    template<class Tune>
-    void speed_pid(const Tune &p, float gyro_rad_s, float dt) {
-        rate_error = rate - gyro_rad_s / rad;
-        // D uses the measured IMU acceleration, low-passed at 20 ms.
-        gyro_accel = rate_deriv_valid ?
-            (.020f * gyro_accel + gyro_rad_s - gyro_prev) / (.020f + dt) : 0.f;
-        gyro_prev = gyro_rad_s;
-        rate_deriv_valid = true;
-        rate_d_nm = -p.yaw_rate_kd * gyro_accel;
-        const float base = p.yaw_rate_kp * rate_error * rad + rate_d_nm;
-        if (!p.yaw_rate_ki || !output_limit || std::abs(rate) < 1.f) integral = 0;
-        else integral = integrate(integral, p.yaw_rate_ki * rate_error * rad * dt,
-                                  base, output_limit, std::min(.25f, output_limit));
-        const float raw = base + integral;
-        saturated = std::abs(raw) >= output_limit;
-        torque = std::clamp(raw, -output_limit, output_limit);
-    }
-
-    template<class Tune>
-    const char *step(const Tune &p, Time now, const Input &x) {
+    void step(const Tune &p, Time now, const Input &x) {
         using namespace std::chrono;
-        if (!(x.dt > 0 && x.dt < .025f) || (active && (now < last || now - last >= 25ms)))
-            return "ID7 串级控制周期超时";
-        if (!std::isfinite(x.angle) || !std::isfinite(x.gyro_rad_s) || !(std::abs(x.stick) <= 1))
-            return "ID7 串级反馈无效";
-        const float vmax = p.yaw_rate_limit, accel = p.yaw_accel_deg_s2;
-        if (!(vmax >= 5 && vmax <= max_world_rate && accel >= 10 && accel <= max_accel &&
-              p.yaw_angle_kp > 0 && p.yaw_rate_kp > 0 &&
-              p.yaw_tau_limit >= 0 && p.yaw_tau_limit <= 10 &&
-              p.yaw_max_torque_nm >= 0 && p.yaw_max_torque_nm <= 10))
-            return "ID7 串级参数无效";
-        for (float gain : {p.yaw_angle_kp, p.yaw_angle_ki, p.yaw_angle_kd,
-                           p.yaw_rate_kp, p.yaw_rate_ki, p.yaw_rate_kd})
-            if (!std::isfinite(gain) || gain < 0) return "ID7 串级增益无效";
-        last = now;
+        const float vmax = p.yaw_rate_limit;
         world = x.angle;
         if (!active) {
             active = true;
@@ -260,29 +248,27 @@ struct Cascade {
             capture(holding);
         }
         const bool still = x.neutral && x.still && x.stick == 0 && std::abs(x.gyro_rad_s) < 4 * rad;
-        update_target(now, x, still, vmax, accel);
-
-        output_limit = std::min(p.yaw_tau_limit, p.yaw_max_torque_nm);
-        const float desired = position_pid(p, x.gyro_rad_s / rad, x.dt);
-        const float step_max = accel * x.dt;
-        rate += std::clamp(desired - rate, -step_max, step_max);
-        rate = std::clamp(rate, -vmax, vmax);
-        speed_pid(p, x.gyro_rad_s, x.dt);
-        if (!std::isfinite(desired) || !std::isfinite(torque)) return "ID7 串级输出无效";
+        const float reference_rate = update_target(now, x, vmax, p.yaw_angle_kp);
+        float delta = wrap(goal - world);
+        if (phase == turning && std::abs(delta) > 175 && delta * direction < 0)
+            delta += std::copysign(360.f, direction);
+        control(p, delta, x.gyro_rad_s, x.dt, vmax, std::min(p.yaw_tau_limit, p.yaw_max_torque_nm),
+                reference_rate, osc_ff);
 
         const bool at_rest = still && std::abs(error) <= .5f && std::abs(rate) < 1.f;
-        if (phase == turning) {
+        if (phase == turning || (phase == holding && tracking_goal)) {
             if (!at_rest) quiet = {};
             else if (quiet == Time{}) quiet = now;
             else if (now - quiet >= 200ms) {
                 phase = settled;
                 from_tcp = false;
             }
-        } else if (phase == settled && !at_rest) phase = holding;
-        if (!at_rest || !x.up || phase == waiting || !output_limit) stationary = {};
-        else if (stationary == Time{}) stationary = now;
-        ready = stationary != Time{} && now - stationary >= 300ms;
-        return nullptr;
+        } else if (phase == settled && !at_rest) {
+            phase = holding;
+            quiet = {};
+        }
+        ready = x.middle && x.neutral && x.stick == 0 && !stop &&
+                phase != turning && phase != oscillating;
     }
 };
 } // namespace Gimbal::BubinYaw

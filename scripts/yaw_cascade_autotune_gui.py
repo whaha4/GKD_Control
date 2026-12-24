@@ -99,10 +99,12 @@ class CascadeAutoTune:
         self.waiting_since = None
         self.can_confirm = False
         self.report_path = None
-        missing = [key for key in REQUIRED if key not in app.wire.all_params]
+        self.direct = bool(app.rows and app.rows[-1].get("yc_continuous"))
+        keys = [key for key in REQUIRED if not self.direct or key != "yaw_accel_deg_s2"]
+        missing = [key for key in keys if key not in app.wire.all_params]
         if missing:
             raise ValueError("车端缺少串级参数：" + ",".join(missing))
-        self.original = {key: float(app.wire.all_params[key]) for key in REQUIRED}
+        self.original = {key: float(app.wire.all_params[key]) for key in keys}
         self.best = dict(self.original)
         self._set_static_candidates()
         self._apply_next()
@@ -178,8 +180,11 @@ class CascadeAutoTune:
             self._apply_next()
             return
         self._send_params({"yaw_rate_kp": self.best["yaw_rate_kp"], "yaw_rate_kd": self.best["yaw_rate_kd"]})
-        self._send_params({"yaw_rate_limit": 420.0, "yaw_accel_deg_s2": 5000.0})
-        self.best.update({"yaw_rate_limit": 420.0, "yaw_accel_deg_s2": 5000.0})
+        motion = {"yaw_rate_limit": 420.0}
+        if not self.direct:
+            motion["yaw_accel_deg_s2"] = 5000.0
+        self._send_params(motion)
+        self.best.update(motion)
         self.phase = "confirm"
         self.confirm_sent = False
         self.confirm_by = now + 10
@@ -244,14 +249,21 @@ class CascadeAutoTune:
 
     def _confirm(self, now, live):
         phase, s2 = live.get("yc_phase"), live.get("s2")
-        if now >= self.confirm_by:
+        if not self.direct and now >= self.confirm_by:
             raise RuntimeError("等待往复就绪或 S2 确认超时")
         if self.confirm_sent and phase == 6 and s2 == 3:
             self.phase = "motion"
             self._set_motion_candidates()
             self._apply_next()
             return
-        if s2 != 1:
+        if self.direct:
+            if s2 == 1 and not self.confirm_sent:
+                return
+            if s2 != 3 or phase not in (0, 5):
+                raise RuntimeError("已退出往复准备状态")
+            if self.confirm_sent or not live.get("yc_ready"):
+                return
+        elif s2 != 1:
             raise RuntimeError("往复确认前 S2 离开上位")
         if self.confirm_sent and phase == 1:
             if self.waiting_since is None:
@@ -303,6 +315,8 @@ class CascadeAutoTune:
         if self.phase == "static":
             return f"静止速度环 {self.index + 1}/{len(self.candidates)} 组 · S2 保持上位"
         if self.phase == "confirm":
+            if self.direct:
+                return "已下发往复" if self.confirm_sent else "静止筛选完成 · S2 拨到中位即开始往复"
             if self.can_confirm:
                 return "高速往复已暂存 · 确认安全后只拨 S2 上位到中位"
             return "等待车端确认往复 · S2 保持上位"

@@ -164,7 +164,7 @@ namespace IO
             "yc_torque_scale", "yc_output_limit_nm", "yc_reverse_brake", "yc_follow_scale",
             "lock_yaw_trip_deg_s", "lock_yaw_world_deg_s", "lock_yaw_pred_deg_s",
             "lock_yaw_diff_deg_s", "lock_yaw_diff_valid",
-            "pitch_plan_deg_s", "head_mit_vel_deg_s", "yc_simple", "pitch_target_deg",
+            "pitch_plan_deg_s", "head_mit_vel_deg_s", "yc_simple", "pitch_target_deg", "yc_continuous",
         };
 
         bool send_all(int fd, const std::string &data) {
@@ -376,7 +376,7 @@ namespace IO
                 addi(c.active);
                 addi(c.ready);
                 addi(c.phase);
-                add(c.phase == c.waiting ? c.pending : c.goal);
+                add(c.goal);
                 add(c.stick_rate);
                 add(c.rate_error);
                 addi(c.saturated);
@@ -387,7 +387,7 @@ namespace IO
                 add(t.yaw_tau_limit);
                 // Legacy channels remain in place for old scope clients.
                 addi(0); // yaw_release_brake
-                add(Config::Bubin::yaw_rel_base(c.drive_guard));
+                addi(0); // retired ID7 trip threshold
                 addi(0); // yaw_over_ms
                 add(c.osc_amp);
                 add(c.osc_period);
@@ -397,7 +397,7 @@ namespace IO
                 add(c.angle_integral);
                 add(c.angle_d);
                 add(c.rate_d_nm);
-                add(Config::Bubin::yaw_rel_base(c.drive_guard));
+                addi(0); // retired ID7 trip threshold
                 add(c.osc_center);
                 add(c.osc_ff);
                 addi(0); // yc_rel_limited
@@ -418,6 +418,7 @@ namespace IO
                 add(rs.head_mit_vel_deg_s);
                 addi(1); // yc_simple
                 add(rs.pitch_target_deg);
+                addi(!rs.yaw_sweep.enabled && !rs.wheel_bench.enabled); // yc_continuous
             }
             if (event) {
                 for (char &c : line) if (c == '\n' || c == '\r') c = ' ';

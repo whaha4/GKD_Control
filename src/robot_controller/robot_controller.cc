@@ -56,7 +56,7 @@ namespace Robot
         t.follow_kp = sweep ? 1.6f : BubinCfg::follow_kp;
         t.follow_ki = sweep ? 0.f : BubinCfg::follow_ki;
         t.follow_kd = sweep ? 10.f : BubinCfg::follow_kd;
-        t.follow_rate_ff = BubinCfg::follow_rate_ff;
+        t.follow_rate_ff = sweep ? 1.f : BubinCfg::follow_rate_ff;
         t.yaw_rate_ff = BubinCfg::yaw_rate_ff;
         t.follow_max_out = BubinCfg::follow_max_out;
         t.follow_max_iout = sweep ? .2f : BubinCfg::follow_max_iout;

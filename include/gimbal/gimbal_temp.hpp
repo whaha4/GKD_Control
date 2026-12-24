@@ -139,7 +139,9 @@ namespace Gimbal
         double yaw_home_start_s = -1, yaw_settled_s = -1;
         float yaw_freeze_deg = 0.f;
 
-        void bubin_tick(float dt);
+        void bubin_tick(float dt, float yaw_dt);
+        void bubin_yaw_tick(float dt, const Robot::Robot_set::Bubin_rc_snapshot &rc);
+        void bubin_yaw_only(float dt);
         [[noreturn]] void bubin_task_run();
         bool bubin_try_arm();
         Robot::Robot_set::Bubin_rc_snapshot bubin_read_rc() const;

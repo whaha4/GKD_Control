@@ -267,8 +267,10 @@ def run(args: argparse.Namespace) -> int:
         original = {key: client.params[key] for key in required}
         best = dict(original)
         initial_lock = finite(latest.get("lock_count"))
-        print("已连接普通串级版本。S1 中位、摇杆居中，S2 上位并等待 yc_ready=1。", flush=True)
-        client.wait(lambda: (lambda row: finite(row.get("yc_ready")) > .5 and
+        direct = bool(latest.get("yc_continuous"))
+        print("静止筛选阶段保持 S1 中位、摇杆居中、S2 上位。", flush=True)
+        client.wait(lambda: (lambda row: (in_trial(row, 0) and row.get("s1")==3 if direct
+                                          else finite(row.get("yc_ready")) > .5) and
                              finite(row.get("s2")) == 1 and
                              all(abs(finite(row.get(f"ch{i}"))) <= 35 for i in range(4)))(client.latest()),
                     args.ready_timeout, "静止就绪")
@@ -293,17 +295,18 @@ def run(args: argparse.Namespace) -> int:
         client.set_params({"yaw_rate_kp": best["yaw_rate_kp"], "yaw_rate_kd": best["yaw_rate_kd"]})
         print(f"静止最佳：Kp={best['yaw_rate_kp']:.6g} Kd={best['yaw_rate_kd']:.6g}", flush=True)
 
-        # One operator confirmation starts the repeatable motion.  Candidate
-        # changes happen while the same YOSC trajectory is running, so no
-        # repeated switch operation or hidden motor command is needed.
+        if direct:
+            print("静止筛选完成。将 S2 拨到中位后直接开始往复。", flush=True)
+            client.wait(lambda: client.latest().get("yc_ready") == 1, args.ready_timeout, "S2 中位")
         latest = client.latest()
         stamp = finite(latest.get("t"), 0.0)
         client.command(f"YOSC {args.amplitude:.6g} {args.period:.6g} {stamp:.6f}", "OK YOSC", 3.0)
-        client.wait(lambda: client.latest().get("yc_phase") == 1, 1.0, "车端暂存往复")
-        time.sleep(.11)
-        if client.latest().get("yc_phase") != 1:
-            raise TuneError("往复已取消或提前确认")
-        print("往复目标已暂存。确认场地和急停后，只把 S2 从上位拨到中位。", flush=True)
+        if not direct:
+            client.wait(lambda: client.latest().get("yc_phase") == 1, 1.0, "车端暂存往复")
+            time.sleep(.11)
+            if client.latest().get("yc_phase") != 1:
+                raise TuneError("往复已取消或提前确认")
+            print("往复目标已暂存。确认场地和急停后，只把 S2 从上位拨到中位。", flush=True)
         client.wait(lambda: in_trial(client.latest(), 6), 10.0, "小角度往复开始")
 
         angle0, angled0 = original["yaw_angle_kp"], original["yaw_angle_kd"]

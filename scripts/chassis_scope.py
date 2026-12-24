@@ -262,7 +262,7 @@ def yaw_osc_demand(amplitude, period, limits):
     warnings = []
     if "yaw_rate_limit" in limits and speed > limits["yaw_rate_limit"]:
         warnings.append("超限速")
-    if "yaw_accel_deg_s2" in limits and acceleration > limits["yaw_accel_deg_s2"]:
+    if not limits.get("yc_continuous") and acceleration > limits.get("yaw_accel_deg_s2", float("inf")):
         warnings.append("超起速斜坡")
     return f"需求 {speed:.0f}°/s、{acceleration:.0f}°/s²", "、".join(warnings)
 

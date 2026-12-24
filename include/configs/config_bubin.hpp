@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <string>
@@ -47,13 +48,13 @@ namespace Config
         inline constexpr float yaw_rate_per_mps = 7.2f;
         inline constexpr float yaw_ch0_sign = -1.0f;
         inline constexpr float yaw_rc_speed_deg_s = 120.0f;
-        // B 模式：相对角跟随，I/D 沿用 2 ms 标称周期的参数单位。
+        // B 模式：相对角 PD 跟随，D 沿用 2 ms 标称周期的参数单位。
         inline constexpr float follow_kp = 1.2f;
-        inline constexpr float follow_ki = .0004f; // 每 2 ms，等效连续积分系数 0.2
+        inline constexpr float follow_ki = 0.f;
         inline constexpr float follow_kd = 25.f;    // 等效速度系数 0.05
-        inline constexpr float follow_rate_ff = 1.0f; // 目标角速度前馈比例，1.0 按 270°/s 每 1 m/s 直接换算
+        inline constexpr float follow_rate_ff = 0.f;
         inline constexpr float follow_max_out = 6.0f;
-        inline constexpr float follow_max_iout = .04f;
+        inline constexpr float follow_max_iout = 0.f;
         inline constexpr uint32_t chassis_feedback_timeout_ms = 40;
 
         // ---- 颈部/头部/yaw（角度均为度）----
@@ -157,30 +158,21 @@ namespace Config
         // 反馈力矩含 MIT 阻尼。独立于在线可调的前馈限幅，达到阈值立即锁定。
         inline constexpr float neck_feedback_limit_nm = 10.0f;
         inline constexpr float head_feedback_limit_nm = 9.5f;
-        inline constexpr float yaw_feedback_limit_nm = 9.5f;
-        // Feedback trips independently, including before a full-scale request is reached.
         static_assert(yaw_tau_limit > 0 && yaw_tau_limit <= yaw_max_torque_nm &&
-                      yaw_feedback_limit_nm < yaw_max_torque_nm && yaw_max_torque_nm == 10.f);
+                      yaw_max_torque_nm == Hardware::DMProtocol::kDM4310.tmax);
         static_assert(BubinSafety::valid_limit(neck_feedback_limit_nm, Hardware::DMProtocol::kDM4340.tmax));
         static_assert(BubinSafety::valid_limit(head_feedback_limit_nm, Hardware::DMProtocol::kDM4310.tmax));
-        static_assert(BubinSafety::valid_limit(yaw_feedback_limit_nm, Hardware::DMProtocol::kDM4310.tmax));
         inline constexpr float vel_limit_deg_s = 360.0f; // 颈部与头部 Pitch 的实测超速锁机阈值
         // MIT 速度指令受运行时力矩上限 / MIT Kd 限速，默认约 191°/s。
         static_assert(head_jog_speed_deg_s < vel_limit_deg_s &&
                       head_motor_kd > 0 && head_motor_kd <= Hardware::DMProtocol::kDM4310.kd_max);
-        // ID7 编码器相对底盘。只提高普通串级 B 模式行驶时的阈值。
-        inline constexpr float yaw_vel_limit_deg_s = 420.f;
-        inline constexpr float yaw_drive_vel_limit_deg_s = 550.f;
-        inline constexpr float yaw_rel_base(bool cascade_drive) {
-            return cascade_drive ? yaw_drive_vel_limit_deg_s : yaw_vel_limit_deg_s;
-        }
-        static_assert(yaw_vel_limit_deg_s < yaw_drive_vel_limit_deg_s &&
-                      yaw_drive_vel_limit_deg_s < Hardware::DMProtocol::kDM4310.vmax * 57.29578f);
         inline constexpr int temp_limit_c = 80;
         inline constexpr float feedback_timeout_s = 0.15f;
         inline constexpr float imu_timeout_s = 0.20f;
         inline constexpr float enable_timeout_s = 0.50f;
-        inline constexpr float control_period_s = 0.005f;
+        inline constexpr auto yaw_period = std::chrono::milliseconds(1);
+        inline constexpr auto pitch_period = std::chrono::milliseconds(5);
+        inline constexpr float control_period_s = 0.005f; // Shoot
         inline constexpr float show_period_s = 0.50f;
         inline constexpr float log_period_s = 0.010f;
         inline constexpr uint16_t scope_port = 9001;

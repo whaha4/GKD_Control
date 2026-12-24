@@ -82,7 +82,7 @@ namespace Hardware {
             return;
         }
         std::lock_guard lock(state_mutex_);
-        check_timeout_locked();  // 即使发送线程错过了间隔，首个恢复帧也不能复活旧目标
+        check_timeout_locked();
         motor_measure_.status = feedback->status;
         motor_measure_.id = feedback->id;
         motor_measure_.position = feedback->position_raw;
@@ -149,22 +149,14 @@ namespace Hardware {
         has_target_ = true;
     }
 
-    bool DMMotor::set_mit_torque(float nm, std::chrono::steady_clock::time_point sample) {
-        using namespace std::chrono;
+    void DMMotor::set_mit_torque(float nm) {
         std::lock_guard lock(state_mutex_);
-        check_timeout_locked();
-        if (mode_ != DMControlMode::MIT || !enabled_ || !running_feedback_ ||
-            fault_latched_ || status_ != DMProtocol::kEnabled || sample > feedback_time_ ||
-            steady_clock::now() - sample >= milliseconds(25) || !(std::abs(nm) <= ranges_.tmax)) {
-            clear_target_locked();
-            return false;
-        }
+        if (!enabled_ || mode_ != DMControlMode::MIT) return;
         timed_.reset();
         torque_only_ = has_target_ = true;
-        torque_sample_ = sample;
+        torque_sent_ = false;
         target_ = target_velocity_ = 0;
-        target_torque_ = nm;
-        return true;
+        target_torque_ = std::isfinite(nm) ? std::clamp(nm, -ranges_.tmax, ranges_.tmax) : 0.f;
     }
 
     void DMMotor::enable() {
@@ -192,10 +184,7 @@ namespace Hardware {
     }
 
     void DMMotor::check_timeout_locked() {
-        const bool expired = torque_only_ &&
-            std::chrono::steady_clock::now() - torque_sample_ >= std::chrono::milliseconds(25);
-        if (expired) fault_latched_ = true;
-        if (expired || (running_feedback_ && DeviceBase::offline())) {
+        if (running_feedback_ && DeviceBase::offline()) {
             clear_target_locked();
             enabled_ = false;
             running_feedback_ = false;
@@ -236,12 +225,16 @@ namespace Hardware {
             can.send(DMProtocol::encode_velocity(command ? target_velocity_ : 0.f, can_info.can_id_));
             return;
         }
-        if (command && timed_ && effective_now >= timed_->expires) {
+        if (command && torque_only_) {
+            if (!torque_sent_) {
+                torque_sent_ = can.send(DMProtocol::encode_mit(
+                    0, 0, 0, 0, target_torque_, can_info.can_id_, ranges_));
+            }
+        } else if (command && timed_ && effective_now >= timed_->expires) {
             can.send(DMProtocol::encode_mit(0.f, 0.f, 0.f, kd_, 0.f, can_info.can_id_, ranges_));
         } else if (command) {
             const float kd = timed_ ? timed_->kd : kd_;
-            can.send(DMProtocol::encode_mit(target_, target_velocity_, torque_only_ ? 0.f : kp_,
-                torque_only_ ? 0.f : kd, target_torque_, can_info.can_id_, ranges_));
+            can.send(DMProtocol::encode_mit(target_, target_velocity_, kp_, kd, target_torque_, can_info.can_id_, ranges_));
         } else {
             can.send(DMProtocol::encode_mit(0.f, 0.f, 0.f, 0.f, 0.f, can_info.can_id_, ranges_));
         }
@@ -319,6 +312,7 @@ namespace Hardware {
         }
 
         void task(std::stop_token stop) {
+            auto next = std::chrono::steady_clock::now();
             while (!stop.stop_requested()) {
                 const auto now = std::chrono::steady_clock::now();
                 data_lock.lock();
@@ -331,7 +325,8 @@ namespace Hardware {
                     }
                 }
                 data_lock.unlock();
-                std::this_thread::sleep_until(now + kControlPeriod);
+                next += kControlPeriod * (1 + (now - next) / kControlPeriod);
+                std::this_thread::sleep_until(next);
             }
         }
 

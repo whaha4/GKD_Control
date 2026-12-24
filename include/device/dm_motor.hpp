@@ -298,9 +298,9 @@ namespace Hardware {
         };
         void set_pos_vel(float position, float velocity, float torque_feedforward = 0.f,
                          std::optional<TimedDamping> timed = std::nullopt);
-        // One leased MIT torque command. Both internal gains are zero for this
-        // command only. A later set_pos_vel restores the configured gains.
-        bool set_mit_torque(float nm, std::chrono::steady_clock::time_point sample);
+        // One MIT frame per new torque sample. Subsequent set_pos_vel calls
+        // restore the configured gains and periodic transmission.
+        void set_mit_torque(float nm);
 
         // 登记（挂反馈回调、加入发送表）并发使能帧。
         // 使能之后必须有一次新的 set() 才会发指令，否则一直发零指令（MIT 是零力矩，速度模式是零速度）。
@@ -340,7 +340,8 @@ namespace Hardware {
         float target_torque_ = 0.f;   // MIT 的前馈力矩 (N·m)
         std::optional<TimedDamping> timed_;
         bool torque_only_ = false;
-        std::chrono::steady_clock::time_point feedback_time_{}, torque_sample_{};
+        bool torque_sent_ = false;
+        std::chrono::steady_clock::time_point feedback_time_{};
 
         bool previous_enabled_ = false;  // 以下两项只有发送线程读写
         std::chrono::steady_clock::time_point last_special_{};

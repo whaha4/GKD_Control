@@ -56,6 +56,21 @@ class SimpleTuneTest(unittest.TestCase):
         self.assertTrue(in_trial(self.rows[-1], 6))
         self.assertEqual(sum(line.startswith("YOSC ") for line in self.sent), 1)
 
+    def test_continuous_osc_starts_directly_in_middle(self):
+        self.rows[-1].update(yc_continuous=1, s1=3, s2=1, yc_ready=0)
+        self.assertTrue(Scope.static_ready(self.rows[-1]))
+        self.auto = CascadeAutoTune(self.app)
+        self.auto.candidates = self.auto.candidates[:1]
+        self.complete_group()
+        self.tick()
+        self.assertFalse(self.auto.confirm_sent)
+        self.tick(s2=3, yc_ready=1)
+        self.assertTrue(self.auto.confirm_sent)
+        self.tick(s2=3, yc_ready=0, yc_phase=6)
+        self.assertEqual(self.auto.phase, "motion")
+        self.auto.stop()
+        self.assertFalse(any("yaw_accel_deg_s2" in line for line in self.sent))
+
     def test_follow_uses_best_position_and_independent_score(self):
         a = self.auto
         a.phase = "motion"

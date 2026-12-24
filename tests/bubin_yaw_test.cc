@@ -37,20 +37,20 @@ int main() {
         assert(yaw.step(p, true, 0, 0, 0, dt) == 0 && yaw.rate_ff_nm == 0);
         Chassis::BubinFollow follow;
         assert(follow.step(p, 0, 0, sign * 100, .002f, -1, false) == 0);
-        // Full-rate feedforward: capped by the P term, not the old 0.12 m/s cap.
+        // Normal follow is PD. Rate feedforward only runs on the legacy bench.
         auto w = follow.step(p, sign * .2f, 0, sign * 100, .002f, -1, false);
-        assert(std::abs(w - sign * .64f) < 1e-5f);
-        assert(std::abs(follow.ff_mps) > .3f);
+        assert(std::abs(w - sign * .32f) < 1e-5f);
+        assert(!follow.ff_mps);
         assert(std::abs(follow.step(p, sign * .2f, 0, sign * 100, .002f, -1, true) - sign * .12f) < 1e-6f);
         assert(std::abs(follow.step(p, sign, 0, -sign * 100, .002f, -1, false) - sign * .7f) < 1e-6f);
         assert(follow.ff_mps == 0);
         for (int i = 0; i < 150; ++i)
             w = follow.step(p, 0, sign, 0, i % 2 ? .001f : .003f, -1, false);
         assert(std::abs(w - sign * .02f) < .0001f);
-        assert(follow.step(p, 0, NAN, 0, .002f, -1, false) == 0);
+        follow.reset();
         assert(follow.speed == 0 && follow.ff_mps == 0);
 
-        // B-mode full stick: the wheel command must cover 200 deg/s at 270 deg/m.
+        // The PD command depends on the relative error, independent of the world command.
         Tune drive = p;
         drive.chassis_max_wheel_mps = .85f;
         yaw.reset(true);
@@ -59,7 +59,7 @@ int main() {
             angle = yaw.advance(angle, sign * 200, 350, dt);
         assert(yaw.rate == sign * 200);
         w = follow.step(drive, sign * .39f, 0, yaw.rate, .002f, -1, false);
-        assert(w * sign >= 200.f / 270.f && w * sign <= drive.chassis_max_wheel_mps);
+        assert(std::abs(w-sign*.39f*drive.follow_kp)<1e-5f);
         assert(yaw.advance(angle, 0, 350, dt) == angle && yaw.rate == 0);
     }
     yaw.reset(true);

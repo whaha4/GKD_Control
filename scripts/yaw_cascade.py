@@ -13,7 +13,7 @@ def run(sock, kind, angle):
     channels = []
     with sock.makefile("r", encoding="utf-8") as lines:
         for line in lines:
-            if time.monotonic() >= deadline:
+            if deadline is not None and time.monotonic() >= deadline:
                 raise RuntimeError("等待超时，检查 S2 和控制程序")
             if line.startswith("ERR ") or (sent and line.startswith("LOCK ")):
                 raise RuntimeError(line.strip())
@@ -24,7 +24,10 @@ def run(sock, kind, angle):
                 channels = line[3:].strip().split(",")
             if sent and line.strip() == "OK YGO":
                 ack = True
-                print("目标已暂存。S2 保持上位至少 0.1 秒，确认旋转范围安全后 10 秒内回中位。", flush=True)
+                if "yc_continuous" in channels:
+                    print("目标已接收，直接执行。Ctrl+C 可取消。", flush=True)
+                else:
+                    print("目标已暂存。S2 保持上位至少 0.1 秒，确认旋转范围安全后 10 秒内回中位。", flush=True)
             if not line.startswith("D "):
                 continue
             _, stamp, *vals = line.split()
@@ -42,10 +45,11 @@ def run(sock, kind, angle):
                 return
             if not sent:
                 if not d["yc_active"] or not d["yc_ready"]:
-                    raise RuntimeError("请先完成归位，摇杆回中，S1 中位、S2 上位静止后重新提交")
+                    raise RuntimeError("请完成归位并回中摇杆，S1 中位，S2 " +
+                                       ("中位，提交即执行" if d.get("yc_continuous") else "上位静止后提交"))
                 sock.sendall(f"YGO {kind.upper()} {angle:.7g} {stamp}\n".encode("ascii"))
                 sent = True
-                deadline = time.monotonic() + 110
+                deadline = None if d.get("yc_continuous") else time.monotonic() + 110
             elif ack:
                 if phase == 3:
                     print("已到位")
