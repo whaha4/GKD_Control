@@ -164,8 +164,8 @@ static void follow_position() {
     auto &rs = *g.robot_set;
     auto &m = rs.yaw_cascade;
     rs.bubin_chassis_ok = true;
-    g.armed = g.sample.has_quat = g.sample.has_gyro = true;
-    g.pitch_filt_valid = g.yaw_world_valid = true;
+    g.armed = g.sample.has_euler = g.sample.has_gyro = true;
+    g.yaw_world_valid = true;
     g.mode = 'B';
     g.neck_state = G::NeckState::Hold;
     g.contact_angle_deg = g.neck_cmd_deg = -67.3f;

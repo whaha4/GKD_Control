@@ -10,18 +10,16 @@ namespace Gimbal::BubinYaw {
         return std::remainder(deg, 360.0f);
     }
 
-    // Integrate bias-corrected gyro directly. Filtering the integral input
-    // would create a speed-dependent angle error (tau * angular rate).
+    // 只滤波世界竖直轴角速度，航向角直接来自 IMU 0x03。
     struct WorldRate {
         float raw = 0, filtered = 0;
         bool valid = false;
 
-        float update(float angle_deg, float wz, float dt) {
+        void update(float wz, float dt) {
             raw = wz;
             constexpr float tau = .012f;
             filtered = valid ? filtered + dt / (tau + dt) * (wz - filtered) : wz;
             valid = true;
-            return wrap(angle_deg + wz * dt / rad);
         }
     };
 

@@ -147,7 +147,8 @@ class GuiTest(unittest.TestCase):
                 return "PAR " + ",".join(f"{k}={v}" for k, v in params.items()) + "\n"
             keys = sorted(REQUIRED)
             for key in ("neck", "head"):
-                keys.extend(v[3] for v in DM_MODULES[key]["traces"].values())
+                # Neck and head now share a single IMU Pitch channel.
+                keys.extend(v[3] for v in DM_MODULES[key]["traces"].values() if v[3] not in keys)
             data = "CH " + ",".join(keys) + "\n" + par()
             for t in (.01, .02):
                 data += f"D {t} " + " ".join(str(j) for j in range(len(keys))) + "\n"
@@ -168,6 +169,8 @@ class GuiTest(unittest.TestCase):
                                                            "head_mit_vel_deg_s", "head_velocity_deg_s")):
                         self.assertEqual(metric["text"], a._fmt_dm(keys.index(channel), "°/s"))
                     self.assertIn(f"{keys.index('head_target_deg'):+.2f}°", a.head_move_info["text"])
+                    self.assertIn(f"IMU  {keys.index('imu_pitch_deg'):+.2f}°", a.head_move_info["text"])
+                    self.assertNotIn("imu_filt", a.toggles)
                     self.assertEqual(set(a.dm_entries), set(DM_MODULES["head"]["params"]))
                 else:
                     expected = {"neck_" + n for n in
@@ -270,7 +273,7 @@ class GuiTest(unittest.TestCase):
         a.sock, peer = socket.socketpair()
         with peer:
             a.rows.append(dict(t=.1, pitch_target_deg=144, head_cmd_deg=143, head_plan_deg_s=45,
-                               imu_pitch_filt_deg=2.5, head_tau_est_nm=-.5,
+                               imu_pitch_deg=2.5, head_tau_est_nm=-.5,
                                pitch_plan_deg_s=45, head_mit_vel_deg_s=-45))
             a.draw(time.monotonic())
             self.assertEqual(a.readings["target"]["text"], "—")
@@ -666,7 +669,11 @@ class GuiTest(unittest.TestCase):
 
     def setUp(self):
         self.root = tk.Tk()
-        self.app = Scope(self.root)
+        # Keep the test window separate from the operator's GUI. Only the local TCP
+        # test sets a usable listener port.
+        self.root.geometry("+30000+30000")
+        self.app = Scope(self.root, host="127.0.0.1", port=0)
+        self.root.title("GKD offline GUI test")
         logdir = tempfile.TemporaryDirectory()
         self.addCleanup(logdir.cleanup)
         self.app.stop_log = Path(logdir.name) / "yaw_stop.log"

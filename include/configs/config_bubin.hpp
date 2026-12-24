@@ -83,9 +83,6 @@ namespace Config
         inline constexpr float head_pos_ki = 10.f; // 1/s²，设为 0 关闭保持与回平积分
         inline constexpr float head_pos_i_max_deg_s = 36.f; // 默认 Kd 下约 0.94 N·m
         inline constexpr float head_filtered_speed_deg_s = 60.f;
-        // 头部 IMU pitch 互补滤波：陀螺积分快速跟随 + 四元数 pitch 慢速回正，
-        // 抑制行驶加减速时 DM IMU 四元数姿态估计的加速度干扰。
-        inline constexpr float pitch_comp_tau_s = 2.5f;
         inline constexpr float neck_head_ff = 1.0f;
         inline constexpr float neck_gravity_scale = 1.0f;
         inline constexpr float head_gravity_scale = 1.0f;

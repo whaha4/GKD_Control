@@ -257,11 +257,11 @@ namespace Gimbal
         const auto t0 = std::chrono::steady_clock::now();
         while (true) {
             sample = imu.snapshot(Config::Bubin::imu_timeout_s);
-            if (sample.has_gyro && sample.has_quat && !neck_motor.offline() &&
+            if (sample.has_gyro && sample.has_euler && !neck_motor.offline() &&
                 !head_motor.offline() && !yaw_motor.offline()) break;
             if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(3)) {
-                LOG_ERR("Gimbal bubin init timeout: gyro=%d quat=%d neck=%d head=%d yaw=%d\n",
-                        sample.has_gyro, sample.has_quat, neck_motor.offline(), head_motor.offline(),
+                LOG_ERR("Gimbal bubin init timeout: gyro=%d euler=%d neck=%d head=%d yaw=%d\n",
+                        sample.has_gyro, sample.has_euler, neck_motor.offline(), head_motor.offline(),
                         yaw_motor.offline());
                 break;
             }
@@ -657,7 +657,7 @@ namespace
         }
 
         // 老步兵协议直接发送 IMU 欧拉角（rad），不取多圈 yaw 或电机角。
-        if (!sample.has_quat || !std::isfinite(sample.yaw) || !std::isfinite(sample.pitch) ||
+        if (!sample.has_euler || !std::isfinite(sample.yaw) || !std::isfinite(sample.pitch) ||
             !std::isfinite(sample.roll)) return;
         const Robot::SendAutoAimInfo pkg{
             config.header, sample.yaw, sample.pitch, sample.roll, Config::Bubin::auto_aim_red};
@@ -677,10 +677,10 @@ namespace
     }
 
     bool GimbalT::bubin_imu_pitch_deg(float &pitch_deg) const {
-        if (!sample.has_gyro || !sample.has_quat) {
+        if (!sample.has_gyro || !sample.has_euler) {
             return false;
         }
-        // 世界角反馈直接取 IMU 四元数解算角，所有工况均使用同一来源。
+        // 回平和遥测直接取 IMU 0x03 的 Pitch。
         pitch_deg = sample.pitch * kBubinRad2Deg;
         return std::isfinite(pitch_deg);
     }
@@ -741,45 +741,27 @@ namespace
     }
 
     void GimbalT::bubin_update_world_yaw(float dt) {
-        if (!yaw_world_valid || !sample.has_gyro || !sample.has_quat) {
+        if (!yaw_world_valid || !sample.has_gyro || !sample.has_euler) {
             return;
         }
-        const float wq = sample.quat[0];
-        const float xq = sample.quat[1];
-        const float yq = sample.quat[2];
-        const float zq = sample.quat[3];
+        yaw_world_deg = sample.yaw * kBubinRad2Deg;
         const float gx = sample.gyro[0] - (gyro_bias_ready ? gyro_bias[0] : 0.0f);
         const float gy = sample.gyro[1] - (gyro_bias_ready ? gyro_bias[1] : 0.0f);
         const float gz = sample.gyro[2] - (gyro_bias_ready ? gyro_bias[2] : 0.0f);
-        // 用四元数把机体系角速度旋到世界系，取世界竖直轴角速度（与旧 Python 版一致）
-        const float r_zx = 2.0f * (xq * zq - wq * yq);
-        const float r_zy = 2.0f * (yq * zq + wq * xq);
-        const float r_zz = 1.0f - 2.0f * (xq * xq + yq * yq);
-        const float wz = r_zx * gx + r_zy * gy + r_zz * gz;
-        yaw_world_deg = yaw_rate_sensor.update(yaw_world_deg, wz, dt);
+        // ZYX 旋转矩阵第三行。只将机体系角速度投影到世界竖直轴，不累加航向。
+        const float cp = std::cos(sample.pitch);
+        const float wz = -std::sin(sample.pitch) * gx +
+                         cp * (std::sin(sample.roll) * gy + std::cos(sample.roll) * gz);
+        yaw_rate_sensor.update(wz, dt);
     }
 
-    void GimbalT::bubin_update_pitch_filt(float dt) {
+    void GimbalT::bubin_update_pitch_rate(float dt) {
         using namespace Config::Bubin;
-        if (!sample.has_gyro || !sample.has_quat) {
-            pitch_filt_valid = false;
-            pitch_rate_deg_s = 0.0f;
+        if (!sample.has_gyro || !sample.has_euler || !(dt > 0.0f)) {
+            pitch_rate_deg_s = 0.f;
             return;
         }
-        if (!pitch_filt_valid) {
-            pitch_filt_rad = sample.pitch;
-            pitch_filt_valid = true;
-            pitch_rate_deg_s = 0.0f;
-            pitch_rate_hist_n = 0;
-            return;
-        }
-        if (!(dt > 0.0f)) {
-            return;
-        }
-        // 静止时（四轮/颈部/头部/yaw都不动且角速度很小）在线校准陀螺零偏并把 pitch
-        // 对齐到四元数。电机使能后的零偏和失能标定时可能差 1°/s 以上；零偏 * tau
-        // 会造成头部水平目标固定偏置。用低通后的速度/角速度判断“真静止”，避免把
-        // 头部慢速回平动作误当成静止，否则会反复对齐、来回抖。
+        // 保留静止时陀螺零偏校准，仅修正速度反馈。
         const float head_vel = head_motor.feedback().data.velocity;
         const float neck_vel = neck_motor.feedback().data.velocity;
         const float yaw_vel = yaw_motor.feedback().data.velocity;
@@ -796,9 +778,6 @@ namespace
             if (std::isfinite(yaw_vel)) yaw_vel_lp += alpha_lp * (yaw_vel - yaw_vel_lp);
             for (int i = 0; i < 3; ++i) gyro_lp[i] += alpha_lp * (sample.gyro[i] - gyro_lp[i]);
         }
-        if (static_cooldown_s > 0.0f) {
-            static_cooldown_s = std::max(0.0f, static_cooldown_s - dt);
-        }
         bool wheels_still = true;
         bool firing = false;
         if (robot_set) {
@@ -814,8 +793,7 @@ namespace
         } else {
             wheels_still = false;
         }
-        // 发射期间及结束后 2 s 对角速度做 9 拍滑动平均。积分角只供保护与诊断，
-        // 不切换位置反馈源。振动引起四元数偏移时，IMU 仍用于回平。
+        // 发射期间及结束后 2 s 对角速度做 9 拍滑动平均。
         const float gy = sample.gyro[1] - (gyro_bias_ready ? gyro_bias[1] : 0.0f);
         const float gz = sample.gyro[2] - (gyro_bias_ready ? gyro_bias[2] : 0.0f);
         const float roll = sample.roll;
@@ -836,7 +814,7 @@ namespace
         if (fire_quiet_s > 0.0f) {
             // 摩擦轮/拨弹持续转动时振动会让陀螺有约 0.05~0.1°/s 的慢零偏，噪声滤波滤不掉；
             // 用 4310 编码器位置差分（不用量化很粗的速度反馈）作慢参考估出零偏并扣除
-            // （只用来校准陀螺零偏，姿态仍由 IMU 闭环控制）。
+            // （只校准角速度，不改变角度读数）。
             // 但头部在动（换角度/推杆）时绝不能用编码器差分去改零偏：滤波器与编码器的
             // 相位差会被当成零偏，换角度时零偏可冲到几 °/s，把真实转动抵掉，外环就会
             // 过冲并慢慢来回晃。只在编码器确认头部静止一段时间后才慢校零偏，运动中冻结。
@@ -865,11 +843,7 @@ namespace
                     fire_gyro_bias_deg_s = std::clamp(fire_gyro_bias_deg_s, -1.0f, 1.0f);
                 }
             }
-            const float corrected_rate_deg = filtered_rate_deg - fire_gyro_bias_deg_s;
-            pitch_rate_deg_s = corrected_rate_deg;
-            pitch_filt_rad = std::remainder(pitch_filt_rad + corrected_rate_deg * kBubinDeg2Rad * dt,
-                                            2.0f * M_PIf);
-            static_dwell_s = 0.0f;
+            pitch_rate_deg_s = filtered_rate_deg - fire_gyro_bias_deg_s;
             return;
         }
         fire_filter_active = false;
@@ -883,9 +857,7 @@ namespace
                            std::abs(yaw_vel_lp) < 0.020f && std::abs(head_vel) < 0.08f &&
                            std::abs(neck_vel) < 0.06f && std::abs(yaw_vel) < 0.04f &&
                            gyro_lp_norm2 < 0.020f * 0.020f;
-        if (still && static_cooldown_s <= 0.0f) {
-            static_dwell_s += dt;
-            if (fire_quiet_s > 0.0f) static_dwell_s = 0.0f;
+        if (still) {
             const float alpha_bias = dt / (0.08f + dt);
             for (int i = 0; i < 3; ++i) {
                 // 运动开始的瞬间原始陀螺会突变，先排除掉，防止把真实转动学成零偏
@@ -894,36 +866,8 @@ namespace
                 }
             }
             gyro_bias_ready = true;
-            if (static_dwell_s >= 0.25f) {
-                const float err_target_deg =
-                    pitch_target.manual ? (head_motor.feedback().data.position * kBubinRad2Deg - pitch_target.deg)
-                                        : pitch_filt_rad * kBubinRad2Deg;
-                float quat_gap = sample.pitch - pitch_filt_rad;
-                while (quat_gap > M_PIf) quat_gap -= 2.0f * M_PIf;
-                while (quat_gap < -M_PIf) quat_gap += 2.0f * M_PIf;
-                const float quat_gap_deg = std::abs(quat_gap) * kBubinRad2Deg;
-                // 只在头部接近当前目标、不在发射恢复窗口、且四元数与融合角一致时对正；
-                // 避免发射冲击污染四元数后把 1~4° 的假误差硬切进反馈造成点头回摆。
-                if (fire_quiet_s <= 0.0f && std::abs(err_target_deg) < 0.5f && quat_gap_deg < 0.5f) {
-                    pitch_filt_rad = sample.pitch;
-                    pitch_rate_deg_s = 0.0f;
-                    static_dwell_s = 0.0f;
-                    static_cooldown_s = 0.5f;
-                    return;
-                }
-            }
-        } else {
-            static_dwell_s = 0.0f;
         }
-        // ZYX 欧拉角：pitch_dot = gy*cos(roll) - gz*sin(roll)，机体系角速度。
         pitch_rate_deg_s = raw_rate_deg;
-        const float pred = pitch_filt_rad + pitch_rate * dt;
-        const float err = std::remainder(sample.pitch - pred, 2.0f * M_PIf);
-        const float tau = std::max(0.1f, pitch_comp_tau_s);
-        const float alpha = dt / (tau + dt);
-        pitch_filt_rad = pred + alpha * err;
-        // 运行中不可用异常四元数覆盖保护角，交给本拍的 IMU 无效处理。
-        pitch_filt_valid = std::isfinite(pitch_filt_rad) && std::abs(err) <= 0.7f;
     }
 
     void GimbalT::bubin_lock(const char *reason, float trip_yaw_deg_s, float trip_limit) {
@@ -976,10 +920,10 @@ namespace
         level_paused = false;
         neck_frozen = false;
         yaw_rate_sensor = {};
-        pitch_filt_valid = false;
+        previous_pitch_rad.reset();
         pitch_rate_deg_s = 0.0f;
-        static_dwell_s = 0.0f;
-        static_cooldown_s = 0.0f;
+        pitch_rate_hist_n = 0;
+        fire_filter_active = false;
         static_lp_valid = false;
         yaw_world_valid = false;
         if (robot_set) {
@@ -1030,8 +974,8 @@ namespace
                       neck_motor.offline(), head_motor.offline(), yaw_motor.offline());
             return false;
         }
-        if (!sample.has_gyro || !sample.has_quat) {
-            bubin_log("使能失败：IMU 无有效数据");
+        if (!sample.has_gyro || !sample.has_euler) {
+            bubin_log("使能失败：需有效的 IMU 角速度(0x02)和欧拉角(0x03)");
             return false;
         }
         const float neck_now = bubin_neck_deg();
@@ -1042,11 +986,10 @@ namespace
         }
         neck_cmd_deg = neck_now;
         neck_target_deg = neck_now;
-        pitch_filt_rad = sample.pitch;
-        pitch_filt_valid = true;
+        previous_pitch_rad = sample.pitch;
         pitch_rate_deg_s = 0.0f;
-        static_dwell_s = 0.0f;
-        static_cooldown_s = 0.0f;
+        pitch_rate_hist_n = 0;
+        fire_filter_active = false;
         static_lp_valid = false;
         mode = 'A';
         neck_state = NeckState::Free;
@@ -1218,7 +1161,7 @@ namespace
         if (!armed || robot_set->yaw_sweep.enabled || robot_set->wheel_bench.enabled) return;
         sample = imu.snapshot(imu_timeout_s);
         const auto rc = bubin_read_rc();
-        if (!sample.has_gyro || !sample.has_quat || !rc.fresh(bubin_steady_ms(), rc_timeout_ms)) return;
+        if (!sample.has_gyro || !sample.has_euler || !rc.fresh(bubin_steady_ms(), rc_timeout_ms)) return;
         bubin_update_world_yaw(dt);
         bubin_yaw_tick(dt, rc);
     }
@@ -1367,13 +1310,13 @@ namespace
         }
 
         float pitch_now = 0.0f;
-        // 互补滤波角用于回平确认，不参与 B 模式位置控制。
-        const float pitch_guard = pitch_filt_rad * kBubinRad2Deg;
-        if (!bubin_imu_pitch_deg(pitch_now) || !pitch_filt_valid ||
-            !std::isfinite(pitch_guard) || !std::isfinite(pitch_rate_deg_s)) {
-            bubin_lock("IMU Pitch 姿态无效");
+        // 直接用欧拉角回平。保留 0.7 rad 的异常跳变检查，不构造第二套角度。
+        if (!bubin_imu_pitch_deg(pitch_now) || !std::isfinite(pitch_rate_deg_s) ||
+            (previous_pitch_rad && std::abs(sample.pitch - *previous_pitch_rad) > 0.7f)) {
+            bubin_lock("IMU Pitch 姿态无效或跳变");
             return;
         }
+        previous_pitch_rad = sample.pitch;
         // 大 Pitch 接触确认和升降沿用原有的反馈新鲜度条件。
         const auto now = std::chrono::steady_clock::now();
         const auto oldest = std::min({neck_fb.received, head_fb.received,
@@ -1381,9 +1324,7 @@ namespace
                 std::chrono::duration<float>(sample.age_s))});
         const float age = std::chrono::duration<float>(now - oldest).count();
         const bool stale = dt > .010f || age > .015f;
-        const bool level_ok = !stale &&
-                              std::abs(pitch_now) <= pitch_level_tol_deg &&
-                              std::abs(pitch_guard) <= pitch_level_tol_deg;
+        const bool level_ok = !stale && std::abs(pitch_now) <= pitch_level_tol_deg;
         const bool returning = mode == 'A' && neck_state == NeckState::Hold;
         const bool still_level = level_ok && std::abs(pitch_rate_deg_s) <= 5.f;
         const bool settled = level_dwell.elapsed(
@@ -1701,9 +1642,7 @@ namespace
         float pitch_deg = 0.f;
         const bool iok = bubin_imu_pitch_deg(pitch_deg);
         const auto yfb = yaw_motor.feedback();
-        const float pitch_filt_deg =
-            (pitch_filt_valid ? pitch_filt_rad : sample.pitch) * kBubinRad2Deg;
-        const float pitch_rate_deg = pitch_filt_valid ? pitch_rate_deg_s : 0.0f;
+        const float pitch_rate_deg = sample.has_gyro && sample.has_euler ? pitch_rate_deg_s : 0.0f;
         const float roll_deg = sample.roll * kBubinRad2Deg;
         const float imu_yaw_deg = sample.yaw * kBubinRad2Deg;
         {
@@ -1763,7 +1702,6 @@ namespace
             robot_set->rearm_blocked = rearm.blocked;
             robot_set->bubin_imu_ok = iok;
             robot_set->bubin_imu_pitch_deg = iok ? pitch_deg : 0.0f;
-            robot_set->bubin_imu_pitch_filt_deg = iok ? pitch_filt_deg : 0.0f;
             robot_set->bubin_imu_pitch_rate_deg_s = iok ? pitch_rate_deg : 0.0f;
             robot_set->bubin_imu_roll_deg = iok ? roll_deg : 0.0f;
             robot_set->bubin_imu_yaw_deg = iok ? imu_yaw_deg : 0.0f;
@@ -1818,12 +1756,12 @@ namespace
             return;
         }
         if (armed) {
-            if (!sample.has_gyro || !sample.has_quat) {
-                bubin_lock(!sample.has_gyro ? "IMU 角速度超时或无效" : "IMU 四元数超时或无效");
+            if (!sample.has_gyro || !sample.has_euler) {
+                bubin_lock(!sample.has_gyro ? "IMU 角速度超时或无效" : "IMU 欧拉角(0x03)超时或无效");
                 return;
             }
             bubin_update_world_yaw(yaw_dt);
-            bubin_update_pitch_filt(dt);
+            bubin_update_pitch_rate(dt);
         }
 
         const auto rc = bubin_read_rc();
@@ -2078,9 +2016,7 @@ namespace
         const auto yfb = yaw_motor.feedback();
         float pitch_deg = 0.0f;
         const bool pv = bubin_imu_pitch_deg(pitch_deg);
-        const float pitch_filt_deg =
-            (pitch_filt_valid ? pitch_filt_rad : sample.pitch) * kBubinRad2Deg;
-        const float pitch_rate_deg = pitch_filt_valid ? pitch_rate_deg_s : 0.0f;
+        const float pitch_rate_deg = sample.has_gyro && sample.has_euler ? pitch_rate_deg_s : 0.0f;
         const char *state_txt = bubin_state == BubinState::Locked ? "locked" :
                                 bubin_state == BubinState::Drive ? "drive" : "hold";
         const float head_display_deg = pitch_target.deg;
@@ -2120,7 +2056,7 @@ namespace
                   << "," << tune.yaw_speed_deg_s << "," << tune.yaw_accel_deg_s2
                   << "," << tune.yaw_rel_kp << "," << tune.yaw_rel_damp << "," << tune.yaw_rel_limit_nm
                   << "," << tune.yaw_max_torque_nm << "," << rearm.blocked << "," << lock_yaw_velocity
-                  << "," << pitch_filt_deg << "," << pitch_rate_deg
+                  << "," << pitch_rate_deg
                   << "," << sweep.enabled << "," << sweep.follow << "," << sweep.phase << "," << sweep.completed
                   << "," << sweep.last_score << "," << sweep.best_score
                   << "," << sweep.best_kp << "," << sweep.best_damp
@@ -2217,7 +2153,7 @@ namespace
                              "yaw_world_rate_deg_s,yaw_target_rate_deg_s,yaw_error_deg,yaw_tff_nm,yaw_integral_nm,"
                              "yaw_pos_kp,yaw_ki,yaw_damp_nm_s_per_rad,yaw_speed_deg_s,yaw_accel_deg_s2,"
                              "yaw_rel_kp,yaw_rel_damp,yaw_rel_limit_nm,yaw_max_torque_nm,rearm_blocked,"
-                             "lock_yaw_velocity_deg_s,imu_pitch_filt_deg,imu_pitch_rate_deg_s,"
+                             "lock_yaw_velocity_deg_s,imu_pitch_rate_deg_s,"
                              "ys_enabled,ys_follow,ys_phase,ys_completed,ys_score,ys_best,ys_kp,ys_damp,"
                              "ys_fine,yf_checked,yf_time,yf_winner,yf_accepted,"
                              "yf_last_kp,yf_last_damp,yf_last_ff,yf_last_follow,yf_last_kd,"

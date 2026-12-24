@@ -71,7 +71,7 @@ struct Rig {
     explicit Rig(Load load, std::FILE *file) : L(load),trace(file) {
         g.robot_set = std::make_shared<Robot::Robot_set>();
         g.armed = true;
-        g.sample.has_quat = g.sample.has_gyro = true;
+        g.sample.has_euler = g.sample.has_gyro = true;
         g.neck_cmd_deg = g.neck_target_deg = n;
         nt=nload();
         ht=hload();
@@ -83,8 +83,6 @@ struct Rig {
         feedback(g.head_motor,h,hv,ht);
         feedback(g.yaw_motor,Config::Bubin::yaw_zero_deg,0,0);
         g.sample.pitch = (stuck_pitch_deg ? stuck_pitch_deg : raw)*rad;
-        g.pitch_filt_valid = true;
-        g.pitch_filt_rad = (stuck_pitch_deg ? stuck_pitch_deg : pitch())*rad;
         g.pitch_rate_deg_s = stuck_pitch_deg ? 0. : (nv-hv)/rad;
         g.now_s += dt;
         g.bubin_apply_controls(0,stick,0,0,S1_MIDDLE,sw,dt);

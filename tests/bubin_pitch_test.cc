@@ -31,7 +31,7 @@ struct Rig {
     explicit Rig(float start) : neck(start), head(Config::Bubin::head_zero_deg + (start + 67.3f)) {
         g.robot_set = std::make_shared<Robot::Robot_set>();
         g.armed = true;
-        g.sample.has_quat = g.sample.has_gyro = true;
+        g.sample.has_euler = g.sample.has_gyro = true;
         g.neck_cmd_deg = neck;
     }
 
@@ -43,8 +43,6 @@ struct Rig {
         g.head_motor.data_.velocity = head_speed * rad;
         feedback(g.yaw_motor, Config::Bubin::yaw_zero_deg);
         g.sample.pitch = (pitch + gap) * rad;
-        g.pitch_filt_valid = true;
-        g.pitch_filt_rad = pitch * rad;
         g.pitch_rate_deg_s = rate;
         g.now_s += interval;
         g.bubin_apply_controls(0, stick, 0, 0, s1, sw, interval);
@@ -137,8 +135,8 @@ int main(int argc, char** argv) {
         if (fault != 0) {
             pkt.frame_type = 0x02;
             g.imu.unpack_dm(pkt);
-            pkt.frame_type = 0x04;
-            if (fault == 1) pkt.quat[0] = std::numeric_limits<float>::quiet_NaN();
+            pkt.frame_type = 0x03;
+            if (fault == 1) pkt.euler_deg[1] = std::numeric_limits<float>::quiet_NaN();
             g.imu.unpack_dm(pkt);
         }
         g.robot_set->bubin_rc.stamp(1,true,true,rc_deadband,rc_timeout_ms);
@@ -149,8 +147,8 @@ int main(int argc, char** argv) {
     {
         Rig r(-100.f);
         r.step(S2_MIDDLE,0.f);
-        r.g.sample.pitch = .8f; // 大跳变不能被重新对齐成零分歧。
-        r.g.bubin_update_pitch_filt(dt);
+        r.g.sample.pitch = .8f; // 相邻两帧直接上报的 Pitch 跳变超过 0.7 rad。
+        r.g.bubin_update_pitch_rate(dt);
         r.g.bubin_demo_tick(dt);
         assert(!r.g.armed && r.g.rearm.blocked);
         assert(r.g.robot_set->last_lock_reason.find("IMU") != std::string::npos);
@@ -322,7 +320,7 @@ int main(int argc, char** argv) {
     {
         Rig r(-67.3f);
         r.contact();
-        // Individually both angles fall within the level tolerance, but they disagree.
+        // A raw reading of +2 degrees is inside the level tolerance.
         for (int i = 0; i < 50; ++i) r.step(S2_DOWN, -2, 0, 0, 4);
         assert(r.g.neck_state == Neck::Release);
         for (int i = 0; i < 110; ++i) r.step(S2_DOWN, 0, 0, 12);

@@ -21,11 +21,12 @@ int main() {
     constexpr float dt = 0.005f;
     const auto rad = Gimbal::BubinYaw::rad;
     Gimbal::BubinYaw::WorldRate sensor;
-    float world = sensor.update(179, 0, dt);
-    for (int i = 0; i < 4; ++i) world = sensor.update(world, 100 * rad, dt);
-    assert(std::abs(world + 179) < .001f);
+    sensor.update(0, dt);
+    for (int i = 0; i < 4; ++i) sensor.update(100 * rad, dt);
     assert(sensor.raw > sensor.filtered && sensor.filtered > 0);
-    assert(sensor.update(world, 0, dt) == world); // no integral tail on a stop
+    sensor.update(0, dt);
+    assert(sensor.raw == 0 && sensor.filtered > 0);
+    assert(Gimbal::BubinYaw::wrap(-179.f - 179.f) == 2.f);
     for (float sign : {-1.f, 1.f}) {
         yaw.reset(true);
         yaw.rate = sign * 100;

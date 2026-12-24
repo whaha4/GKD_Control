@@ -269,14 +269,11 @@ namespace IO
                         }
                         Types::ReceivePacket_DmImu pkt{};
                         pkt.frame_type = type_byte;
+                        // 完整消费其他类型帧，仅转发 0x02 和 0x03。两种负载均为三个小端 float。
                         if (type_byte == 0x02) {
-                            for (int i = 0; i < 3; ++i) {
-                                std::memcpy(&pkt.gyro[i], tail.data() + i * 4, 4);
-                            }
-                        } else if (type_byte == 0x04) {
-                            for (int i = 0; i < 4; ++i) {
-                                std::memcpy(&pkt.quat[i], tail.data() + i * 4, 4);
-                            }
+                            std::memcpy(pkt.gyro, tail.data(), sizeof(pkt.gyro));
+                        } else if (type_byte == 0x03) {
+                            std::memcpy(pkt.euler_deg, tail.data(), sizeof(pkt.euler_deg));
                         } else {
                             continue;
                         }

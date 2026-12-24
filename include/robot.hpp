@@ -213,7 +213,6 @@ namespace Robot
         bool lock_yaw_diff_valid = false;
         bool bubin_imu_ok = false;
         float bubin_imu_pitch_deg = 0.0f;
-        float bubin_imu_pitch_filt_deg = 0.0f;
         float bubin_imu_pitch_rate_deg_s = 0.0f;
         float bubin_imu_roll_deg = 0.0f;
         float bubin_imu_yaw_deg = 0.0f;

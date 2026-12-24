@@ -230,7 +230,9 @@ int main() {
             bool reached = false;
             for(int j=0;j<12000;++j) {
                 w+=x.dt*(c.torque-.035f*w)/.062f;
-                x.angle=sensor.update(x.angle,w,x.dt);
+                // Integrate the simulated plant only. The controller reads the IMU angle.
+                x.angle=wrap(x.angle+w*x.dt/rad);
+                sensor.update(w,x.dt);
                 x.gyro_rad_s=sensor.filtered;
                 step();
                 assert(std::isfinite(c.rate_d_nm) && std::abs(c.torque)<=2);

@@ -3,6 +3,7 @@
 #include <chrono>
 #include <fstream>
 #include <memory>
+#include <optional>
 
 #include "device/M9025.hpp"
 #include "device/imu.hpp"
@@ -62,12 +63,9 @@ namespace Gimbal
         float gyro_bias_sum[3] = {0.f, 0.f, 0.f};
         float gyro_bias[3] = {0.f, 0.f, 0.f};
         BubinYaw::WorldRate yaw_rate_sensor;
-        float pitch_filt_rad = 0.f;
-        bool pitch_filt_valid = false;
+        std::optional<float> previous_pitch_rad;  // 仅检查相邻读数跳变
         float pitch_rate_deg_s = 0.f;
-        float static_dwell_s = 0.f;
-        float static_cooldown_s = 0.f;
-        float fire_quiet_s = 0.f; // 发射中及结束后 2s：禁止静止对齐、屏蔽 raw 四元数 suspend
+        float fire_quiet_s = 0.f; // 发射期间和结束后 2s 保留降速与角速度滤波
         float pitch_rate_hist[9] = {}; // 发射窗口用 45ms 滑动平均滤掉 ~22Hz 振动
         int pitch_rate_hist_n = 0;
         int pitch_rate_hist_i = 0;
@@ -159,7 +157,7 @@ namespace Gimbal
         void bubin_collect_bias();
         void bubin_finish_bias();
         void bubin_update_world_yaw(float dt);
-        void bubin_update_pitch_filt(float dt);
+        void bubin_update_pitch_rate(float dt);
         float bubin_yaw_rel_deg() const;
         float bubin_neck_deg() const;
         float bubin_head_deg() const;

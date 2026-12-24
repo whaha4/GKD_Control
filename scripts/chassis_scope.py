@@ -74,8 +74,7 @@ DM_MODULES = {
         "bus": "can1  ID 5  /  Master 0x15  ·  MIT 速度控制",
         "traces": {
             "target": ("编码器目标角", "°", "#ffbc62", "head_target_deg"),
-            "imu_filt": ("IMU 融合角", "°", "#26dccc", "imu_pitch_filt_deg"),
-            "imu": ("IMU 原始角", "°", "#95aaff", "imu_pitch_deg"),
+            "imu": ("IMU 欧拉角", "°", "#95aaff", "imu_pitch_deg"),
             "pitch_plan": ("编码器目标速度", "°/s", "#ffda71", "pitch_plan_deg_s"),
             "imu_rate": ("IMU 实测速度", "°/s", "#73dc83", "imu_pitch_rate_deg_s"),
             "status": ("状态码", "raw", "#ff9768", "head_status"),
@@ -484,7 +483,6 @@ class Demo:
             "pitch_plan_deg_s": -11 * cos(t * 1.1),
             "imu_pitch_rate_deg_s": 10.78 * cos(t * 1.1 - 0.04),
             "imu_pitch_deg": 9.8 * sin(t * 1.1 - 0.04) + 0.05 * sin(t * 16),
-            "imu_pitch_filt_deg": 9.8 * sin(t * 1.1 - 0.04),
             "head_actual_deg": 144.7 - 9.8 * sin(t * 1.1 - 0.04),
             "head_mit_vel_deg_s": -11 * cos(t * 1.1) + 0.2 * sin(t * 1.1),
             "head_velocity_deg_s": -10.78 * cos(t * 1.1 - 0.04),

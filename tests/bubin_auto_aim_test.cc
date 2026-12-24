@@ -38,11 +38,18 @@ int main() {
     input.mouse_r = 1;
     for (const auto &name : Config::SocketInitList) IO::io<SOCKET>.insert(name);
     g.bubin_init_auto_aim();
-    g.sample.has_quat = true;
-    g.sample.yaw = -1.25f;
-    g.sample.pitch = .125f;
-    g.sample.roll = -.25f;
-    g.yaw_world_deg = 720.f;
+    Types::ReceivePacket_DmImu pkt{};
+    pkt.frame_type = 0x02;
+    pkt.gyro[2] = 1.f;
+    g.imu.unpack_dm(pkt);
+    pkt.frame_type = 0x03;
+    pkt.euler_deg[0] = -15.f;
+    pkt.euler_deg[1] = 7.5f;
+    pkt.euler_deg[2] = -72.f;
+    g.imu.unpack_dm(pkt);
+    g.sample = g.imu.snapshot(.2f);
+    g.yaw_world_valid = true;
+    g.bubin_update_world_yaw(.001f);
     g.bubin_update_auto_aim();
     Robot::SendAutoAimInfo reply{};
     socklen_t size = sizeof(addr);
@@ -50,7 +57,11 @@ int main() {
                     reinterpret_cast<sockaddr*>(&addr), &size) == sizeof(reply));
     assert(ntohs(addr.sin_port) == 11451 && addr.sin_addr.s_addr == htonl(INADDR_LOOPBACK));
     assert(reply.header == 0x6a && reply.red == Config::Bubin::auto_aim_red);
-    assert(reply.yaw == -1.25f && reply.pitch == .125f && reply.roll == -.25f);
+    constexpr float rad = M_PIf / 180.f;
+    assert(reply.yaw == -72.f * rad && reply.pitch == 7.5f * rad && reply.roll == -15.f * rad);
+    assert(std::abs(g.yaw_world_deg - reply.yaw / rad) < 1e-4f);
+    float pitch;
+    assert(g.bubin_imu_pitch_deg(pitch) && std::abs(pitch - reply.pitch / rad) < 1e-4f);
 
     const auto send_frame = [&](const Robot::Auto_aim_control &p, size_t n = 14) {
         assert(sendto(client, &p, n, 0, reinterpret_cast<sockaddr*>(&addr), size) == ssize_t(n));

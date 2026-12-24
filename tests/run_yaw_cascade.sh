@@ -22,6 +22,8 @@ done
 printf '%s\n' "${sources[@]}" | xargs -P "${JOBS:-4}" -I@ "${CXX:-g++}" "${flags[@]}" -c @ -o "$out/@.o"
 "${CXX:-g++}" "${flags[@]}" src/main.cc "${objects[@]}" -o "$out/bubin_link_only"
 echo 'bubin linked (not executed)'
+"${CXX:-g++}" "${flags[@]}" tests/bubin_euler_test.cc "${objects[@]}" -lutil -o "$out/bubin_euler"
+"$out/bubin_euler"
 for t in yaw_cascade yaw_simple bubin_yaw yaw_sweep yaw_fine yaw_local wheel_bench bubin_safety; do
     "${CXX:-g++}" "${flags[@]}" "tests/${t}_test.cc" -o "$out/$t"
     "$out/$t"

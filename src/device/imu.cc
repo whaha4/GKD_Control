@@ -33,15 +33,14 @@ namespace Device
         const auto timeout = std::chrono::duration<float>(max_age_s);
         auto sample = dm_sample;
         sample.has_gyro = last_gyro != Clock::time_point{} && now - last_gyro < timeout;
-        sample.has_quat = last_quat != Clock::time_point{} && now - last_quat < timeout;
-        sample.age_s = std::chrono::duration<float>(now - std::min(last_gyro, last_quat)).count();
+        sample.has_euler = last_euler != Clock::time_point{} && now - last_euler < timeout;
+        sample.age_s = std::chrono::duration<float>(now - std::min(last_gyro, last_euler)).count();
         return sample;
     }
 
     void IMU::unpack_dm(const Types::ReceivePacket_DmImu &pkg) {
         std::lock_guard lock(dm_mutex);
         auto &gyro = dm_sample.gyro;
-        auto &quat = dm_sample.quat;
         if (pkg.frame_type == 0x02) {
             if (!std::isfinite(pkg.gyro[0]) || !std::isfinite(pkg.gyro[1]) ||
                 !std::isfinite(pkg.gyro[2])) {
@@ -52,27 +51,20 @@ namespace Device
             gyro[1] = pkg.gyro[1];
             gyro[2] = pkg.gyro[2];
             last_gyro = Clock::now();
-        } else if (pkg.frame_type == 0x04) {
-            float norm2 = 0;
-            for (int i = 0; i < 4; ++i) norm2 += pkg.quat[i] * pkg.quat[i];
-            if (!std::isfinite(norm2) || norm2 < 0.8f || norm2 > 1.2f) {
-                last_quat = {};
+        } else if (pkg.frame_type == 0x03) {
+            const auto &deg = pkg.euler_deg;
+            if (!std::isfinite(deg[0]) || !std::isfinite(deg[1]) || !std::isfinite(deg[2]) ||
+                std::abs(deg[0]) > 180.f || std::abs(deg[1]) > 90.f || std::abs(deg[2]) > 180.f) {
+                last_euler = {};
                 return;
             }
-            quat[0] = pkg.quat[0];
-            quat[1] = pkg.quat[1];
-            quat[2] = pkg.quat[2];
-            quat[3] = pkg.quat[3];
-            const float w = quat[0], x = quat[1], y = quat[2], z = quat[3];
-            roll = std::atan2(2.0f * (w * x + y * z), 1.0f - 2.0f * (x * x + y * y));
-            float sinp = 2.0f * (w * y - z * x);
-            sinp = std::clamp(sinp, -1.0f, 1.0f);
-            pitch = std::asin(sinp);
-            yaw = std::atan2(2.0f * (w * z + x * y), 1.0f - 2.0f * (y * y + z * z));
-            dm_sample.roll = roll;
-            dm_sample.pitch = pitch;
-            dm_sample.yaw = yaw;
-            last_quat = Clock::now();
+            constexpr float rad = M_PIf / 180.f;
+            dm_sample.roll = roll = deg[0] * rad;
+            dm_sample.pitch = pitch = deg[1] * rad;
+            dm_sample.yaw = yaw = deg[2] * rad;
+            last_euler = Clock::now();
+        } else {
+            return;
         }
         update_time();
     }

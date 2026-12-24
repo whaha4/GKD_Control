@@ -1528,7 +1528,7 @@ class Scope:
             v = live.get(key)
             return "—" if v is None else f"{v:+.2f}°"
         self.head_move_info.configure(text=(
-            f"4310 目标  {fmt('head_target_deg')}   IMU  {fmt('imu_pitch_filt_deg')}\n"
+            f"4310 目标  {fmt('head_target_deg')}   IMU  {fmt('imu_pitch_deg')}\n"
             f"ID7 编码器   {fmt('yaw_actual_deg')}   世界 yaw {fmt('yaw_world_deg')}\n"
             f"4310 电机角度  {fmt('head_actual_deg')}"))
         status = "等待连接普通驾驶版串级控制"
@@ -1684,7 +1684,7 @@ class Scope:
             return f"模式 {mode_txt}  ·  颈部 {states.get(int(live.get('neck_state', -1)), '?')}"
         if self.module == "head":
             target = self._fmt_dm(live["head_target_deg"], "°") if "head_target_deg" in live else "—"
-            actual = self._fmt_dm(live["imu_pitch_filt_deg"], "°") if "imu_pitch_filt_deg" in live else "—"
+            actual = self._fmt_dm(live["imu_pitch_deg"], "°") if "imu_pitch_deg" in live else "—"
             return f"模式 {mode_txt}  ·  4310 目标 {target}  ·  IMU {actual}"
         if self.module == "trigger":
             return f"状态 {live.get('trigger_status', 0):.0f}  ·  fire={live.get('fire', 0):.0f}  摩擦轮达标={live.get('friction_ready', 0):.0f}"
@@ -1761,7 +1761,7 @@ class Scope:
                   if self.module in ("yaw", "neck", "head") else "应用后将自动读回参数。"))
         if self.module in ("neck", "head") and self.sock and live and not locked:
             if f"{self.module}_tau_est_nm" not in live or (
-                    self.module == "head" and not {"head_target_deg", "head_actual_deg", "imu_pitch_filt_deg",
+                    self.module == "head" and not {"head_target_deg", "head_actual_deg", "imu_pitch_deg",
                                                    "pitch_plan_deg_s", "head_mit_vel_deg_s"} <= live.keys()):
                 self.dm_hint.configure(text="旧版车端缺少部分通道。缺失值显示为 —，请更新 NUC。", fg=RED)
         if self.module == "head":

@@ -43,9 +43,9 @@ namespace Types
     // DM-IMU-L1 USB 主动上报帧（55 AA | id | type | floats | crc16 | 0A）
     typedef struct ReceivePacket_DmImu
     {
-        int frame_type = 0;  // 0x02 角速度 rad/s，0x04 四元数 W,X,Y,Z
+        int frame_type = 0;  // 0x02 角速度 rad/s，0x03 欧拉角 °
         float gyro[3] = {0, 0, 0};
-        float quat[4] = {1, 0, 0, 0};
+        float euler_deg[3] = {0, 0, 0};  // roll, pitch, yaw
     } ReceivePacket_DmImu;
 
     typedef struct ReceivePacket_RC_CTRL

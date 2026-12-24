@@ -127,7 +127,7 @@ namespace IO
             "yaw_pos_kp", "yaw_ki", "yaw_damp_nm_s_per_rad", "yaw_speed_deg_s",
             "yaw_accel_deg_s2", "yaw_rel_kp", "yaw_rel_damp", "yaw_rel_limit_nm",
             "yaw_max_torque_nm", "yaw_ch0_sign",
-            "imu_pitch_filt_deg", "imu_pitch_rate_deg_s",
+            "imu_pitch_rate_deg_s",
             "ys_enabled", "ys_ready", "ys_phase", "ys_completed", "ys_score", "ys_best", "ys_kp", "ys_damp",
             "ys_follow",
             "ys_fine", "yf_checked", "yf_time", "yf_winner", "yf_accepted",
@@ -309,7 +309,6 @@ namespace IO
                 add(t.yaw_rel_limit_nm);
                 add(t.yaw_max_torque_nm);
                 add(t.yaw_ch0_sign);
-                add(rs.bubin_imu_pitch_filt_deg);
                 add(rs.bubin_imu_pitch_rate_deg_s);
                 addi(sweep.enabled);
                 addi(sweep.ready);
