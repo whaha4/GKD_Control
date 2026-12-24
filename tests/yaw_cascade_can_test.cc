@@ -239,7 +239,7 @@ static void follow_position() {
         rc.valid = true;
         rc.rx_ms = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
         g.now_s += .005;
-        g.bubin_apply_controls(0,0,0,0,rc.s1,s2,.005f);
+        g.bubin_apply_controls(0, 0, rc.s1, s2, .005f);
         g.bubin_yaw_tick(.001f,rc);
         g.bubin_demo_tick(.005f);
         assert(g.armed && m.active);

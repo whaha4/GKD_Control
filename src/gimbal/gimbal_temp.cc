@@ -74,55 +74,12 @@ void imu_log_write(
     // Keep data visible even if the process exits unexpectedly during debug.
     g_imu_log_ofs.flush();
 }
-
-std::mutex g_yaw_speed_log_mtx;
-std::once_flag g_yaw_speed_log_once;
-std::ofstream g_yaw_speed_log_ofs;
-std::chrono::steady_clock::time_point g_yaw_speed_log_t0;
-std::chrono::steady_clock::time_point g_yaw_speed_log_last;
-
-void yaw_speed_log_init() {
-    ::mkdir("../../../../log", 0755);
-    g_yaw_speed_log_ofs.open("../../../../log/yaw_speed.txt", std::ios::out | std::ios::trunc);
-    if (g_yaw_speed_log_ofs.is_open()) {
-        g_yaw_speed_log_ofs << "# t_s,id,target_rad_s,actual_rad_s,give_current\n";
-        g_yaw_speed_log_ofs << std::fixed << std::setprecision(6);
-    }
-    g_yaw_speed_log_t0 = std::chrono::steady_clock::now();
-    g_yaw_speed_log_last = g_yaw_speed_log_t0;
-}
-
-void yaw_speed_log_write(int gimbal_id, float target_rad_s, float actual_rad_s, int give_current) {
-    std::call_once(g_yaw_speed_log_once, yaw_speed_log_init);
-    if (!g_yaw_speed_log_ofs.is_open()) {
-        return;
-    }
-
-    const auto now = std::chrono::steady_clock::now();
-    std::lock_guard<std::mutex> lk(g_yaw_speed_log_mtx);
-    if (now - g_yaw_speed_log_last < std::chrono::milliseconds(10)) {
-        return;
-    }
-    g_yaw_speed_log_last = now;
-
-    const double t_s =
-        std::chrono::duration_cast<std::chrono::duration<double>>(now - g_yaw_speed_log_t0).count();
-    g_yaw_speed_log_ofs << t_s << "," << gimbal_id << "," << target_rad_s << ","
-                        << actual_rad_s << "," << give_current << "\n";
-    g_yaw_speed_log_ofs.flush();
-}
 }  // namespace
 
 namespace Gimbal
 {
     namespace {
         constexpr auto kAutoAimTimeout = std::chrono::milliseconds(300);
-#ifdef CONFIG_BUBIN
-        uint64_t bubin_steady_ms() {
-            return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count());
-        }
-#endif
     }  // namespace
 
     GimbalT::GimbalT(const GimbalConfig &config)
@@ -199,7 +156,7 @@ namespace Gimbal
             if (!robot_set->auto_aim_status) return;
 #ifdef CONFIG_BUBIN
             if (robot_set->bubin_fault ||
-                !robot_set->bubin_rc.fresh(bubin_steady_ms(), Config::Bubin::rc_timeout_ms)) return;
+                !robot_set->bubin_rc.fresh(RefereeRuntime::now_ms(), Config::Bubin::rc_timeout_ms)) return;
             // Bubin 只记录视觉字段，不接管云台和发射机构。
             robot_set->is_aiming = true;
 #else
@@ -255,7 +212,7 @@ namespace Gimbal
 #ifdef CONFIG_BUBIN
         const auto t0 = std::chrono::steady_clock::now();
         while (true) {
-            sample = imu.snapshot(Config::Bubin::imu_timeout_s);
+            update_data();
             if (sample.has_gyro && sample.has_euler && !neck_motor.offline() &&
                 !head_motor.offline() && !yaw_motor.offline()) break;
             if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(3)) {
@@ -291,12 +248,9 @@ namespace Gimbal
             delta++;
             if (delta > 1000)
                 exit(-1);
-        }       
-        static const auto runtime_begin = std::chrono::steady_clock::now();
+        }
 
         while (robot_set->inited != Types::Init_status::INIT_FINISH) {
-             const auto elapsed_milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>
-            (std::chrono::steady_clock::now() - runtime_begin) .count();
             update_data();
             if (config.gimbal_id == 2) {
                 robot_set->inited |= 1 << 1;
@@ -304,118 +258,6 @@ namespace Gimbal
 
             0.f >> yaw_relative_pid >> yaw_motor;
             0.f >> pitch_absolute_pid >> pitch_motor;
-
-            // delta++;
-            //  if (delta > 10000)
-            //     exit(-1);
-
-            // if ( elapsed_milliseconds % 4000 < 2000 ){
-            //     -1.f >> yaw_absolute_pid >> yaw_motor;
-            // } else if(  elapsed_milliseconds % 4000 > 2000){
-            //     -1.8f >> yaw_absolute_pid >> yaw_motor;
-            // }
-
-            // if ( elapsed_milliseconds % 4000 < 2000 ){
-            //     -0.2f >> yaw_motor;
-            // } else if(  elapsed_milliseconds % 4000 > 2000){
-            //     0.2f >> yaw_motor;
-            // }
-
-            // 测试速度环效果
-            // static constexpr float max_speed = 2.f;
-            //  float speed_target = 0;
-            // if (elapsed_milliseconds % 3600*0.5 < 200*0.5) {
-            //     yaw_motor.set(0);
-            //     speed_target = 0;
-            // } else if (elapsed_milliseconds % 3600*0.5 > 200*0.5 && elapsed_milliseconds % 3600*0.5 < 1200*0.5) {
-            //     yaw_motor.set(max_speed);
-            //     speed_target = max_speed;
-            // } else if (elapsed_milliseconds % 3600*0.5 > 1200*0.5 && elapsed_milliseconds % 3600*0.5 < 1800*0.5) {
-            //     yaw_motor.set(-max_speed);
-            //     speed_target = -max_speed;
-            // } else if (elapsed_milliseconds % 3600*0.5 > 1800*0.5 && elapsed_milliseconds % 3600*0.5 < 2000*0.5) {
-            //     yaw_motor.set(0);
-            //     speed_target = 0;
-            // } else if (elapsed_milliseconds % 3600*0.5 > 2000*0.5 && elapsed_milliseconds % 3600*0.5 < 2800*0.5) {
-            //     yaw_motor.set(max_speed*0.1);
-            //     speed_target = max_speed*0.1;
-            // } else if (elapsed_milliseconds % 3600*0.5 > 2800*0.5 && elapsed_milliseconds % 3600*0.5 < 3600*0.5) {
-            //     yaw_motor.set(-max_speed*0.1);
-            //     speed_target = -max_speed*0.1;
-            // }
-            // yaw_speed_log_write(config.gimbal_id, speed_target, yaw_gyro, yaw_motor.give_current);
-            // printf("target: %f, actual: %f\n", speed_target, yaw_gyro);
-
-          
-            
-            // 速度环 阶跃
-            // 0-200ms 0A   
-            // 200-1200ms 100
-            // 1200-1800ms -100
-            // 1800-2000ms 0
-            // 2000-2800ms 50
-            // 2800-3600ms -50
-            // int max_current = 100;
-            // if (elapsed_milliseconds % 3600 < 600) {
-            //     yaw_motor.set(0);
-            // } else if (elapsed_milliseconds % 3600 > 600 && elapsed_milliseconds % 3600 < 1200) {
-            //     yaw_motor.set(max_current);
-            // } else if (elapsed_milliseconds % 3600 > 1200 && elapsed_milliseconds % 3600 < 1800) {
-            //     yaw_motor.set(-max_current);
-            // } else if (elapsed_milliseconds % 3600 > 1800 && elapsed_milliseconds % 3600 < 2000) {
-            //     yaw_motor.set(0);
-            // } else if (elapsed_milliseconds % 3600 > 2000 && elapsed_milliseconds % 3600 < 2800) {
-            //     yaw_motor.set(max_current*0.5);
-            // } else if (elapsed_milliseconds % 3600 > 2800 && elapsed_milliseconds % 3600 < 3600) {
-            //     yaw_motor.set(-max_current*0.5);
-            // }
-
-            
-
-            // 速度环 正弦
-            // yaw_motor.set(std::sin(2.0 * std::acos(-1.0) * elapsed_milliseconds / 1500.0) * max_current);
-
-
-            // if (elapsed_milliseconds % 3600*0.5 < 200*0.5) {
-            //     yaw_motor.set(0);
-            //     speed_target = 0;
-            // } else if (elapsed_milliseconds % 3600*0.5 > 200*0.5 && elapsed_milliseconds % 3600*0.5 < 1200*0.5) {
-            //     yaw_motor.set(max_speed);
-            //     speed_target = max_speed;
-            // } else if (elapsed_milliseconds % 3600*0.5 > 1200*0.5 && elapsed_milliseconds % 3600*0.5 < 1800*0.5) {
-            //     yaw_motor.set(-max_speed);
-            //     speed_target = -max_speed;
-            // } else if (elapsed_milliseconds % 3600*0.5 > 1800*0.5 && elapsed_milliseconds % 3600*0.5 < 2000*0.5) {
-            //     yaw_motor.set(0);
-            //     speed_target = 0;
-            // } else if (elapsed_milliseconds % 3600*0.5 > 2000*0.5 && elapsed_milliseconds % 3600*0.5 < 2800*0.5) {
-            //     yaw_motor.set(max_speed*0.1);
-            //     speed_target = max_speed*0.1;
-            // } else if (elapsed_milliseconds % 3600*0.5 > 2800*0.5 && elapsed_milliseconds % 3600*0.5 < 3600*0.5) {
-            //     yaw_motor.set(-max_speed*0.1);
-            //     speed_target = -max_speed*0.1;
-            // }
-
-            // if (elapsed_milliseconds % 600 < 300) {
-            //     yaw_motor.set(max_speed);
-            //     speed_target = max_speed;
-            // } else{
-            //     yaw_motor.set(-max_speed);
-            //     speed_target = -max_speed;
-            // }
-
-            // YAW 速度环 科学调参采集
-            // printf("%ld,%d,%f\n", elapsed_milliseconds, yaw_motor.give_current, yaw_gyro);
-
-            // YAW 位置环
-            // printf("%ld,%f,%f\n", elapsed_milliseconds, speed_target, imu_yaw.yaw);
-            // printf("%d\n",yaw_motor.motor_measure_.ecd);
-            // LOG_INFO(
-            //    "imu : %6f %6f %6f %6d\n",
-            //    imu.yaw,
-            //    imu.pitch,
-            //    imu.roll,
-            //    yaw_motor.motor_measure_.ecd);
 
             if (fabs(yaw_relative) < Config::GIMBAL_INIT_EXP &&
                 fabs(imu_pitch.pitch) < Config::GIMBAL_INIT_EXP) {
@@ -438,10 +280,11 @@ namespace Gimbal
 #endif
     }
 
-#ifndef CONFIG_BUBIN
     void GimbalT::update_data() {
+#ifdef CONFIG_BUBIN
+        sample = imu.snapshot(Config::Bubin::imu_timeout_s);
+#else
         if (imu_yaw.offline() && !imu_pitch.offline()) {
-        // if (true) {
             imu_yaw.yaw = imu_pitch.yaw;
             imu_yaw.pitch = imu_pitch.pitch;
             imu_yaw.roll = imu_pitch.roll;
@@ -474,31 +317,14 @@ namespace Gimbal
             imu_yaw.yaw_rate);
         *yaw_rela = yaw_relative;
         fake_yaw_abs = robot_set->gimbal_sentry_yaw - yaw_relative;
-    }
 #endif
-
+    }
 
 #ifdef CONFIG_BUBIN
 namespace
 {
     constexpr float kBubinRad2Deg = 57.29577951308232f;
     constexpr float kBubinDeg2Rad = 0.017453292519943295f;
-
-    float bubin_wrap180f(float deg) {
-        float r = std::fmod(deg + 180.0f, 360.0f);
-        if (r < 0.0f) {
-            r += 360.0f;
-        }
-        return r - 180.0f;
-    }
-
-    float bubin_axis(float value) {
-        const float mag = std::clamp(
-            (std::abs(value) - Config::Bubin::rc_deadband) / (660.0f - Config::Bubin::rc_deadband),
-            0.0f, 1.0f);
-        return std::copysign(mag, value);
-    }
-
 }  // namespace
 
     float GimbalT::bubin_neck_deg() const {
@@ -727,7 +553,6 @@ namespace
         neutral_hold = {};
         bubin_reset_bias_accum();
         enable_deadline_s = -1.0;
-        yaw_freeze_deg = 0.0f;
         yaw_target_deg = 0.0f;
         yaw_cmd_deg = 0.0f;
         yaw_loop.reset();
@@ -791,7 +616,7 @@ namespace
             robot_set->bubin_shoot = {};
             robot_set->bubin_fault = false;
             robot_set->bubin_fault_reason.clear();
-            robot_set->gimbalT_1_yaw_reletive = yaw_freeze_deg * kBubinDeg2Rad;
+            robot_set->gimbalT_1_yaw_reletive = 0.f;
         }
     }
 
@@ -856,7 +681,6 @@ namespace
         homing_step = HomingStep::Raise;
         homing = true;
         neck_frozen = false;
-        yaw_freeze_deg = yaw_rel_now;
         yaw_target_deg = yaw_rel_now;
         yaw_cmd_deg = yaw_rel_now;
         yaw_rate_sensor = {};
@@ -923,8 +747,7 @@ namespace
         }
     }
 
-    void GimbalT::bubin_apply_controls(float ch0, float ch1, float ch2, float ch3,
-                                       int s1, int s2, float dt) {
+    void GimbalT::bubin_apply_controls(float ch0, float ch1, int s1, int s2, float dt) {
         using namespace Config::Bubin;
         if (!armed) {
             return;
@@ -992,18 +815,6 @@ namespace
             yaw_world_target_deg = yaw_loop.advance(yaw_world_target_deg, request,
                                                     tune.yaw_accel_deg_s2, dt);
         }
-    }
-
-    // Same owner as Pitch. The four intermediate ticks do not advance the
-    // neck state machine, the Pitch filters, or the legacy bench controllers.
-    void GimbalT::bubin_yaw_only(float dt) {
-        using namespace Config::Bubin;
-        if (!armed || robot_set->yaw_sweep.enabled || robot_set->wheel_bench.enabled) return;
-        sample = imu.snapshot(imu_timeout_s);
-        const auto rc = bubin_read_rc();
-        if (!sample.has_gyro || !sample.has_euler || !rc.fresh(bubin_steady_ms(), rc_timeout_ms)) return;
-        bubin_update_world_yaw(dt);
-        bubin_yaw_tick(dt, rc);
     }
 
     void GimbalT::bubin_yaw_tick(float dt, const Robot::Robot_set::Bubin_rc_snapshot &rc) {
@@ -1476,7 +1287,7 @@ namespace
 
     void GimbalT::bubin_publish_telemetry() {
         const auto rc = bubin_read_rc();
-        const bool rc_ok = rc.fresh(bubin_steady_ms(), Config::Bubin::rc_timeout_ms);
+        const bool rc_ok = rc.fresh(RefereeRuntime::now_ms(), Config::Bubin::rc_timeout_ms);
         const auto nfb = neck_motor.feedback();
         const auto hfb = head_motor.feedback();
         float pitch_deg = 0.f;
@@ -1554,7 +1365,7 @@ namespace
 
     void GimbalT::bubin_publish_shared() {
         const auto rc = bubin_read_rc();
-        const bool rc_ok = rc.fresh(bubin_steady_ms(), Config::Bubin::rc_timeout_ms);
+        const bool rc_ok = rc.fresh(RefereeRuntime::now_ms(), Config::Bubin::rc_timeout_ms);
         const bool normal = robot_set->bubin_normal_controls();
         const bool drive = !robot_set->yaw_sweep.enabled && rc_ok && (normal || rc.s2 != S2_UP) &&
                            bubin_state == BubinState::Drive && armed && !homing;
@@ -1579,7 +1390,7 @@ namespace
 
     void GimbalT::bubin_tick(float dt, float yaw_dt) {
         using namespace Config::Bubin;
-        sample = imu.snapshot(imu_timeout_s);
+        update_data();
         // 其他线程请求的故障保护
         bool fault = false;
         std::string fault_reason;
@@ -1605,7 +1416,7 @@ namespace
         const auto rc = bubin_read_rc();
         float ch0 = rc.ch0, ch1 = rc.ch1;
         const int s1 = rc.s1, s2 = rc.s2;
-        const auto rc_now_ms = bubin_steady_ms();
+        const auto rc_now_ms = RefereeRuntime::now_ms();
         const bool rc_ok = rc.fresh(rc_now_ms, rc_timeout_ms);
         const bool centered = rc.centered(rc_deadband);
         if (robot_set->yaw_sweep.enabled) {
@@ -1716,7 +1527,7 @@ namespace
             return;
         }
         if (armed) {
-            bubin_apply_controls(ch0, ch1, rc.ch2, rc.ch3, s1, s2, dt);
+            bubin_apply_controls(ch0, ch1, s1, s2, dt);
             if (!armed) {
                 return;
             }
@@ -1764,7 +1575,7 @@ namespace
                                  nfb.data.position * kBubinRad2Deg, nfb.data.torque,
                                  mode, static_cast<int>(neck_state),
                                  hfb.data.position * kBubinRad2Deg, hfb.data.torque,
-                                 bubin_yaw_rel_deg(), yfb.data.torque,
+                                 yfb.data.position * kBubinRad2Deg - yaw_zero_deg, yfb.data.torque,
                                  pv ? pitch : 0.0f);
         }
         if (robot_set->yaw_sweep.local) {
@@ -1858,6 +1669,7 @@ namespace
         const float pitch_rate_deg = sample.has_gyro && sample.has_euler ? pitch_rate_deg_s : 0.0f;
         const char *state_txt = bubin_state == BubinState::Locked ? "locked" :
                                 bubin_state == BubinState::Drive ? "drive" : "hold";
+        const float yaw_actual_deg = yfb.data.position * kBubinRad2Deg;
         const float head_display_deg = pitch_target.deg;
         const float world_display_deg = pitch_target.manual ? pitch_deg + Config::Bubin::pitch_sign *
             (pitch_target.deg - hfb.data.position * kBubinRad2Deg) : 0.f;
@@ -1881,8 +1693,8 @@ namespace
                   << "," << hfb.data.position * kBubinRad2Deg
                   << "," << head_display_deg << "," << head_display_deg
                   << "," << hfb.data.torque << "," << static_cast<int>(hfb.raw.status)
-                  << "," << yfb.data.position * kBubinRad2Deg
-                  << "," << bubin_yaw_rel_deg()
+                  << "," << yaw_actual_deg
+                  << "," << (yaw_actual_deg - Config::Bubin::yaw_zero_deg)
                   << "," << yaw_target_deg << "," << yaw_cmd_deg << "," << yfb.data.torque
                   << "," << (pv ? pitch_deg : 0.0f)
                   << "," << gravity_hold_nm << "," << preload_nm << "," << 0.f
@@ -2044,7 +1856,14 @@ namespace
             std::this_thread::sleep_until(schedule.next);
             const auto tic = Clock::now();
             if (!schedule.advance(tic)) {
-                bubin_yaw_only(schedule.yaw_dt);
+                // 中间的 1 ms 周期只更新 Yaw，Pitch 和台架控制仍走完整周期。
+                if (!armed || robot_set->yaw_sweep.enabled || robot_set->wheel_bench.enabled) continue;
+                update_data();
+                const auto rc = bubin_read_rc();
+                if (!sample.has_gyro || !sample.has_euler ||
+                    !rc.fresh(RefereeRuntime::now_ms(), rc_timeout_ms)) continue;
+                bubin_update_world_yaw(schedule.yaw_dt);
+                bubin_yaw_tick(schedule.yaw_dt, rc);
                 continue;
             }
             now_s = std::chrono::duration<double>(tic - t0).count();
@@ -2052,7 +1871,7 @@ namespace
             bubin_publish_telemetry();
             {
                 std::lock_guard lock(robot_set->bubin_mtx);
-                if (!robot_set->bubin_rc.fresh(bubin_steady_ms(), rc_timeout_ms))
+                if (!robot_set->bubin_rc.fresh(RefereeRuntime::now_ms(), rc_timeout_ms))
                     robot_set->auto_aim_status = false;
                 if (!robot_set->auto_aim_status || robot_set->bubin_fault ||
                     Clock::now() - receive_auto_aim > kAutoAimTimeout) {

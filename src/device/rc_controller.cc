@@ -60,9 +60,7 @@ namespace Device
                            pkg.ch4 >= -700 && pkg.ch4 <= 700 &&
                            pkg.s1 >= 1 && pkg.s1 <= 3 &&
                            pkg.s2 >= 1 && pkg.s2 <= 3;
-        const uint64_t now_ms = static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count());
+        const uint64_t now_ms = RefereeRuntime::now_ms();
         {
             std::lock_guard lock(robot_set->bubin_mtx);
             auto &rc = robot_set->bubin_rc;
@@ -91,24 +89,20 @@ namespace Device
             rc.stamp(now_ms, valid, pkg.s2 != S2_UP, Config::Bubin::rc_deadband,
                      Config::Bubin::rc_timeout_ms);
 
-            const auto axis = [](int value) -> fp32 {
-                const fp32 mag = std::clamp(
-                    (std::abs(value) - Config::Bubin::rc_deadband) /
-                    (660.0f - Config::Bubin::rc_deadband), 0.0f, 1.0f);
-                return std::copysign(mag, static_cast<fp32>(value));
-            };
+            using Config::Bubin::bubin_axis;
             if (pkg.key & (KEY_W | KEY_A | KEY_S | KEY_D)) {
                 robot_set->vx_set = key_vx * key_speed;
                 robot_set->vy_set = key_vy * key_speed;
             } else {
-                robot_set->vx_set = axis(pkg.ch3) * CHASSIS_SPEED_SCALE;
-                robot_set->vy_set = axis(pkg.ch2) * CHASSIS_SPEED_SCALE;
+                robot_set->vx_set = bubin_axis(pkg.ch3) * CHASSIS_SPEED_SCALE;
+                robot_set->vy_set = bubin_axis(pkg.ch2) * CHASSIS_SPEED_SCALE;
             }
 
             if (toggle_spin) robot_set->spin_state = !robot_set->spin_state;
             spin_key_pressed_last = spin_pressed;
             robot_set->wz_set = robot_set->spin_state ? spin_speed :
-                (M_PIf / 180.f) * Config::Bubin::yaw_ch0_sign * axis(pkg.ch0) * Config::Bubin::yaw_rc_speed_deg_s;
+                (M_PIf / 180.f) * Config::Bubin::yaw_ch0_sign *
+                bubin_axis(pkg.ch0) * Config::Bubin::yaw_rc_speed_deg_s;
         }
 #else
         static bool spin_enabled = false;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -34,6 +35,13 @@ namespace Config
         inline constexpr uint64_t rc_timeout_ms = 100;
         inline constexpr uint64_t neutral_hold_ms = 400;
         inline constexpr float gyro_calib_max_rad_s = 0.15f; // 零偏标定时跳过明显运动的采样
+
+        inline float bubin_axis(float value) {
+            const float mag = std::clamp(
+                (std::abs(value) - rc_deadband) / (660.0f - rc_deadband),
+                0.0f, 1.0f);
+            return std::copysign(mag, value);
+        }
 
         // ---- 底盘 ----
         inline constexpr float chassis_rpm_to_mps =

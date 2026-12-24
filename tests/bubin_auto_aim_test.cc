@@ -103,7 +103,7 @@ int main() {
     pkt.euler_deg[2] = -72.f;
     g.imu.unpack_dm(pkt);
 
-    g.sample = g.imu.snapshot(Config::Bubin::imu_timeout_s);
+    g.update_data();
     g.yaw_world_valid = true;
     g.bubin_update_world_yaw(.001f);
     const auto yaw = g.yaw_world_deg;

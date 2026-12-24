@@ -89,10 +89,8 @@ namespace Gimbal
         double enable_deadline_s = -1.0;
         double now_s = 0.0;
         double last_show_s = -1e9;
-        double last_log_s = -1e9;
         double last_csv_s = -1e9;
         BubinCsv csv_log;
-        double log_t0_s = 0.0;
 
         char mode = 'A';
         bool neck_frozen = false;
@@ -135,14 +133,12 @@ namespace Gimbal
         BubinYaw::Controller yaw_loop;
         BubinYaw::Rearm rearm;
         double yaw_settled_s = -1;
-        float yaw_freeze_deg = 0.f;
 
         void bubin_tick(float dt, float yaw_dt);
         void bubin_yaw_tick(float dt, const Robot::Robot_set::Bubin_rc_snapshot &rc);
-        void bubin_yaw_only(float dt);
         bool bubin_try_arm();
         Robot::Robot_set::Bubin_rc_snapshot bubin_read_rc() const;
-        void bubin_apply_controls(float ch0, float ch1, float ch2, float ch3, int s1, int s2, float dt);
+        void bubin_apply_controls(float ch0, float ch1, int s1, int s2, float dt);
         void bubin_homing_step(float dt);
         void bubin_demo_tick(float dt);
         void bubin_lock(const char *reason, float trip_yaw_deg_s = NAN, float trip_limit = 0);

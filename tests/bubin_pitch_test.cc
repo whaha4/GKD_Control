@@ -45,7 +45,7 @@ struct Rig {
         g.sample.pitch = (pitch + gap) * rad;
         g.pitch_rate_deg_s = rate;
         g.now_s += interval;
-        g.bubin_apply_controls(0, stick, 0, 0, s1, sw, interval);
+        g.bubin_apply_controls(0, stick, s1, sw, interval);
         g.bubin_demo_tick(interval);
         assert(!g.neck_motor.registered() && !g.head_motor.registered());
     }
@@ -407,7 +407,7 @@ int main(int argc, char** argv) {
         assert(!g.neck_mit_vel_rad_s && g.neck_plan_deg_s < 0.f && g.head_mit_vel_rad_s < 0.f);
         g.neck_motor.data_.velocity = -80*rad;
         g.now_s += dt;
-        g.bubin_apply_controls(0,0,0,0,S1_MIDDLE,S2_MIDDLE,dt);
+        g.bubin_apply_controls(0, 0, S1_MIDDLE, S2_MIDDLE, dt);
         g.bubin_demo_tick(dt);
         assert(g.neck_reversing && !g.neck_mit_vel_rad_s && !g.neck_plan_deg_s);
         assert(std::abs(g.neck_cmd_deg - r.neck) < .01f);
@@ -425,7 +425,7 @@ int main(int argc, char** argv) {
         g.neck_cmd_deg = neck_slow_zone_deg;
         g.neck_motor.data_.velocity = 19.f*rad;
         g.now_s += dt;
-        g.bubin_apply_controls(0,0,0,0,S1_MIDDLE,S2_MIDDLE,dt);
+        g.bubin_apply_controls(0, 0, S1_MIDDLE, S2_MIDDLE, dt);
         g.bubin_demo_tick(dt);
         assert(g.neck_state == Neck::Free && !g.neck_mit_vel_rad_s);
         r.step(S2_MIDDLE,0);
@@ -571,7 +571,7 @@ int main(int argc, char** argv) {
         g.neck_integral = -.3f;
         g.neck_motor.data_.velocity = -60.f * rad;
         g.now_s += dt;
-        g.bubin_apply_controls(0,0,0,0,S1_MIDDLE,S2_MIDDLE,dt);
+        g.bubin_apply_controls(0, 0, S1_MIDDLE, S2_MIDDLE, dt);
         g.bubin_demo_tick(dt);
         assert(g.neck_reversing && !g.neck_mit_vel_rad_s);
         assert(g.head_mit_vel_rad_s < 0.f); // measured coast, not requested direction
