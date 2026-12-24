@@ -101,6 +101,8 @@ int main(int argc, char** argv) {
         static_assert(neck_approach_deg_s == 14.f && neck_slow_zone_deg == neck_max_deg - 5.5f);
         static_assert(contact_confirm_s == .20f && pitch_settle_s == .20f && release_time_s == .30f);
         const Robot::Robot_set::Bubin_tune defaults{};
+        static_assert(neck_max_torque_nm == 10.f);
+        assert(defaults.neck_max_torque_nm == neck_max_torque_nm);
         assert(defaults.head_motor_kd == head_motor_kd);
         assert(defaults.head_pos_ki == head_pos_ki && head_pos_ki > 0.f);
         assert(defaults.neck_speed_deg_s == neck_speed_deg_s && defaults.neck_accel_deg_s2 == neck_accel_deg_s2);
@@ -317,7 +319,8 @@ int main(int argc, char** argv) {
         r.g.homing_step = G::HomingStep::Raise;
         for (int i = 0; i < 850 && r.g.armed; ++i) r.step(S2_MIDDLE, 0);
         assert(r.g.armed && r.g.mode == 'A' && r.g.neck_state != Neck::Hold);
-        assert(r.g.neck_cmd_deg <= neck_approach_target_deg && std::abs(r.g.neck_tff_log) <= 5.f);
+        assert(r.g.neck_cmd_deg <= neck_approach_target_deg && std::abs(r.g.neck_tff_log) <= neck_max_torque_nm);
+        if (stuck == -95.f) assert(r.g.neck_tff_log == neck_max_torque_nm);
         std::printf("Fixed feedback %.1f deg at %.2f s, command %.3f Nm\n",stuck,r.g.now_s,r.g.neck_tff_log);
     }
     {
@@ -366,6 +369,8 @@ int main(int argc, char** argv) {
         // 合力矩约束同时包含驱动器 Kd。边界处禁止继续向外增加指令。
         for (float sign : {-1.f, 1.f}) {
             float i = 0.f;
+            auto capped = mit_command(0.f, 0.f, 1.5f, sign*15.f, 12.f, i, 0.f);
+            assert(capped.tff == sign*10.f && capped.estimated == sign*10.f);
             auto out = mit_command(sign*1.4f, -sign*1.8f, 1.5f, sign*4.2f, 5.f, i, sign*.1f);
             assert(i == 0.f && std::abs(out.tff) < .21f);
             assert(std::abs(out.estimated - sign*5.f) < 1.e-5f);

@@ -22,8 +22,8 @@ PARAMS = {
     "ki": ("积分 Ki", 10, 0, 500),
     "max_out": ("输出限幅", 14000, 0, 16384),
     "max_iout": ("积分限幅", 2000, 0, 16384),
-    "accel_mps2": ("加速度 m/s²", 2.5, 0, 50),
-    "max_wheel_mps": ("轮速上限 m/s", 0.85, 0.05, 3),
+    "accel_mps2": ("加速度 m/s²", 6.0, 0, 50),
+    "max_wheel_mps": ("轮速上限 m/s", 4.0, 0.05, 4.0),
 }
 DEFAULTS = {k: v[1] for k, v in PARAMS.items()}
 REQUIRED = {f"chassis_{name}{i}" for name in ("tgt", "meas", "cur") for i in range(4)}
@@ -61,7 +61,7 @@ DM_MODULES = {
         "params": {
             "neck_pos_kp": ("位置环 Kp", 50, 0, 300),
             "neck_ki": ("位置环 Ki", 80, 0, 500),
-            "neck_max_torque_nm": ("力矩上限 N·m", 5, 0, 5),
+            "neck_max_torque_nm": ("力矩上限 N·m", 10, 0, 10),
             "neck_speed_deg_s": ("升降速度 °/s", 120, 0, 120),
             "neck_accel_deg_s2": ("升降加速度 °/s²", 1400, 0, 1400),
             "neck_head_ff": ("实测颈速联动", 1, 0.5, 1.5),
@@ -205,7 +205,8 @@ DM_MODULES = {
             "yaw_rel_limit_nm": ("相对限幅 N·m", 1.2, 0, 10),
             "yaw_max_torque_nm": ("共用限矩 N·m", 10, 0, 10),
             "yaw_ch0_sign": ("ch0 方向 ±1", -1, -1, 1),
-            "follow_kp": ("跟随 Kp", 1.2, 0, 100),
+            "follow_kp": ("跟随 Kp", 0.8, 0, 100),
+            "follow_deadband_deg": ("跟随死区 °", 0.5, 0, 180),
             "follow_ki": ("跟随 Ki / 2 ms", .0004, 0, 100),
             "follow_kd": ("跟随 Kd / 2 ms", 25, 0, 500),
             "follow_max_out": ("follow 输出限幅", 6, 0, 20),
@@ -450,10 +451,8 @@ class Demo:
                 v = self.velocity[i] + 0.002 * sin(t*87+i) + 0.001 * sin(t*33)
                 err = target - v
                 prop = p["kp"] * err
-                raw = prop + self.integral[i]
-                if abs(raw) <= p["max_out"] or raw * err <= 0:
-                    self.integral[i] = max(-p["max_iout"], min(p["max_iout"],
-                                                              self.integral[i]+p["ki"]*err))
+                self.integral[i] = max(-p["max_iout"], min(p["max_iout"],
+                                                          self.integral[i] + p["ki"] * err))
                 if abs(target) < 0.01:
                     prop = self.integral[i] = 0
                 cmd = int(max(-p["max_out"], min(p["max_out"], prop+self.integral[i])))
@@ -466,6 +465,10 @@ class Demo:
                         d[f"chassis_{k}{i}"] = val
         # 离线仿真给达妙电机页面也提供一组演示曲线（实车会被真实遥测覆盖）
         sw = sin(t * 0.9)
+        follow_deg = 1.2 * sin(t * 0.5)
+        follow_params = DM_MODULES["yaw"]["params"]
+        follow_w = (follow_params["follow_kp"][1] * follow_deg * (pi / 180) * (.5 / 1.5)
+                    if abs(follow_deg) >= follow_params["follow_deadband_deg"][1] else 0.)
         d.update({
             "neck_actual_deg": -67.1 + 0.15 * sw,
             "neck_target_deg": -67.0 + 0.1 * sw,
@@ -515,8 +518,8 @@ class Demo:
             "yaw_cmd_deg": 1.2 * sin(t * 0.5),
             "yaw_torque": 0.3 * sin(t * 0.5),
             "yaw_status": 1,
-            "follow_rel_deg": 1.2 * sin(t * 0.5),
-            "follow_w_mps": 0.15 * sin(t * 0.5),
+            "follow_rel_deg": follow_deg,
+            "follow_w_mps": follow_w,
             "ch0": 0.0,
             "imu_yaw_deg": 12.0 + 3.0 * sin(t * 0.5),
             "mode": 66,

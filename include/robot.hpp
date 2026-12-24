@@ -6,6 +6,7 @@
 #include "types.hpp"
 #include "bubin_safety.hpp"
 #include "chassis/wheel_bench.hpp"
+#include "gimbal/bubin_pitch.hpp"
 #include "gimbal/yaw_sweep.hpp"
 #include "gimbal/yaw_cascade.hpp"
 
@@ -115,12 +116,13 @@ namespace Robot
             float chassis_ki = 10.0f;
             float chassis_max_out = 14000.0f;
             float chassis_max_iout = 2000.0f;
-            float chassis_accel_mps2 = 2.5f;
-            float chassis_max_wheel_mps = 0.85f;
-            // B-mode follow, with legacy D units at 2 ms.
-            float follow_kp = 1.2f;
+            float chassis_accel_mps2 = 6.0f;
+            float chassis_max_wheel_mps = 4.0f;
+            // Normal driving uses proportional follow. PD is for the sweep only.
+            float follow_kp = 0.8f;
             float follow_ki = 0.f;
-            float follow_kd = 25.f;
+            float follow_kd = 0.f;
+            float follow_deadband_deg = 0.5f;
             float follow_rate_ff = 0.f;
             float follow_max_out = 6.0f;
             float follow_max_iout = 0.f;
@@ -132,7 +134,7 @@ namespace Robot
 
             float neck_pos_kp = 50.0f;
             float neck_ki = 80.0f;
-            float neck_max_torque_nm = 5.0f;
+            float neck_max_torque_nm = Gimbal::BubinPitch::neck_torque_ceiling_nm;
             float neck_speed_deg_s = 120.0f;
             float neck_accel_deg_s2 = 1400.0f;
             float neck_head_ff = 1.0f;

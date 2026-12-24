@@ -10,6 +10,7 @@
 #include "bubin_safety.hpp"
 #include "chassis/chassis_config.hpp"
 #include "device/dm_motor.hpp"
+#include "gimbal/bubin_pitch.hpp"
 #include "gimbal/gimbal_config.hpp"
 #include "gimbal/gimbal_temp.hpp"
 #include "pid_controller.hpp"
@@ -37,11 +38,9 @@ namespace Config
         // ---- 底盘 ----
         inline constexpr float chassis_rpm_to_mps =
             6.28318530718f * 0.075f / (60.0f * 19.0f);
-        inline constexpr float max_wheel_mps = 0.70f;  // 平移及单轮台架
-        // 原地跟随约 270 (°/s)/(m/s)，200°/s 需约 0.74 m/s，留出纠偏余量。
-        inline constexpr float follow_wheel_limit_mps = 0.85f;
+        inline constexpr float max_wheel_mps = 4.0f;  // 混控后单轮线速度上限 (m/s)
         inline constexpr float turn_mps = 0.50f;
-        inline constexpr float accel_mps2 = 2.5f;
+        inline constexpr float accel_mps2 = 6.0f;
         inline constexpr float chassis_kp = 15000.0f;
         inline constexpr float chassis_ki = 10.0f;
         inline constexpr float chassis_current_limit = 14000.0f;
@@ -50,13 +49,16 @@ namespace Config
         inline constexpr float yaw_rate_per_mps = 7.2f;
         inline constexpr float yaw_ch0_sign = -1.0f;
         inline constexpr float yaw_rc_speed_deg_s = 120.0f;
-        // B 模式：相对角 PD 跟随，D 沿用 2 ms 标称周期的参数单位。
-        inline constexpr float follow_kp = 1.2f;
+        // 普通驾驶用单圈相对角比例跟随，独立整定使用自己的 PD 参数。
+        inline constexpr float follow_kp = 0.8f;
         inline constexpr float follow_ki = 0.f;
-        inline constexpr float follow_kd = 25.f;    // 等效速度系数 0.05
+        inline constexpr float follow_kd = 0.f;
         inline constexpr float follow_rate_ff = 0.f;
         inline constexpr float follow_max_out = 6.0f;
         inline constexpr float follow_max_iout = 0.f;
+        inline constexpr float follow_max_wz = 1.5f;
+        inline constexpr float follow_wz_to_mps = turn_mps / follow_max_wz;
+        inline constexpr float follow_deadband_deg = 0.5f;
         inline constexpr uint32_t chassis_feedback_timeout_ms = 40;
 
         // ---- 颈部/头部/yaw（角度均为度）----
@@ -102,7 +104,7 @@ namespace Config
         inline constexpr float contact_confirm_s = 0.20f;
         inline constexpr float preload_torque_nm = 0.65f;
         inline constexpr float release_time_s = 0.30f;
-        inline constexpr float neck_max_torque_nm = 5.0f;
+        inline constexpr float neck_max_torque_nm = Gimbal::BubinPitch::neck_torque_ceiling_nm;
         inline constexpr float neck_pos_kp = 50.0f;   // N·m/rad
         inline constexpr float neck_default_gravity_nm = 2.45f;  // 没有有效基准时的保守重力力矩
 
@@ -205,10 +207,10 @@ namespace Config
         },
         .chassis_follow_gimbal_pid_config = {
             .kp =           Bubin::follow_kp,
-            .ki =           Bubin::follow_ki,
-            .kd =           Bubin::follow_kd,
-            .max_out =      Bubin::follow_max_out,
-            .max_iout =     Bubin::follow_max_iout,
+            .ki =           0.0f,
+            .kd =           0.0f,
+            .max_out =      8.0f,
+            .max_iout =     0.2f,
         },
         .wheel_speed_pid_config = {
             .kp =           Bubin::chassis_kp,
@@ -229,6 +231,9 @@ namespace Config
         .follow_kd = Bubin::follow_kd,
         .follow_max_out = Bubin::follow_max_out,
         .follow_max_iout = Bubin::follow_max_iout,
+        .follow_max_wz = Bubin::follow_max_wz,
+        .follow_wz_to_mps = Bubin::follow_wz_to_mps,
+        .follow_deadband_deg = Bubin::follow_deadband_deg,
         .bubin_mode = true,
     };
 

@@ -71,6 +71,14 @@ class SimpleTuneTest(unittest.TestCase):
         self.auto.stop()
         self.assertFalse(any("yaw_accel_deg_s2" in line for line in self.sent))
 
+    def test_proportional_follow_only_tunes_kp(self):
+        self.app.wire.all_params.update(follow_kp=.8, follow_deadband_deg=.5)
+        a = CascadeAutoTune(self.app)
+        a._set_follow_candidates()
+        self.assertNotIn("follow_kd", a.original)
+        self.assertEqual(len(a.candidates), 3)
+        self.assertTrue(all(set(c) == {"follow_kp"} for c in a.candidates))
+
     def test_follow_uses_best_position_and_independent_score(self):
         a = self.auto
         a.phase = "motion"

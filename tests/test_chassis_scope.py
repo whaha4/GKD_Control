@@ -57,11 +57,11 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual(set(DM_MODULES["neck"]["params"]), {
             "neck_pos_kp", "neck_ki", "neck_max_torque_nm", "neck_speed_deg_s", "neck_accel_deg_s2",
             "neck_head_ff", "neck_gravity_scale", "neck_default_gravity_nm"})
-        for name, expected in (("neck_speed_deg_s", 120), ("neck_accel_deg_s2", 1400)):
+        for name, expected in (("neck_speed_deg_s", 120), ("neck_accel_deg_s2", 1400), ("neck_max_torque_nm", 10)):
             text, default, low, high = DM_MODULES["neck"]["params"][name]
             self.assertEqual(default, expected)
             self.assertEqual(high, expected)
-            for value in ("0", "25.5", str(expected)):
+            for value in ("0", "5.5", str(expected)):
                 self.assertEqual(number(value, low, high, text), float(value))
             for bad in (str(expected+1), "-1", "nan", "inf", "-inf", "1e40", "x"):
                 with self.assertRaises(ValueError):
@@ -230,10 +230,10 @@ class GuiTest(unittest.TestCase):
                 confirm.assert_not_called()
                 set_text(a.dm_entries[name], changes[name])
                 if module == "neck":
-                    set_text(a.dm_entries["neck_max_torque_nm"], 5.01)
+                    set_text(a.dm_entries["neck_max_torque_nm"], 10.01)
                     a.apply()
                     confirm.assert_not_called()
-                    set_text(a.dm_entries["neck_max_torque_nm"], 5)
+                    set_text(a.dm_entries["neck_max_torque_nm"], 10)
                 else:
                     self.assertNotIn("head_max_torque_nm", a.dm_entries)
                 a.apply()
@@ -675,6 +675,71 @@ class GuiTest(unittest.TestCase):
 
     def tearDown(self):
         self.app.close()
+
+    @patch("chassis_scope_gui.messagebox.askokcancel", return_value=True)
+    def test_drive_write_and_readback(self, confirm):
+        a = self.app
+        a.sim = None
+        a.clear()
+        a.rx = b""
+        a.sock, peer = socket.socketpair()
+        with peer:
+            a.sock.setblocking(False)
+            peer.settimeout(1)
+            a.last_rx = time.monotonic()
+            params = {f"chassis_{k}": v for k, v in DEFAULTS.items()}
+            params.update(chassis_max_wheel_mps=2, chassis_accel_mps2=3, yaw_angle_kp=4.5,
+                          follow_kp=.8, follow_deadband_deg=.5, follow_kd=0)
+            def readback():
+                peer.sendall(("PAR " + ",".join(f"{k}={v}" for k,v in params.items()) + "\n").encode())
+                a.receive(time.monotonic())
+                self.assertEqual(a.wire.all_params, params)
+            readback()
+            set_text(a.entries["max_wheel_mps"], 4)
+            set_text(a.entries["accel_mps2"], 6)
+            a.apply()
+            self.assertEqual(peer.recv(1024), b"SET chassis_accel_mps2 6\nSET chassis_max_wheel_mps 4\nGET\n")
+            params.update(chassis_max_wheel_mps=4, chassis_accel_mps2=6)
+            readback()
+            a.cascade_connected = True
+            a.set_module("yaw")
+            set_text(a.dm_entries["follow_deadband_deg"], .6)
+            set_text(a.dm_entries["follow_kp"], .9)
+            a.apply()
+            self.assertEqual(peer.recv(1024), b"SET follow_kp 0.9\nSET follow_deadband_deg 0.6\nGET\n")
+            params.update(follow_kp=.9, follow_deadband_deg=.6)
+            readback()
+            self.assertFalse(a.yaw_write)
+
+    def test_bubin_drive(self):
+        a = self.app
+        self.assertEqual(float(a.entries["max_wheel_mps"].get()), 4)
+        self.assertEqual(float(a.entries["accel_mps2"].get()), 6)
+        set_text(a.speed, "4.01")
+        a.start()
+        self.assertFalse(a.running)
+        set_text(a.speed, "4")
+        set_text(a.duration, "2")
+        a.start()
+        self.assertTrue(a.running)
+        self.assertAlmostEqual(a.sim.sample(a.wheel)[f"chassis_tgt{a.wheel}"], .06)
+        for _ in range(66):
+            d = a.sim.sample(a.wheel)
+        self.assertEqual(d[f"chassis_tgt{a.wheel}"], 4)
+        a.stop()
+        a.set_module("yaw")
+        self.root.update_idletasks()
+        a.yaw_tabs.select(2)
+        for _ in range(25):
+            self.root.update()
+            if a.dm_entries["follow_deadband_deg"].winfo_ismapped():
+                break
+            time.sleep(.01)
+        for key, expected in (("follow_kp", .8), ("follow_deadband_deg", .5)):
+            self.assertTrue(a.dm_entries[key].winfo_ismapped(), key)
+            self.assertEqual(float(a.dm_entries[key].get()), expected)
+        for key in ("follow_ki", "follow_kd", "follow_rate_ff", "follow_max_out", "follow_max_iout"):
+            self.assertFalse(a.dm_entries[key].winfo_ismapped(), key)
 
     def test_demo(self):
         a = self.app

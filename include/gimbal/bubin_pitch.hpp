@@ -4,6 +4,7 @@
 #include <cmath>
 
 namespace Gimbal::BubinPitch {
+inline constexpr float neck_torque_ceiling_nm = 10.f;  // DM4340 软件指令上限
 inline constexpr float bottom_margin_deg = 0.80f; // 给惯性和静差预留的行程
 
 // 自由升降数据的初始拟合。角度为颈部输出轴 rad，限制到采样范围内。
@@ -24,7 +25,7 @@ struct MitCommand {
 inline MitCommand mit_command(float target, float measured, float kd, float base,
                               float limit, float& integral, float di,
                               bool forbid_negative = false, bool forbid_positive = false) {
-    limit = std::clamp(limit, 0.f, 5.f);
+    limit = std::clamp(limit, 0.f, neck_torque_ceiling_nm);
     if (forbid_negative) target = std::max(0.f, target);
     if (forbid_positive) target = std::min(0.f, target);
     // 不允许单独的速度前馈在静止时就超过限幅。

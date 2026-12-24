@@ -162,12 +162,12 @@ struct Rig {
                 if(state!=State::Approach) approach_v=prev_v; // feedback used to enter this state
                 approach_s+=dt;
                 const double tff=std::abs(g.neck_tff_log);
-                if(tff>=4.99) approach_sat_s+=dt;
+                if(tff>=Config::Bubin::neck_max_torque_nm-.01) approach_sat_s+=dt;
                 if(g.contact_since_s>=0) confirm_peak=std::max(confirm_peak,tff);
             }
             if(g.level_paused && !prev && g.neck_state!=State::Hold) ++pauses;
             if(n<=low && prev_n>low) at_low=std::max(at_low,-nv/rad);
-            if(std::abs(g.neck_tff_log)>=4.99 && g.neck_state==State::Free) sat+=dt;
+            if(std::abs(g.neck_tff_log)>=Config::Bubin::neck_max_torque_nm-.01 && g.neck_state==State::Free) sat+=dt;
             min_n=std::min(n,min_n);
             min_v=std::min(nv/rad,min_v);
             max_v=std::max(nv/rad,max_v);

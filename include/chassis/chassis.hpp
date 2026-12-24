@@ -14,6 +14,13 @@
 #include "logger/logger.hpp"
 namespace Chassis
 {
+#ifdef CONFIG_BUBIN
+    std::array<fp32, 4> bubin_mix(const ChassisConfig &config, const Robot::Robot_set::Bubin_rc_snapshot &rc,
+                                 const Robot::Robot_set::Bubin_tune &tune, fp32 rel, fp32 &w_follow);
+    void bubin_wheel_targets(std::array<fp32, 4> request, fp32 limit, fp32 accel, fp32 dt,
+                             std::array<fp32, 4> &target);
+#endif
+
     class Chassis
     {
        public:
@@ -61,8 +68,7 @@ namespace Chassis
         Power::PowerObj objs[4];
         std::shared_ptr<Robot::Robot_set> robot_set;
 #ifdef CONFIG_BUBIN
-        fp32 bubin_target[4] = {};
-        fp32 bubin_integral[4] = {};
+        std::array<fp32, 4> bubin_target{};
         void bubin_task();
 #endif
     };

@@ -260,7 +260,9 @@ def run(args: argparse.Namespace) -> int:
         if finite(latest.get("fault")) > 0.5:
             raise TuneError("车端已有故障锁定")
         required = ("yaw_angle_kp", "yaw_angle_kd", "yaw_rate_kp", "yaw_rate_kd",
-                    "yaw_rate_ki", "follow_kp", "follow_kd")
+                    "yaw_rate_ki", "follow_kp")
+        if "follow_deadband_deg" not in client.params:
+            required += ("follow_kd",)
         missing = [key for key in required if key not in client.params]
         if missing:
             raise TuneError("车端缺少参数：" + ",".join(missing))
@@ -330,14 +332,13 @@ def run(args: argparse.Namespace) -> int:
                 motion_best_score = score
                 best.update(settings)
 
-        follow0, followd0 = original["follow_kp"], original["follow_kd"]
-        follow_candidates = [
-            {"follow_kp": follow0, "follow_kd": followd0},
-            {"follow_kp": max(0.0, follow0 * .8), "follow_kd": followd0},
-            {"follow_kp": follow0 * 1.2, "follow_kd": followd0},
-            {"follow_kp": follow0, "follow_kd": followd0 * .7},
-            {"follow_kp": follow0, "follow_kd": followd0 * 1.3},
-        ]
+        follow0 = original["follow_kp"]
+        follow_candidates = [{"follow_kp": follow0 * scale} for scale in (1., .8, 1.2)]
+        if "follow_kd" in original:
+            for candidate in follow_candidates:
+                candidate["follow_kd"] = original["follow_kd"]
+            follow_candidates.extend({"follow_kp": follow0, "follow_kd": original["follow_kd"] * scale}
+                                     for scale in (.7, 1.3))
         follow_best_score = float("inf")
         print(f"开始底盘跟随筛选，共 {len(follow_candidates)} 组。", flush=True)
         for candidate in follow_candidates:
@@ -345,7 +346,7 @@ def run(args: argparse.Namespace) -> int:
                         "yaw_angle_kd": best.get("yaw_angle_kd", angled0),
                         "yaw_rate_kp": best["yaw_rate_kp"],
                         "yaw_rate_kd": best["yaw_rate_kd"],
-                        "follow_kp": candidate["follow_kp"], "follow_kd": candidate["follow_kd"]}
+                        **candidate}
             client.set_params(settings)
             rows = collect_window(client, args.motion_seconds, args.settle_seconds, 6, initial_lock)
             score = motion_score(rows)

@@ -33,6 +33,7 @@ CASCADE_KEYS = {"yaw_angle_kp", "yaw_angle_ki", "yaw_angle_kd",
 UNUSED_CONTINUOUS = {"yaw_accel_deg_s2", "yaw_rel_kp", "yaw_rel_damp",
                      "follow_ki", "follow_max_iout", "follow_rate_ff"}
 PID_KEYS = {f"yaw_{loop}_k{term}" for loop in ("angle", "rate") for term in "pid"}
+PD_FOLLOW_KEYS = {"follow_ki", "follow_kd", "follow_max_out", "follow_max_iout", "follow_rate_ff"}
 LEGACY_KEYS = {"yaw_pos_kp", "yaw_ki", "yaw_damp_nm_s_per_rad", "yaw_speed_deg_s", "yaw_rate_ff"}
 MODULE_LABELS = {"chassis": "底盘", "neck": "颈部", "head": "头部",
                   "trigger": "拨弹", "yaw": "yaw", "friction": "摩擦"}
@@ -300,6 +301,8 @@ class Scope:
                 tabs.add(page, text=title)
                 pages.append(page)
             self.yaw_tabs = tabs
+            self.follow_note = label(pages[2], "单圈比例跟随，跨 ±180° 时换向。\n跟随与 ch0 转向合计上限 ±0.50 m/s。",
+                                     12, MUTED, justify="left", wraplength=244)
             self.pid_grid = box(pages[0])
             self.pid_grid.columnconfigure((1, 2, 3), weight=1, uniform="pid")
             for column, title in enumerate(("世界环", "Kp", "Ki", "Kd")):
@@ -424,6 +427,8 @@ class Scope:
             note = "世界角速度斜坡，转向和反打共用，当前值以车端读回为准"
         elif key in ("yaw_rate_limit", "yaw_speed_deg_s"):
             note = "世界角速度指令范围与 ID7 相对转速不同"
+        elif key.startswith("follow_") and self.proportional_follow():
+            note = "单圈相对角比例跟随，和 ch0 转向叠加后限制在 ±0.5 m/s"
         elif key in ("follow_max_out", "follow_max_iout"):
             note = "实际自转请求还受底盘轮速上限约束"
         self.log(f"{title} 可设 {low:g} 至 {high:g}  ·  {note}")
@@ -521,10 +526,16 @@ class Scope:
     def continuous_yaw(self):
         return bool(self.rows and self.rows[-1].get("yc_continuous"))
 
+    def proportional_follow(self):
+        # Older firmware only exposes the PD fields. Keep its controls intact.
+        return not self.sock or ("follow_deadband_deg" in self.wire.all_params and
+                                 not (self.rows and self.rows[-1].get("ys_enabled")))
+
     def hidden_yaw_params(self, cascade):
-        if not cascade:
-            return CASCADE_KEYS
-        return LEGACY_KEYS | UNUSED_CONTINUOUS if self.continuous_yaw() else LEGACY_KEYS
+        hidden = LEGACY_KEYS if cascade else CASCADE_KEYS
+        if cascade and self.continuous_yaw():
+            hidden = hidden | UNUSED_CONTINUOUS
+        return hidden | (PD_FOLLOW_KEYS if self.proportional_follow() else {"follow_deadband_deg"})
 
     def simple_yaw(self):
         return bool(self.rows and self.rows[-1].get("yc_simple") and self.rows[-1].get("yc_enabled"))
@@ -1147,7 +1158,7 @@ class Scope:
         if self.running or not self.ready():
             return
         try:
-            limit = min(0.7, self.params["max_wheel_mps"])
+            limit = self.params["max_wheel_mps"]
             speed = number(self.speed.get(), -limit, limit, "目标轮速")
             duration = number(self.duration.get(), 0.2, 10, "时长")
             if abs(speed) < 0.01:
@@ -1422,7 +1433,7 @@ class Scope:
                                    fg=RED if online and phase in (1, 4) else INK)
 
     def yaw_layout(self, cascade):
-        layout = (cascade, self.continuous_yaw())
+        layout = (cascade, self.continuous_yaw(), self.proportional_follow())
         if getattr(self.yaw_tabs, "cascade_layout", None) == layout:
             return
         self.yaw_tabs.cascade_layout = layout
@@ -1433,10 +1444,15 @@ class Scope:
         for name, entry in self.dm_entries.items():
             if name in PID_KEYS:
                 continue
-            if name in CASCADE_KEYS | LEGACY_KEYS | UNUSED_CONTINUOUS | {"yaw_accel_deg_s2", "yaw_max_torque_nm", "yaw_ch0_sign"}:
+            if (name.startswith("follow_") or name in CASCADE_KEYS | LEGACY_KEYS | UNUSED_CONTINUOUS
+                    | {"yaw_accel_deg_s2", "yaw_max_torque_nm", "yaw_ch0_sign"}):
                 entry.master.pack_forget()
                 if name not in self.hidden_yaw_params(cascade):
                     entry.master.pack(fill="x", pady=2)
+
+        self.follow_note.pack_forget()
+        if self.proportional_follow():
+            self.follow_note.pack(anchor="w", pady=8)
 
     def show_cascade(self):
         self.yaw_layout(True)
@@ -1865,7 +1881,7 @@ class Scope:
         self.start_btn.configure(state="normal" if self.ready() and not self.running else "disabled")
         self.apply_btn.configure(state="normal" if (self.sim or self.sock) and self.params
                                  and not self.running else "disabled")
-        limit = min(.70, self.params.get("max_wheel_mps", .70))
+        limit = self.params.get("max_wheel_mps", DEFAULTS["max_wheel_mps"])
         self.hint.configure(text=f"范围 ±{limit:g} m/s    ·    0.2–10 s    ·    切轮即停")
         hz = 0
         if len(rows) > 1:

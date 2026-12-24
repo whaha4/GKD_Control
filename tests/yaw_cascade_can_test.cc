@@ -1,5 +1,7 @@
 // Link without src/io/can.cc and src/io/scope_server.cc. No real CAN or network.
 #include "io.hpp"
+#include "chassis/chassis.hpp"
+#include "user_lib.hpp"
 #include "gimbal/gimbal_temp.hpp"
 #include "robot_type_config.hpp"
 #include "../src/io/scope_server.cc"
@@ -12,6 +14,66 @@ Can_interface::Can_interface(const std::string &s) : name(s) {}
 Can_interface::~Can_interface() = default;
 bool Can_interface::send(const can_frame &f) { frames.push_back(f); return true; }
 bool Can_interface::task() { return false; }
+}
+
+static void chassis_test() {
+    using namespace Config::Bubin;
+    Robot::Robot_set rs;
+    const auto &cfg = Config::chassis_config;
+    auto &t = rs.bubin_tune;
+    auto &rc = rs.bubin_rc;
+    const float dt = cfg.ControlTime * .001f;
+    assert(t.chassis_max_wheel_mps == max_wheel_mps && max_wheel_mps == 4.f);
+    assert(t.chassis_accel_mps2 == accel_mps2 && accel_mps2 == 6.f);
+    assert(t.follow_deadband_deg == cfg.follow_deadband_deg && t.follow_kp == .8f);
+    float follow = 0;
+    auto mix = [&](float deg) {
+        return Chassis::bubin_mix(cfg, rc, t, UserLib::rad_format(deg * M_PIf / 180.f), follow);
+    };
+    std::array<float, 4> target{};
+    auto tick = [&](float deg) {
+        Chassis::bubin_wheel_targets(mix(deg), t.chassis_max_wheel_mps, t.chassis_accel_mps2, dt, target);
+    };
+    rc.ch3 = 660;
+    tick(0);
+    assert(std::abs(target[1] - .012f) < 1e-6f);
+    for (int i = 1; i < 334; ++i) tick(0);
+    assert((target == std::array<float,4>{-4,4,4,-4}));
+    rc.ch2 = 660;
+    t.chassis_accel_mps2 = 0;
+    tick(0);
+    assert((target == std::array<float,4>{-4,0,4,0}));
+    rc.ch2 = rc.ch3 = 0;
+    rc.ch0 = 660;
+    for (float v : mix(0)) assert(std::abs(v + M_PIf * 2 / 3 / 7.2f) < 1e-6f);
+    rc.ch0 = 0;
+    mix(.49f);
+    assert(follow == 0);
+    mix(90);
+    assert(std::abs(follow - .8f * M_PIf / 6.f) < 1e-5f);
+    mix(179);
+    assert(follow == .5f);
+    mix(181);
+    assert(follow == -.5f);
+    std::string reply;
+    auto set = [&](const char *cmd) {
+        IO::handle_command(cmd, rs, reply, std::chrono::steady_clock::now());
+        return reply.starts_with("OK SET");
+    };
+    assert(set("SET chassis_max_wheel_mps 4") && !set("SET chassis_max_wheel_mps 4.01"));
+    assert(set("SET chassis_max_wheel_mps 2") && set("SET follow_deadband_deg 2"));
+    assert(set("SET follow_kp 0.6"));
+    mix(1);
+    assert(follow == 0);
+    mix(90);
+    assert(std::abs(follow - .6f * M_PIf / 6.f) < 1e-5f);
+    rc.ch3 = 660;
+    tick(0);
+    assert(target[1] == 2.f);
+    assert(set("SET chassis_accel_mps2 6"));
+    rc.ch3 = 0;
+    tick(0);
+    assert(std::abs(target[1] - 1.988f) < 1e-6f);
 }
 
 static void schedule_test() {
@@ -240,6 +302,7 @@ int main() {
     using Clock = Trial::Clock;
     CAN bus("mock");
     IO::io<CAN>.insert(bus);
+    chassis_test();
     schedule_test();
     command_damping(bus);
     DMMotor motor(DMMotorConfig(DMMotorType::DM4310, "mock", 7, 0x17, 0.f, 1.5f));
@@ -287,7 +350,10 @@ int main() {
     assert(rs.bubin_tune.yaw_accel_deg_s2 == Config::Bubin::yaw_accel_deg_s2);
     const auto &gains=rs.bubin_tune;
     using namespace Config::Bubin;
-    for (const auto *cmd : {"SET neck_speed_deg_s 121", "SET neck_accel_deg_s2 1401",
+    assert(gains.neck_max_torque_nm == 10.f);
+    IO::handle_command("SET neck_max_torque_nm 10",rs,reply,now);
+    assert(reply.starts_with("OK SET") && gains.neck_max_torque_nm == 10.f);
+    for (const auto *cmd : {"SET neck_max_torque_nm 10.01", "SET neck_speed_deg_s 121", "SET neck_accel_deg_s2 1401",
                             "SET neck_down_speed_deg_s 30", "SET neck_down_accel_deg_s2 100",
                             "SET neck_vel_ff 0.5", "SET neck_hold_kp_nm_per_deg 1"}) {
         IO::handle_command(cmd,rs,reply,now);

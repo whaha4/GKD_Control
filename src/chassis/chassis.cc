@@ -56,10 +56,6 @@ namespace Chassis
             motor.enable();
             motor.set_zero();
         }
-        for (int i = 0; i < 4; ++i) {
-            wheels_pid[i] = Pid::PidPosition(
-                config.wheel_speed_pid_config, motors[i].data_.output_linear_velocity);
-        }
         return;
 #else
         power_manager.init(robot);
@@ -165,15 +161,70 @@ namespace Chassis
     }
 
 #ifdef CONFIG_BUBIN
+    std::array<fp32, 4> bubin_mix(const ChassisConfig &config, const Robot::Robot_set::Bubin_rc_snapshot &rc,
+                                 const Robot::Robot_set::Bubin_tune &tune, fp32 rel, fp32 &w_follow) {
+        using namespace Config::Bubin;
+        auto axis = [](int value) -> fp32 {
+            const fp32 mag = std::clamp((std::abs(value) - rc_deadband) / (660.0f - rc_deadband), 0.0f, 1.0f);
+            return std::copysign(mag, static_cast<fp32>(value));
+        };
+        const fp32 x0 = tune.chassis_max_wheel_mps * axis(rc.ch3);
+        const fp32 y0 = tune.chassis_max_wheel_mps * config.lateral_sign * axis(rc.ch2);
+        const fp32 c = std::cos(rel), s = std::sin(rel);
+        const fp32 x = c * x0 - s * y0;
+        const fp32 y = s * x0 + c * y0;
+
+        const fp32 omega = static_cast<fp32>(M_PIf / 180.0f) * yaw_ch0_sign *
+                           axis(rc.ch0) * config.turn_rate_deg_s;
+        const fp32 w_turn = std::clamp(omega / config.yaw_rate_per_mps, -turn_mps, turn_mps);
+        w_follow = 0.f;
+        if (std::abs(rel) * (180.f / M_PIf) >= tune.follow_deadband_deg) {
+            const fp32 wz = std::clamp(tune.follow_kp * rel, -config.follow_max_wz, config.follow_max_wz);
+            w_follow = wz * config.follow_wz_to_mps;
+        }
+        const fp32 w = std::clamp(w_turn + w_follow, -turn_mps, turn_mps);
+        return {-x + y + w, x + y + w, x - y + w, -x - y + w};
+    }
+
+    void bubin_wheel_targets(std::array<fp32, 4> request, fp32 limit, fp32 accel, fp32 dt,
+                             std::array<fp32, 4> &target) {
+        fp32 peak = limit;
+        for (fp32 v : request) {
+            peak = std::max(peak, std::abs(v));
+        }
+        if (peak > limit) {
+            const fp32 scale = limit / peak;
+            for (fp32 &v : request) {
+                v *= scale;
+            }
+        }
+
+        if (accel > 0.0f) {
+            const fp32 step = accel * dt;
+            fp32 max_delta = step;
+            for (int i = 0; i < 4; ++i) {
+                max_delta = std::max(max_delta, std::abs(request[i] - target[i]));
+            }
+            for (int i = 0; i < 4; ++i) {
+                target[i] += (request[i] - target[i]) * (step / max_delta);
+            }
+        } else {
+            target = request;
+        }
+    }
+
     void Chassis::bubin_task() {
         using namespace Config::Bubin;
         const fp32 dt = static_cast<fp32>(config.ControlTime) * 0.001f;
         int last_test = -1;
         BubinFollow follow;
         auto previous = std::chrono::steady_clock::now();
-        auto axis = [](int value) -> fp32 {
-            const fp32 mag = std::clamp((std::abs(value) - rc_deadband) / (660.0f - rc_deadband), 0.0f, 1.0f);
-            return std::copysign(mag, static_cast<fp32>(value));
+        // Use the locked feedback snapshot for the same PidPosition loop as the old chassis.
+        fp32 measured[4] = {};
+        const auto &pid = config.wheel_speed_pid_config;
+        Pid::PidPosition wheel[4] = {
+            Pid::PidPosition{pid, measured[0]}, Pid::PidPosition{pid, measured[1]},
+            Pid::PidPosition{pid, measured[2]}, Pid::PidPosition{pid, measured[3]}
         };
         while (true) {
             const auto tic = std::chrono::steady_clock::now();
@@ -181,7 +232,6 @@ namespace Chassis
             Robot::Robot_set::Bubin_tune tune{};
             bool wheels_ok = true;
             Hardware::DJIMotor::Message feedback[4];
-            fp32 measured[4], p_term[4] = {};
             for (int i = 0; i < 4; ++i) {
                 std::lock_guard lock(motors[i].feedback_mutex);
                 wheels_ok &= !motors[i].offline();
@@ -201,8 +251,6 @@ namespace Chassis
                 rc = robot_set->bubin_rc;
                 tune = robot_set->bubin_tune;
                 rel_rad = robot_set->gimbalT_1_yaw_reletive;
-                // 只有云台 yaw 世界闭环（模式 B）激活时才使用 follow-gimbal；
-                // 模式 A 下 yaw 编码器锁定相对 0，残余小角度不应让底盘持续自转。
                 yaw_world_follow = robot_set->bubin_yaw_world_control;
                 rotor_rad_s = robot_set->follow_rotor_rad_s;
                 target_deg_s = robot_set->yaw_target_rate_deg_s;
@@ -240,15 +288,15 @@ namespace Chassis
                 }
             }
             if (bench.wheel != last_test) {
-                for (int i = 0; i < 4; ++i)
-                    bubin_target[i] = bubin_integral[i] = 0;
+                bubin_target.fill(0.f);
+                for (auto &loop : wheel) loop.clean();
                 last_test = bench.wheel;
             }
             if (!active) {
                 for (int i = 0; i < 4; ++i) {
                     motors[i].give_current = 0;
                     bubin_target[i] = 0.0f;
-                    bubin_integral[i] = 0.0f;
+                    wheel[i].clean();
                 }
                 follow.reset();
                 {
@@ -267,96 +315,43 @@ namespace Chassis
                 continue;
             }
 
-            // 平移按云台相对角旋转（旧库 decomposition_speed 的分解方式，符号按实车标定）
-            const fp32 translation_limit = std::clamp(tune.chassis_max_wheel_mps, 0.01f, max_wheel_mps);
-            const fp32 x0 = yaw_test ? 0.f : translation_limit * axis(rc.ch3);
-            const fp32 y0 = yaw_test ? 0.f : translation_limit * config.lateral_sign * axis(rc.ch2);
-            const fp32 heading = UserLib::rad_format(rel_rad);
-            const fp32 c = std::cos(heading);
-            const fp32 s = std::sin(heading);
-            const fp32 x = c * x0 - s * y0;
-            const fp32 y = s * x0 + c * y0;
-
-            fp32 w_follow = 0.0f;
-            // 仅平移变换和旧整定使用单圈朝向。普通跟随保留 ID7 的圈数和方向。
-            const fp32 follow_error = yaw_test || bench.enabled || !yaw_world_follow ? heading : rel_rad;
-            if (!bench.enabled && yaw_world_follow) {
-                w_follow = follow.step(tune, follow_error, rotor_rad_s, target_deg_s,
-                                       follow_dt, config.follow_dir, yaw_test);
-            } else {
-                follow.reset();
-            }
-            const fp32 w = w_follow;
-
-            fp32 request[4] = {
-                -x + y + w,
-                x + y + w,
-                x - y + w,
-                -x - y + w,
-            };
+            const fp32 rel = UserLib::rad_format(rel_rad);
+            fp32 w_follow = 0.f;
+            std::array<fp32, 4> request{};
             if (bench.enabled) {
-                w_follow = 0;
-                for (int i = 0; i < 4; ++i)
-                    request[i] = i == bench.wheel ? bench.speed : 0.0f;
-            }
-            // 仅在跟随自转需要时放宽混控限幅，纯平移（含斜向）保持原速。
-            const fp32 max_wheel = std::max(translation_limit, std::abs(w_follow));
-            fp32 peak = max_wheel;
-            for (fp32 v : request) {
-                peak = std::max(peak, std::abs(v));
-            }
-            if (peak > max_wheel) {
-                const fp32 scale = max_wheel / peak;
-                for (fp32 &v : request) {
-                    v *= scale;
-                }
-            }
-
-            if (tune.chassis_accel_mps2 > 0.0f) {
-                const fp32 step = tune.chassis_accel_mps2 * dt;
-                fp32 max_delta = step;
-                for (int i = 0; i < 4; ++i) {
-                    max_delta = std::max(max_delta, std::abs(request[i] - bubin_target[i]));
-                }
-                for (int i = 0; i < 4; ++i) {
-                    bubin_target[i] += (request[i] - bubin_target[i]) * (step / max_delta);
-                }
+                request[bench.wheel] = bench.speed;
+            } else if (yaw_test) {
+                w_follow = follow.step(tune, rel, rotor_rad_s, target_deg_s,
+                                       follow_dt, config.follow_dir, true);
+                request.fill(w_follow);
             } else {
-                for (int i = 0; i < 4; ++i) {
-                    bubin_target[i] = request[i];
-                }
+                request = bubin_mix(config, rc, tune, rel, w_follow);
             }
+            bubin_wheel_targets(request, tune.chassis_max_wheel_mps, tune.chassis_accel_mps2, dt, bubin_target);
 
-            // 软件速度环 PID（参数可在线调）
             for (int i = 0; i < 4; ++i) {
+                auto &loop = wheel[i];
                 if (std::abs(bubin_target[i]) < 0.01f) {
-                    bubin_integral[i] = 0.0f;
-                    motors[i].give_current = 0;
-                    continue;
+                    loop.clean();
+                } else {
+                    loop.kp = tune.chassis_kp;
+                    loop.ki = tune.chassis_ki;
+                    loop.max_out = tune.chassis_max_out;
+                    loop.max_iout = tune.chassis_max_iout;
+                    loop.set(bubin_target[i]);
                 }
-                const fp32 error = bubin_target[i] - measured[i];
-                const fp32 p = tune.chassis_kp * error;
-                p_term[i] = p;
-                const fp32 raw = p + bubin_integral[i];
-                if (std::abs(raw) <= tune.chassis_max_out || raw * error <= 0.0f) {
-                    bubin_integral[i] = std::clamp(
-                        bubin_integral[i] + tune.chassis_ki * error * (dt / 0.002f),
-                        -tune.chassis_max_iout, tune.chassis_max_iout);
-                }
-                const fp32 out = std::clamp(p + bubin_integral[i],
-                                            -tune.chassis_max_out, tune.chassis_max_out);
-                motors[i].give_current = static_cast<int16_t>(out);
+                motors[i].give_current = static_cast<int16_t>(loop.out);
             }
             {
                 std::lock_guard lock(robot_set->bubin_mtx);
                 for (int i = 0; i < 4; ++i) {
                     robot_set->bubin_chassis_tgt[i] = bubin_target[i];
                     robot_set->bubin_chassis_meas[i] = measured[i];
-                    robot_set->wheel_p[i] = p_term[i];
-                    robot_set->wheel_i[i] = bubin_integral[i];
+                    robot_set->wheel_p[i] = wheel[i].Pout;
+                    robot_set->wheel_i[i] = wheel[i].Iout;
                     robot_set->bubin_chassis_cur[i] = motors[i].give_current;
                 }
-                robot_set->bubin_follow_rel_deg = follow_error * (180.0f / static_cast<fp32>(M_PIf));
+                robot_set->bubin_follow_rel_deg = rel * (180.0f / static_cast<fp32>(M_PIf));
                 robot_set->bubin_follow_w_mps = w_follow;
                 robot_set->follow_ff_mps = follow.ff_mps;
             }

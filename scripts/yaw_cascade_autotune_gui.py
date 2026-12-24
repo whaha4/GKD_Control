@@ -101,6 +101,8 @@ class CascadeAutoTune:
         self.report_path = None
         self.direct = bool(app.rows and app.rows[-1].get("yc_continuous"))
         keys = [key for key in REQUIRED if not self.direct or key != "yaw_accel_deg_s2"]
+        if "follow_deadband_deg" in app.wire.all_params:
+            keys.remove("follow_kd")
         missing = [key for key in keys if key not in app.wire.all_params]
         if missing:
             raise ValueError("车端缺少串级参数：" + ",".join(missing))
@@ -127,6 +129,10 @@ class CascadeAutoTune:
         self.index = 0
 
     def _set_follow_candidates(self):
+        if "follow_kd" not in self.original:
+            self.candidates = [{"follow_kp": v} for v in levels(self.original["follow_kp"], (1., .8, 1.2))]
+            self.index = 0
+            return
         kp, kd = self.original["follow_kp"], self.original["follow_kd"]
         self.candidates = [{"follow_kp": kp, "follow_kd": kd},
                            {"follow_kp": kp * .8, "follow_kd": kd},
