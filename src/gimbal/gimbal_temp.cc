@@ -1412,6 +1412,18 @@ namespace
         const float accel = std::clamp(tune.neck_accel_deg_s2, 0.f, neck_accel_deg_s2);
         const bool can_move = level_ok && neck_speed > 0.f && accel > 0.f;
         const float previous_plan = neck_plan_deg_s;
+        // 仅在连续上升和接近期间保留滤波历史。速度增大时少推，回落时补偿。
+        const bool rising = neck_state == NeckState::Free && neck_key_dir > 0;
+        if (!can_move || (!rising && !was_approaching) || (rising && last_neck_dir <= 0))
+            neck_rise_vel_lp = neck_vel_deg;
+        neck_rise_vel_lp += dt / (.015f + dt) * (neck_vel_deg - neck_rise_vel_lp);
+        // 在低加速度档和默认档之间插值。加速度越低，越早减速并加强速度变化补偿。
+        const float blend = std::clamp((accel - 450.f) / (neck_accel_deg_s2 - 450.f), 0.f, 1.f);
+        const float brake = std::min(accel * .4f, std::lerp(135.f, 500.f, blend));
+        const float correction = (2.f - blend) * (neck_rise_vel_lp - neck_vel_deg);
+        const auto lead_cap = [&] {
+            return std::max(0.f, neck_actual + BubinPitch::rise_lead_deg - neck_cmd_deg) / dt;
+        };
         float approach_plan = 0.f;
         if (neck_state == NeckState::Free) {
             const bool up = neck_key_dir > 0;
@@ -1428,25 +1440,32 @@ namespace
             last_neck_dir = neck_key_dir;
             if (closing >= -4.f) neck_reversing = false;
             level_paused = neck_key_dir && !level_ok;
-            const float room = up ? neck_slow_zone_deg - neck_cmd_deg : neck_cmd_deg - bottom;
             const float vmax = neck_actual < neck_min_deg ? std::min(neck_speed, neck_recovery_deg_s) : neck_speed;
             const float request_vel = can_move && !neck_reversing ? neck_key_dir * vmax : 0.f;
-            neck_vel_deg_s = BubinPitch::ramp_speed(neck_vel_deg_s, request_vel, room,
-                                                    up ? neck_approach_deg_s : 0.f, accel, dt);
+            if (request_vel > 0.f) {
+                const float goal = BubinPitch::rise_speed(neck_cmd_deg, neck_actual, neck_vel_deg,
+                    correction, neck_slow_zone_deg, neck_approach_deg_s, brake, vmax);
+                neck_vel_deg_s += std::clamp(goal - neck_vel_deg_s, -accel * dt, accel * dt);
+                neck_vel_deg_s = std::min(neck_vel_deg_s, lead_cap());
+            } else {
+                neck_vel_deg_s = BubinPitch::ramp_speed(neck_vel_deg_s, request_vel,
+                                                        neck_cmd_deg - bottom, 0.f, accel, dt);
+            }
             if (neck_vel_deg_s < 0.f && neck_actual <= neck_min_deg) neck_vel_deg_s = 0.f;
-            const float next = BubinPitch::travel(neck_cmd_deg, neck_vel_deg_s * dt,
-                                                   bottom, neck_slow_zone_deg);
-            if (next == neck_cmd_deg) neck_vel_deg_s = 0.f;
-            neck_target_deg = neck_cmd_deg = next;
-            if (up && can_move && !neck_reversing && neck_cmd_deg >= neck_slow_zone_deg - .05f &&
+            // 用候选位置判断切段，切入当拍只在 Approach 推进一次。
+            const float step = neck_vel_deg_s * dt;
+            if (up && can_move && !neck_reversing && neck_cmd_deg + step >= neck_slow_zone_deg - .05f &&
                 neck_actual >= neck_slow_zone_deg - 2.f && std::abs(neck_vel_deg) <= neck_approach_entry_deg_s) {
                 neck_state = NeckState::Approach;
                 neck_baseline_valid = false;
                 neck_key_dir = last_neck_dir = 0;
-                neck_vel_deg_s = 0.f;
                 neck_target_deg = neck_max_deg;
                 contact_since_s = -1.;
                 bubin_log("进入低速接近，目标顶位 %+.2f°", neck_max_deg);
+            } else {
+                const float next = BubinPitch::travel(neck_cmd_deg, step, bottom, neck_slow_zone_deg);
+                if (next == neck_cmd_deg) neck_vel_deg_s = 0.f;
+                neck_target_deg = neck_cmd_deg = next;
             }
         }
 
@@ -1505,8 +1524,18 @@ namespace
                 }
             } else {
                 contact_since_s = -1.0;
-                if (can_move && was_approaching && neck_cmd_deg < neck_approach_target_deg) {
-                    approach_plan = std::min(neck_speed, neck_approach_deg_s);
+                if (can_move && neck_cmd_deg < neck_approach_target_deg) {
+                    constexpr float taper_deg = 2.f;
+                    constexpr float tip = BubinPitch::approach_final_deg_s;
+                    const float remaining = neck_max_deg - std::max(neck_cmd_deg, neck_actual);
+                    const float goal = std::min(neck_speed, tip + (neck_approach_deg_s - tip) *
+                        std::clamp(remaining / taper_deg, 0.f, 1.f));
+                    // 入段当拍沿用 Free 已算出的速度，后续每拍只更新一次。
+                    const float planned = was_approaching ? previous_plan +
+                        std::clamp(goal + correction - previous_plan, -accel * dt, accel * dt)
+                        : neck_vel_deg_s;
+                    approach_plan = std::clamp(planned, 0.f,
+                        std::min({neck_speed, neck_approach_deg_s, lead_cap()}));
                     neck_cmd_deg = std::min(neck_approach_target_deg, neck_cmd_deg + approach_plan * dt);
                 }
             }
@@ -1548,7 +1577,8 @@ namespace
             neck_integral = 0.f;
         }
         const bool approaching = neck_state == NeckState::Approach;
-        neck_plan_deg_s = approaching ? approach_plan : neck_vel_deg_s;
+        if (was_approaching || approaching) neck_vel_deg_s = approach_plan;
+        neck_plan_deg_s = neck_vel_deg_s;
         neck_plan_accel = (neck_plan_deg_s - previous_plan) / dt;
         // DM4340 的 MIT 位置和速度目标恒为 0，驱动器 Kd 只提供阻尼。
         BubinPitch::MitCommand neck_out;

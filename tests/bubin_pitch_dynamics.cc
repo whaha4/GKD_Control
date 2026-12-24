@@ -401,10 +401,14 @@ struct Rig {
     bool neck_cycle() {
         auto hold = [&] {return g.neck_state == State::Hold && g.mode == 'B';};
         double lowest = 0., max_pitch = 0., peak_impact = 0.;
+        double min_entry_speed = 1e3;
         auto move = [&](int sw, const char* name, auto done) {
             phase = name;
             impact_v = -1;
             for (int i=0; i<1200 && g.armed; ++i) {
+                // 覆盖接近段入口前后，排除真正触顶后的静止确认。
+                if (sw == S2_MIDDLE && n > -77. && n < -70.8)
+                    min_entry_speed = std::min(min_entry_speed, nv/rad);
                 tick(sw);
                 lowest = std::min(lowest,n);
                 max_pitch = std::max({max_pitch,std::abs(tick_lo),std::abs(tick_hi)});
@@ -421,9 +425,10 @@ struct Rig {
             }) && move(S2_MIDDLE,"back",hold) &&
             move(S2_DOWN,"partial",[&]{return n < -102.;}) &&
             move(S2_MIDDLE,"reverse_up",hold);
-        std::printf("%s neck cycle complete=%d low=%.4f pitch=%.3f impact=%.3f\n",
-                    L.name, int(complete), lowest, max_pitch, peak_impact);
-        return complete && lowest >= low - .001 && max_pitch <= 3. && peak_impact <= 13.;
+        std::printf("%s neck cycle complete=%d low=%.4f pitch=%.3f impact=%.3f min_entry_speed=%.3f\n",
+                    L.name, int(complete), lowest, max_pitch, peak_impact, min_entry_speed);
+        return complete && lowest >= low - .001 && max_pitch <= 3. && peak_impact <= 13. &&
+               min_entry_speed >= 3. && min_entry_speed < 1e3;
     }
     // 测试超过 GUI 范围的输入是否仍被限制到共用规划参数。
     bool high_request() {

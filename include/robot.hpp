@@ -117,8 +117,8 @@ namespace Robot
             float chassis_ki = 10.0f;
             float chassis_max_out = 14000.0f;
             float chassis_max_iout = 2000.0f;
-            float chassis_accel_mps2 = 6.0f;
-            float chassis_max_wheel_mps = 4.0f;
+            float chassis_accel_mps2 = 2.5f;
+            float chassis_max_wheel_mps = 0.70f;
             // Normal driving uses proportional follow. PD is for the sweep only.
             float follow_kp = 0.8f;
             float follow_ki = 0.f;

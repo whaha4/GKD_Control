@@ -40,9 +40,11 @@ namespace Config
         // ---- 底盘 ----
         inline constexpr float chassis_rpm_to_mps =
             6.28318530718f * 0.075f / (60.0f * 19.0f);
-        inline constexpr float max_wheel_mps = 4.0f;  // 混控后单轮线速度上限 (m/s)
+        // SET parses doubles. Keep the decimal endpoint before converting to the wheel loop's float.
+        inline constexpr double wheel_limit_mps = 0.70;
+        inline constexpr float max_wheel_mps = static_cast<float>(wheel_limit_mps);
         inline constexpr float turn_mps = 0.50f;
-        inline constexpr float accel_mps2 = 6.0f;
+        inline constexpr float accel_mps2 = 2.5f;
         inline constexpr float chassis_kp = 15000.0f;
         inline constexpr float chassis_ki = 10.0f;
         inline constexpr float chassis_current_limit = 14000.0f;
@@ -67,7 +69,7 @@ namespace Config
         inline constexpr float neck_min_deg = -134.0f;
         inline constexpr float neck_max_deg = -68.71f;
         inline constexpr float pitch_level_tol_deg = 3.0f;
-        inline constexpr float pitch_settle_s = 0.20f;  // 持续回平后才卸预紧
+        inline constexpr float pitch_settle_s = 0.015f;  // 连续 15 ms 回平后才卸预紧
         inline constexpr float neck_ki = 80.0f;
         inline constexpr float neck_speed_deg_s = 120.0f;
         inline constexpr float neck_accel_deg_s2 = 1400.0f;

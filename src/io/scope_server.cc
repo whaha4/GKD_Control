@@ -32,7 +32,7 @@ namespace IO
             const char *name;
             size_t offset;
             float min_v;
-            float max_v;
+            double max_v;
         };
 
         constexpr float kYawMaxNm = Hardware::DMProtocol::kDM4310.tmax;
@@ -45,7 +45,7 @@ namespace IO
             {"chassis_max_out", offsetof(Robot::Robot_set::Bubin_tune, chassis_max_out), 0.0f, 16384.0f},
             {"chassis_max_iout", offsetof(Robot::Robot_set::Bubin_tune, chassis_max_iout), 0.0f, 16384.0f},
             {"chassis_accel_mps2", offsetof(Robot::Robot_set::Bubin_tune, chassis_accel_mps2), 0.0f, 50.0f},
-            {"chassis_max_wheel_mps", offsetof(Robot::Robot_set::Bubin_tune, chassis_max_wheel_mps), 0.05f, Config::Bubin::max_wheel_mps},
+            {"chassis_max_wheel_mps", offsetof(Robot::Robot_set::Bubin_tune, chassis_max_wheel_mps), 0.05f, Config::Bubin::wheel_limit_mps},
             {"follow_deadband_deg", offsetof(Robot::Robot_set::Bubin_tune, follow_deadband_deg), 0.f, 180.f},
             {"follow_kp", offsetof(Robot::Robot_set::Bubin_tune, follow_kp), 0.0f, 100.f},
             {"follow_ki", offsetof(Robot::Robot_set::Bubin_tune, follow_ki), 0.0f, 100.f},

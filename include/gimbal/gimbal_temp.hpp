@@ -111,6 +111,7 @@ namespace Gimbal
         int last_neck_dir = 0;
         bool neck_reversing = false;
         float neck_vel_deg_s = 0.f;
+        float neck_rise_vel_lp = 0.f;
         int neck_key_dir = 0;
         float neck_integral = 0.f;
         float neck_baseline_torque = 0.f;

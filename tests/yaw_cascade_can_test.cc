@@ -24,8 +24,8 @@ static void chassis_test() {
     auto &t = rs.bubin_tune;
     auto &rc = rs.bubin_rc;
     const float dt = cfg.ControlTime * .001f;
-    assert(t.chassis_max_wheel_mps == max_wheel_mps && max_wheel_mps == 4.f);
-    assert(t.chassis_accel_mps2 == accel_mps2 && accel_mps2 == 6.f);
+    assert(t.chassis_max_wheel_mps == max_wheel_mps && max_wheel_mps == .70f);
+    assert(t.chassis_accel_mps2 == accel_mps2 && accel_mps2 == 2.5f);
     assert(t.follow_deadband_deg == cfg.follow_deadband_deg && t.follow_kp == .8f);
     float follow = 0;
     auto mix = [&](float deg) {
@@ -38,10 +38,10 @@ static void chassis_test() {
     for (int raw : {-660, -330, -35, -1, 0, 1, 20, 35, 330, 660}) {
         const float fraction = raw / 660.f;
         rc.ch3 = raw;
-        assert(std::abs(mix(0)[1] - 4.f * fraction) < 1e-6f);
+        assert(std::abs(mix(0)[1] - max_wheel_mps * fraction) < 1e-6f);
         rc.ch3 = 0;
         rc.ch2 = raw;
-        assert(std::abs(mix(0)[1] + 4.f * fraction) < 1e-6f);
+        assert(std::abs(mix(0)[1] + max_wheel_mps * fraction) < 1e-6f);
         rc.ch2 = 0;
         rc.ch0 = raw;
         assert(std::abs(mix(0)[1] + fraction * M_PIf * 2 / 3 / 7.2f) < 1e-6f);
@@ -49,13 +49,13 @@ static void chassis_test() {
     }
     rc.ch3 = 660;
     tick(0);
-    assert(std::abs(target[1] - .012f) < 1e-6f);
-    for (int i = 1; i < 334; ++i) tick(0);
-    assert((target == std::array<float,4>{-4,4,4,-4}));
+    assert(std::abs(target[1] - .005f) < 1e-6f);
+    for (int i = 1; i < 141; ++i) tick(0);
+    assert((target == std::array<float,4>{-.70f,.70f,.70f,-.70f}));
     rc.ch2 = 660;
     t.chassis_accel_mps2 = 0;
     tick(0);
-    assert((target == std::array<float,4>{-4,0,4,0}));
+    assert((target == std::array<float,4>{-.70f,0,.70f,0}));
     rc.ch2 = rc.ch3 = 0;
     rc.ch0 = 660;
     for (float v : mix(0)) assert(std::abs(v + M_PIf * 2 / 3 / 7.2f) < 1e-6f);
@@ -73,8 +73,8 @@ static void chassis_test() {
         IO::handle_command(cmd, rs, reply, std::chrono::steady_clock::now());
         return reply.starts_with("OK SET");
     };
-    assert(set("SET chassis_max_wheel_mps 4") && !set("SET chassis_max_wheel_mps 4.01"));
-    assert(set("SET chassis_max_wheel_mps 2") && set("SET follow_deadband_deg 2"));
+    assert(set("SET chassis_max_wheel_mps 0.70") && !set("SET chassis_max_wheel_mps 0.71"));
+    assert(set("SET chassis_max_wheel_mps 0.5") && set("SET follow_deadband_deg 2"));
     assert(set("SET follow_kp 0.6"));
     mix(1);
     assert(follow == 0);
@@ -82,11 +82,11 @@ static void chassis_test() {
     assert(std::abs(follow - .6f * M_PIf / 6.f) < 1e-5f);
     rc.ch3 = 660;
     tick(0);
-    assert(target[1] == 2.f);
-    assert(set("SET chassis_accel_mps2 6"));
+    assert(target[1] == .5f);
+    assert(set("SET chassis_accel_mps2 2.5"));
     rc.ch3 = 0;
     tick(0);
-    assert(std::abs(target[1] - 1.988f) < 1e-6f);
+    assert(std::abs(target[1] - .495f) < 1e-6f);
 }
 
 static void schedule_test() {

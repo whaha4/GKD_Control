@@ -7,6 +7,21 @@
 namespace Gimbal::BubinPitch {
 inline constexpr float neck_torque_ceiling_nm = 10.f;  // DM4340 软件指令上限
 inline constexpr float bottom_margin_deg = 0.80f; // 给惯性和静差预留的行程
+// 上升规划使用输出轴角度和速度。前视量和制动余量来自离线模型。
+inline constexpr float rise_lead_deg = 5.f;
+inline constexpr float approach_final_deg_s = 10.f;
+inline float rise_speed(float cmd, float actual, float measured, float correction,
+                        float zone, float entry, float brake, float vmax) {
+    constexpr float preview_s = .015f, margin_deg = .5f, brake_delay_s = .050f;
+    const float projected = actual + preview_s * std::max(0.f, measured);
+    const float room = std::max(0.f, zone - margin_deg - std::max(cmd, projected));
+    // 预留制动响应时间，解 (v² - entry²)/(2a) + (v - entry) * delay = room。
+    const float offset = brake * brake_delay_s;
+    const float v0 = entry + offset;
+    const float cap = std::sqrt(v0 * v0 + 2.f * brake * room) - offset;
+    // 最后 6° 逐渐撤掉速度变化修正，平滑接到低速段。
+    return std::clamp(cap + correction * std::clamp(room / 6.f, 0.f, 1.f), 0.f, vmax);
+}
 
 // 自由升降数据的初始拟合。角度为颈部输出轴 rad，限制到采样范围内。
 inline float neck_gravity(float angle) {
@@ -54,7 +69,7 @@ inline float travel(float cmd, float step, float lo, float hi) {
     return std::clamp(cmd + step, std::min(cmd, lo), std::max(cmd, hi));
 }
 
-// 两向共用线性斜坡，仅按剩余距离限制目标速度。单位 °、°/s、°/s²。
+// 下行使用线性斜坡，仅按剩余距离限制目标速度。单位 °、°/s、°/s²。
 inline float ramp_speed(float speed, float request, float remaining, float end_speed,
                         float accel, float dt) {
     if (accel <= 0.f || request == 0.f) return 0.f;

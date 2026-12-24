@@ -99,7 +99,7 @@ int main(int argc, char** argv) {
         static_assert(head_motor_kd == 1.5f && head_jog_speed_deg_s == 230.f);
         static_assert(neck_speed_deg_s == 120.f && neck_accel_deg_s2 == 1400.f);
         static_assert(neck_approach_deg_s == 14.f && neck_slow_zone_deg == neck_max_deg - 5.5f);
-        static_assert(contact_confirm_s == .20f && pitch_settle_s == .20f && release_time_s == .30f);
+        static_assert(contact_confirm_s == .20f && pitch_settle_s == .015f && release_time_s == .30f);
         const Robot::Robot_set::Bubin_tune defaults{};
         static_assert(neck_max_torque_nm == 10.f);
         assert(defaults.neck_max_torque_nm == neck_max_torque_nm);
@@ -177,7 +177,11 @@ int main(int argc, char** argv) {
                 assert(r.g.armed && !r.g.neck_mit_vel_rad_s);
                 assert(std::abs(r.g.neck_tff_log) <= neck_max_torque_nm);
                 peak = std::max(peak,dir*r.g.neck_plan_deg_s);
-                if (r.g.neck_state == Neck::Approach) break;
+                if (r.g.neck_state == Neck::Approach) {
+                    assert(r.g.neck_plan_deg_s > 0.f && r.g.neck_plan_deg_s <= neck_approach_deg_s);
+                    assert(std::abs(r.g.neck_cmd_deg - r.neck - interval*r.g.neck_plan_deg_s) < .0001f);
+                    break;
+                }
             }
             assert(std::abs(peak - neck_speed_deg_s) < .01f);
             if (dir>0) assert(r.g.neck_state == Neck::Approach);
@@ -296,13 +300,24 @@ int main(int argc, char** argv) {
         assert(std::abs(g.head_tau_est_nm - (g.head_tff_log + head_motor_kd*g.head_mit_vel_rad_s)) < .001f);
         for (int i = 0; i < 130; ++i) r.step(S2_DOWN, 8);
         assert(g.neck_state == Neck::Hold && g.mode == 'A' && g.preload_nm > 0);
-        for (int i = 0; i < 30; ++i) r.step(S2_DOWN, 0);
-        r.step(S2_DOWN, 0, 0, 12);
-        for (int i = 0; i < 30; ++i) r.step(S2_DOWN, 0);
+        // 3 帧覆盖 10 ms。速度、角度、过期反馈各自打断计时。
+        for (int fault : {0, 1, 2}) {
+            for (int i = 0; i < 3; ++i) r.step(S2_DOWN, 0);
+            assert(g.neck_state == Neck::Hold);
+            g.sample.age_s = fault == 2 ? .016f : 0.f;
+            r.step(S2_DOWN, fault == 1 ? 4.f : 0.f, 0, fault == 0 ? 12.f : 0.f);
+            g.sample.age_s = 0.f;
+            assert(g.neck_state == Neck::Hold && g.level_dwell.start < 0.);
+        }
+        for (int i = 0; i < 3; ++i) r.step(S2_DOWN, 0);
         assert(g.neck_state == Neck::Hold);
+        r.step(S2_DOWN, 0);
+        assert(g.neck_state == Neck::Release);
         r.step(S2_MIDDLE, 0);
         assert(g.mode == 'B' && g.neck_state == Neck::Hold);
-        for (int i = 0; i < 55; ++i) r.step(S2_DOWN, 0);
+        for (int i = 0; i < 3; ++i) r.step(S2_DOWN, 0);
+        assert(g.neck_state == Neck::Hold);
+        r.step(S2_DOWN, 0);
         assert(g.neck_state == Neck::Release);
         r.step(S2_DOWN, 4);
         assert(g.neck_state == Neck::Hold);
@@ -323,7 +338,7 @@ int main(int argc, char** argv) {
         Rig r(-67.3f);
         r.contact();
         // Individually both angles fall within the level tolerance, but they disagree.
-        for (int i = 0; i < 80; ++i) r.step(S2_DOWN, -2, 0, 0, 4);
+        for (int i = 0; i < 50; ++i) r.step(S2_DOWN, -2, 0, 0, 4);
         assert(r.g.neck_state == Neck::Release);
         for (int i = 0; i < 110; ++i) r.step(S2_DOWN, 0, 0, 12);
         assert(r.g.neck_state == Neck::Hold);
@@ -335,6 +350,7 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 850 && r.g.armed; ++i) r.step(S2_MIDDLE, 0);
         assert(r.g.armed && r.g.mode == 'A' && r.g.neck_state != Neck::Hold);
         assert(r.g.neck_cmd_deg <= neck_approach_target_deg && std::abs(r.g.neck_tff_log) <= neck_max_torque_nm);
+        assert(r.g.neck_cmd_deg <= stuck + rise_lead_deg + .001f);
         if (stuck == -95.f) assert(r.g.neck_tff_log == neck_max_torque_nm);
         std::printf("Fixed feedback %.1f deg at %.2f s, command %.3f Nm\n",stuck,r.g.now_s,r.g.neck_tff_log);
     }
@@ -431,7 +447,8 @@ int main(int argc, char** argv) {
         assert(g.neck_state == Neck::Free && !g.neck_mit_vel_rad_s);
         r.step(S2_MIDDLE,0);
         assert(g.neck_state == Neck::Approach && !g.neck_mit_vel_rad_s);
-        assert(g.neck_cmd_deg == neck_slow_zone_deg); // No extra position step on entry.
+        assert(g.neck_cmd_deg > neck_slow_zone_deg &&
+               g.neck_cmd_deg <= neck_slow_zone_deg + neck_approach_deg_s * dt);
         r.neck_speed = 11.f;
         r.torque = 2.36f;
         r.step(S2_MIDDLE,0);
@@ -441,7 +458,7 @@ int main(int argc, char** argv) {
         assert(g.neck_state == Neck::Free && !g.neck_baseline_valid && !g.neck_mit_vel_rad_s);
     }
     {
-        // 进入接近后只用单档 14°/s，暂停、取消和头部联动都不产生颈部 MIT 速度。
+        // 接近段从暂停恢复，末端降速。头部继续跟随实测颈速。
         Rig r(neck_slow_zone_deg);
         auto& g = r.g;
         r.step(S2_MIDDLE,0);
@@ -453,12 +470,15 @@ int main(int argc, char** argv) {
         r.step(S2_MIDDLE,0);
         assert(!g.neck_plan_deg_s && g.neck_cmd_deg == pos);
         g.robot_set->bubin_tune.neck_speed_deg_s = neck_speed_deg_s;
-        r.neck_speed = neck_approach_deg_s;
-        for (int i=0; i<150 && g.neck_cmd_deg < neck_approach_target_deg; ++i) {
+        for (int i=0; i<220 && g.neck_cmd_deg < neck_approach_target_deg; ++i) {
             r.neck = g.neck_cmd_deg;
+            r.neck_speed = g.neck_plan_deg_s;
             r.step(S2_MIDDLE,0);
-            assert(g.neck_state == Neck::Approach && g.neck_plan_deg_s == neck_approach_deg_s);
-            assert(std::abs(g.head_mit_vel_rad_s - neck_approach_deg_s*rad) < .001f && !g.neck_mit_vel_rad_s);
+            assert(g.neck_state == Neck::Approach && g.neck_plan_deg_s > 0.f &&
+                   g.neck_plan_deg_s <= neck_approach_deg_s);
+            assert(std::abs(g.head_mit_vel_rad_s - r.neck_speed*rad) < .001f && !g.neck_mit_vel_rad_s);
+            if (r.neck > neck_max_deg + 1.f)
+                assert(std::abs(g.neck_plan_deg_s - approach_final_deg_s) < .1f);
         }
         assert(r.neck > neck_max_deg && g.neck_cmd_deg == neck_approach_target_deg);
         r.step(S2_MIDDLE,0);
