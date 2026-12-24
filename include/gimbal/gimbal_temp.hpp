@@ -132,7 +132,7 @@ namespace Gimbal
         float yaw_cmd_deg = 0.f;
         BubinYaw::Controller yaw_loop;
         BubinYaw::Rearm rearm;
-        double yaw_home_start_s = -1, yaw_settled_s = -1;
+        double yaw_settled_s = -1;
         float yaw_freeze_deg = 0.f;
 
         void bubin_tick(float dt, float yaw_dt);

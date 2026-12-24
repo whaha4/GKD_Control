@@ -838,7 +838,6 @@ int main(int argc, char** argv) {
         auto& g = r.g;
         g.homing = true;
         g.homing_step = G::HomingStep::YawZero;
-        g.yaw_home_start_s = 0;
         auto tick = [&](double t, float rel, float v, float target = 0.f) {
             feedback(g.yaw_motor, yaw_zero_deg + sign * rel);
             g.yaw_motor.data_.velocity = sign * v * rad;
@@ -864,8 +863,15 @@ int main(int argc, char** argv) {
         g.homing_step = G::HomingStep::YawZero;
         g.yaw_settled_s = -1;
         tick(3.01, 1.03f, 0);
-        assert(!g.armed && g.rearm.blocked);
-        assert(g.robot_set->last_lock_reason.find("1.030") != std::string::npos);
+        tick(60.0, 1.03f, 0);
+        assert(g.armed && g.homing && !g.rearm.blocked && g.yaw_settled_s < 0);
+        tick(60.01, .53f, 0, .2f);
+        assert(g.yaw_settled_s < 0);
+        tick(60.02, .53f, 0, .19f);
+        tick(60.11, .53f, 0);
+        assert(g.homing);
+        tick(60.125, .53f, 0);
+        assert(g.armed && !g.homing && !g.rearm.blocked);
     }
     std::puts("Bubin pitch offline checks passed");
 }

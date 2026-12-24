@@ -48,7 +48,7 @@ int main() {
     assert(c.command("YGO ABS -179 1",t,1)=="OK YGO\n");
     assert(c.phase==C::turning && c.goal==-179 && !c.ready);
     step();
-    assert(c.error==2 && c.rate==10 && c.torque>0);
+    assert(c.error==2 && c.rate==1.75f && c.torque>0);
     x.gyro_rad_s = 20*rad;
     step();
     assert(c.rate_error < 0 && c.torque < 0);
@@ -90,7 +90,7 @@ int main() {
         x.stick=sign;
         for (int i=1;i<=5;++i) {
             step();
-            assert(c.error==sign*10*i && c.rate==sign*50*i);
+            assert(c.error==sign*10*i && c.rate==sign*1.75f*i);
         }
         for (int i=0;i<150;++i) {
             x.angle=wrap(x.angle+c.rate*x.dt);
@@ -156,8 +156,11 @@ int main() {
     p.yaw_angle_ki = 2;
     assert(c.request(C::Kind::relative, 10));
     step();
+    assert(c.rate==1.75f && !c.angle_integral);
+    for (int i = 1; i < 28; ++i) step();
+    assert(c.rate==49 && !c.angle_integral);
     const float first_rate = c.rate;
-    for (int i = 0; i < 20; ++i) step();
+    for (int i = 0; i < 21; ++i) step();
     assert(c.error == 10 && c.angle_integral > 2 && c.rate > first_rate);
     x.angle=wrap(c.goal-3);
     for (int i = 0; i < 50; ++i) step();

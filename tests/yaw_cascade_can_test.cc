@@ -141,12 +141,13 @@ static void follow_position() {
     std::string reply;
     IO::handle_command("YGO ABS -179 0",rs,reply,steady_clock::now());
     assert(reply == "OK YGO\n" && m.phase == Trial::turning);
-    tick(S2_MIDDLE, yaw_zero_deg, 2 * yaw_angle_kp + 2 * yaw_angle_ki * .001f);
+    tick(S2_MIDDLE, yaw_zero_deg, 5.f);
+    assert(m.angle_integral == 0);
     assert(m.torque>0);
     assert(rs.yaw_error_deg == 2 && rs.bubin_yaw_world_target_deg == -179);
     // Chassis motion changes the encoder while the IMU still reports 0.5° error.
     g.yaw_world_deg = -179.5f;
-    tick(S2_MIDDLE, yaw_zero_deg - .3f, .5f * yaw_angle_kp + 2.5f * yaw_angle_ki * .001f);
+    tick(S2_MIDDLE, yaw_zero_deg - .3f, .5f * yaw_angle_kp + .5f * yaw_angle_ki * .001f);
     tick(S2_UP, yaw_zero_deg - .3f, 0);
     assert(m.phase == Trial::cancelled && rs.yaw_error_deg == 0);
     // Five independent 1 ms updates, each with a new torque command.
@@ -157,6 +158,7 @@ static void follow_position() {
     for (int i=1;i<=5;++i) {
         g.bubin_yaw_tick(.001f, rc);
         assert(m.phase == Trial::manual && std::abs(m.error + .42f*i) < .001f);
+        assert(std::abs(m.rate + 5.f*i) < .001f);
         const auto count = frames.size();
         g.yaw_motor.send_frame(mock,steady_clock::now());
         assert(frames.size() > count);
@@ -170,6 +172,7 @@ static void follow_position() {
     g.bubin_yaw_tick(.001f,rc);
     g.bubin_demo_tick(.005f);
     assert(g.armed && !rs.rearm_blocked && m.phase==Trial::holding);
+    assert(std::abs(m.rate + 20.f) < .001f);
     assert(std::abs(Gimbal::BubinYaw::wrap(m.goal-start)+2.1f)<.001f);
     g.bubin_write_csv();
     g.mode='A';

@@ -47,7 +47,8 @@ step = dict(zip(fields, rows[2]))
 assert float(step['yc_goal_deg']) == -179 and float(step['yaw_error_deg']) == 2
 assert float(step['yc_active']) == 1 and float(step['yaw_tff_nm']) > 0
 assert float(step['yaw_tau_limit']) == 10 and float(step['yaw_max_torque_nm']) == 10
-assert abs(float(step['yc_rate_error_deg_s']) - 9.0004) < .001
+assert abs(float(step['yc_rate_error_deg_s']) - 5) < .001
+assert abs(float(step['yaw_target_rate_deg_s']) - 5) < .001
 assert float(step['yc_simple']) == 1 and float(step['yaw_accel_deg_s2']) == 5000
 assert float(step['yaw_rel_trip_deg_s']) == float(step['yaw_rel_base_deg_s']) == 0
 assert float(step['yaw_over_ms']) == 0

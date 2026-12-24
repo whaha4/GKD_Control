@@ -1083,7 +1083,6 @@ namespace
             } else if (neck_state == NeckState::Hold) {
                 neck_key_dir = 0;
                 homing_step = HomingStep::YawZero;
-                yaw_home_start_s = now_s;
                 yaw_settled_s = -1;
                 bubin_log("归位①完成：颈部到顶并预紧保持，开始旋转 yaw 到零点");
             } else {
@@ -1099,16 +1098,6 @@ namespace
             const bool angle_ok = std::abs(rel) < yaw_home_tolerance_deg;
             const bool target_ok = std::abs(yaw_target_deg) < 0.2f;
             const bool speed_ok = std::abs(velocity) <= 5.0f;
-            if (now_s - yaw_home_start_s > std::abs(yaw_freeze_deg) / yaw_home_speed_deg_s + 3.0) {
-                char reason[320];
-                std::snprintf(reason, sizeof(reason),
-                              "ID7 yaw 归零超时，相对角 %+.3f°%s，目标 %+.3f°%s，速度 %+.3f°/s%s%s",
-                              rel, angle_ok ? "" : "超差", yaw_target_deg, target_ok ? "" : "超差",
-                              velocity, speed_ok ? "" : "超限",
-                              angle_ok && target_ok && speed_ok ? "，未连续稳定 100 ms" : "");
-                bubin_lock(reason, velocity);
-                return;
-            }
             if (!angle_ok || !target_ok || !speed_ok) {
                 yaw_settled_s = -1;
             } else if (yaw_settled_s < 0) {

@@ -27,20 +27,28 @@ int main() {
         x.up = false;
         x.middle = true;
         x.stick = sign;
-        for (int i = 1; i <= 17; ++i) {
+        for (int i = 1; i <= 30; ++i) {
             tick();
             assert(std::abs(c.error-sign*.42f*i)<.001f);
-            assert(std::abs(c.rate-(p.yaw_angle_kp*c.error+c.angle_integral+sign*84))<.001f);
+            if (i <= 27) {
+                assert(std::abs(c.rate-sign*5*i)<.001f);
+                assert(!c.angle_integral);
+            } else {
+                assert(std::abs(c.rate-(p.yaw_angle_kp*c.error+c.angle_integral+sign*84))<.001f);
+            }
         }
         const float before=c.goal;
+        const float before_rate=c.rate;
         x.stick = -sign;
         tick();
         assert(std::abs(wrap(c.goal-before)+sign*.42f)<.001f && c.angle_integral*sign>0);
+        assert(std::abs(c.rate-before_rate+sign*5)<.001f);
         const float target_on_release=c.goal;
         x.stick = 0;
         x.gyro_rad_s = sign * 340 * rad;
         tick();
         assert(c.goal==target_on_release && c.phase==Cascade::holding && c.torque*sign<0);
+        assert(std::abs(c.rate-before_rate+sign*10)<.001f);
         assert(c.rate_d_nm*sign<0 && c.angle_integral*sign>0);
         x.angle=wrap(target_on_release+sign*2);
         x.gyro_rad_s=0;
@@ -74,11 +82,13 @@ int main() {
         assert(c.goal == x.angle && c.osc_ff == 0 && !c.rate);
         // Check the commanded sine and the actual torque equation. No plant model.
         for (int i = 1; i <= 1000; ++i) {
+            const float prev = c.rate;
             tick();
             const double phase = 2 * std::numbers::pi * i / 500;
             assert(std::abs(wrap(c.goal - x.angle) - 30 * std::sin(phase)) < .001);
             assert(std::abs(c.osc_ff - 120 * std::numbers::pi * std::cos(phase)) < .001);
-            assert(std::abs(c.rate-std::clamp(c.osc_ff+c.error*p.yaw_angle_kp+c.angle_d,-420.f,420.f))<.001f);
+            const float desired = std::clamp(c.osc_ff+c.error*p.yaw_angle_kp+c.angle_d,-420.f,420.f);
+            assert(std::abs(c.rate-std::clamp(desired,prev-5,prev+5))<.001f);
             assert(std::abs(c.torque - std::clamp(p.yaw_rate_kp*c.rate_error*rad, -10.f, 10.f)) < .001f);
         }
         c.disconnect();
