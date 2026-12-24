@@ -29,9 +29,6 @@ namespace Chassis
         fp32 follow_kd = 10.0f;
         fp32 follow_max_out = 6.0f;
         fp32 follow_max_iout = 0.2f;
-        // Legacy infantry follow residual parameters.
-        fp32 follow_max_wz = 1.5f;
-        fp32 follow_wz_to_mps = 0.5f / 1.5f;
         fp32 follow_deadband_deg = 0.5f;
         bool bubin_mode = false;
     };

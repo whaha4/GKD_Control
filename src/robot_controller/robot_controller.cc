@@ -49,8 +49,9 @@ namespace Robot
         t.chassis_ki = BubinCfg::chassis_ki;
         t.chassis_max_out = BubinCfg::chassis_current_limit;
         t.chassis_max_iout = BubinCfg::chassis_integral_limit;
-        t.chassis_accel_mps2 = BubinCfg::accel_mps2;
-        t.chassis_max_wheel_mps = BubinCfg::max_wheel_mps;
+        const bool bench_mode = robot_set->wheel_bench.enabled || robot_set->yaw_sweep.enabled;
+        t.chassis_accel_mps2 = bench_mode ? BubinCfg::bench_accel_mps2 : BubinCfg::accel_mps2;
+        t.chassis_max_wheel_mps = bench_mode ? BubinCfg::bench_wheel_mps : BubinCfg::max_wheel_mps;
         // Preserve the baseline used by the independent legacy sweep.
         const bool sweep = robot_set->yaw_sweep.enabled;
         t.follow_deadband_deg = BubinCfg::follow_deadband_deg;

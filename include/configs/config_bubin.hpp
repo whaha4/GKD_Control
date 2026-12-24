@@ -39,10 +39,12 @@ namespace Config
         inline constexpr float chassis_rpm_to_mps =
             6.28318530718f * 0.075f / (60.0f * 19.0f);
         // SET parses doubles. Keep the decimal endpoint before converting to the wheel loop's float.
-        inline constexpr double wheel_limit_mps = 0.70;
+        inline constexpr double wheel_limit_mps = 1.20;
+        inline constexpr float bench_wheel_mps = 0.70f;
+        inline constexpr float bench_accel_mps2 = 2.5f;
         inline constexpr float max_wheel_mps = static_cast<float>(wheel_limit_mps);
-        inline constexpr float turn_mps = 0.50f;
-        inline constexpr float accel_mps2 = 2.5f;
+        inline constexpr float turn_mps = 0.70f;
+        inline constexpr float accel_mps2 = 4.0f;
         inline constexpr float chassis_kp = 15000.0f;
         inline constexpr float chassis_ki = 10.0f;
         inline constexpr float chassis_current_limit = 14000.0f;
@@ -50,16 +52,14 @@ namespace Config
         inline constexpr float chassis_lateral_sign = -1.0f;
         inline constexpr float yaw_rate_per_mps = 7.2f;
         inline constexpr float yaw_ch0_sign = -1.0f;
-        inline constexpr float yaw_rc_speed_deg_s = 120.0f;
-        // 普通驾驶用单圈相对角比例跟随，独立整定使用自己的 PD 参数。
-        inline constexpr float follow_kp = 0.8f;
+        inline constexpr float yaw_rc_speed_deg_s = 180.0f;
+        // B 模式用多圈相对角 PD 跟随，Kd 按 2 ms 标称周期换算。
+        inline constexpr float follow_kp = 1.2f;
         inline constexpr float follow_ki = 0.f;
-        inline constexpr float follow_kd = 0.f;
+        inline constexpr float follow_kd = 25.f;
         inline constexpr float follow_rate_ff = 0.f;
         inline constexpr float follow_max_out = 6.0f;
         inline constexpr float follow_max_iout = 0.f;
-        inline constexpr float follow_max_wz = 1.5f;
-        inline constexpr float follow_wz_to_mps = turn_mps / follow_max_wz;
         inline constexpr float follow_deadband_deg = 0.5f;
         inline constexpr uint32_t chassis_feedback_timeout_ms = 40;
 
@@ -232,8 +232,6 @@ namespace Config
         .follow_kd = Bubin::follow_kd,
         .follow_max_out = Bubin::follow_max_out,
         .follow_max_iout = Bubin::follow_max_iout,
-        .follow_max_wz = Bubin::follow_max_wz,
-        .follow_wz_to_mps = Bubin::follow_wz_to_mps,
         .follow_deadband_deg = Bubin::follow_deadband_deg,
         .bubin_mode = true,
     };

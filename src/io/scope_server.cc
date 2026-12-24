@@ -185,7 +185,9 @@ namespace IO
                               kTuneFields[i].name, value);
                 out += buf;
             }
-            out += "\n";
+            // Read-only capability for the multi-turn PD layout in Scope.
+            std::snprintf(buf, sizeof(buf), ",follow_turn_limit_mps=%.6g\n", Config::Bubin::turn_mps);
+            out += buf;
             return out;
         }
 
@@ -445,7 +447,7 @@ namespace IO
                 std::lock_guard lock(rs.bubin_mtx);
                 const auto now = Chassis::WheelBench::Clock::now();
                 reply = rs.wheel_bench.command(line, now, std::chrono::duration<double>(now - t0).count(),
-                    std::min(Config::Bubin::max_wheel_mps, rs.bubin_tune.chassis_max_wheel_mps));
+                    std::min(Config::Bubin::bench_wheel_mps, rs.bubin_tune.chassis_max_wheel_mps));
                 return true;
             }
             if (std::strcmp(cmd, "YFINE") == 0 || std::strcmp(cmd, "YSTART") == 0 || std::strcmp(cmd, "YFSTART") == 0 ||

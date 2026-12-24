@@ -695,18 +695,18 @@ class GuiTest(unittest.TestCase):
             peer.settimeout(1)
             a.last_rx = time.monotonic()
             params = {f"chassis_{k}": v for k, v in DEFAULTS.items()}
-            params.update(chassis_max_wheel_mps=2, chassis_accel_mps2=3, yaw_angle_kp=4.5,
+            params.update(chassis_max_wheel_mps=.7, chassis_accel_mps2=3, yaw_angle_kp=4.5,
                           follow_kp=.8, follow_deadband_deg=.5, follow_kd=0)
             def readback():
                 peer.sendall(("PAR " + ",".join(f"{k}={v}" for k,v in params.items()) + "\n").encode())
                 a.receive(time.monotonic())
                 self.assertEqual(a.wire.all_params, params)
             readback()
-            set_text(a.entries["max_wheel_mps"], 4)
+            set_text(a.entries["max_wheel_mps"], 1.2)
             set_text(a.entries["accel_mps2"], 6)
             a.apply()
-            self.assertEqual(peer.recv(1024), b"SET chassis_accel_mps2 6\nSET chassis_max_wheel_mps 4\nGET\n")
-            params.update(chassis_max_wheel_mps=4, chassis_accel_mps2=6)
+            self.assertEqual(peer.recv(1024), b"SET chassis_accel_mps2 6\nSET chassis_max_wheel_mps 1.2\nGET\n")
+            params.update(chassis_max_wheel_mps=1.2, chassis_accel_mps2=6)
             readback()
             a.cascade_connected = True
             a.set_module("yaw")
@@ -720,19 +720,19 @@ class GuiTest(unittest.TestCase):
 
     def test_bubin_drive(self):
         a = self.app
-        self.assertEqual(float(a.entries["max_wheel_mps"].get()), 4)
-        self.assertEqual(float(a.entries["accel_mps2"].get()), 6)
-        set_text(a.speed, "4.01")
+        self.assertEqual(float(a.entries["max_wheel_mps"].get()), 1.2)
+        self.assertEqual(float(a.entries["accel_mps2"].get()), 4)
+        set_text(a.speed, "0.71")
         a.start()
         self.assertFalse(a.running)
-        set_text(a.speed, "4")
+        set_text(a.speed, "0.7")
         set_text(a.duration, "2")
         a.start()
         self.assertTrue(a.running)
-        self.assertAlmostEqual(a.sim.sample(a.wheel)[f"chassis_tgt{a.wheel}"], .06)
+        self.assertAlmostEqual(a.sim.sample(a.wheel)[f"chassis_tgt{a.wheel}"], .04)
         for _ in range(66):
             d = a.sim.sample(a.wheel)
-        self.assertEqual(d[f"chassis_tgt{a.wheel}"], 4)
+        self.assertEqual(d[f"chassis_tgt{a.wheel}"], .7)
         a.stop()
         a.set_module("yaw")
         self.root.update_idletasks()
@@ -742,10 +742,10 @@ class GuiTest(unittest.TestCase):
             if a.dm_entries["follow_deadband_deg"].winfo_ismapped():
                 break
             time.sleep(.01)
-        for key, expected in (("follow_kp", .8), ("follow_deadband_deg", .5)):
+        for key, expected in (("follow_kp", 1.2), ("follow_kd", 25), ("follow_deadband_deg", .5)):
             self.assertTrue(a.dm_entries[key].winfo_ismapped(), key)
             self.assertEqual(float(a.dm_entries[key].get()), expected)
-        for key in ("follow_ki", "follow_kd", "follow_rate_ff", "follow_max_out", "follow_max_iout"):
+        for key in ("follow_ki", "follow_rate_ff", "follow_max_out", "follow_max_iout"):
             self.assertFalse(a.dm_entries[key].winfo_ismapped(), key)
 
     def test_demo(self):

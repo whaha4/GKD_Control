@@ -162,7 +162,8 @@ namespace Chassis
 
 #ifdef CONFIG_BUBIN
     std::array<fp32, 4> bubin_mix(const ChassisConfig &config, const Robot::Robot_set::Bubin_rc_snapshot &rc,
-                                 const Robot::Robot_set::Bubin_tune &tune, fp32 rel, fp32 &w_follow) {
+                                 const Robot::Robot_set::Bubin_tune &tune, BubinYawFeedback yaw, fp32 dt,
+                                 BubinFollow &follow, fp32 &w_follow) {
         using namespace Config::Bubin;
         auto axis = [](int value) -> fp32 {
             const fp32 mag = std::clamp((std::abs(value) - rc_deadband) / (660.0f - rc_deadband), 0.0f, 1.0f);
@@ -170,19 +171,25 @@ namespace Chassis
         };
         const fp32 x0 = tune.chassis_max_wheel_mps * axis(rc.ch3);
         const fp32 y0 = tune.chassis_max_wheel_mps * config.lateral_sign * axis(rc.ch2);
-        const fp32 c = std::cos(rel), s = std::sin(rel);
+        const fp32 heading = UserLib::rad_format(yaw.rel_rad);
+        const fp32 c = std::cos(heading), s = std::sin(heading);
         const fp32 x = c * x0 - s * y0;
         const fp32 y = s * x0 + c * y0;
 
-        const fp32 omega = static_cast<fp32>(M_PIf / 180.0f) * yaw_ch0_sign *
-                           axis(rc.ch0) * config.turn_rate_deg_s;
-        const fp32 w_turn = std::clamp(omega / config.yaw_rate_per_mps, -turn_mps, turn_mps);
+        // CH0 只走一条转向路径。B 模式由云台接收 CH0，底盘按多圈误差跟随。
         w_follow = 0.f;
-        if (std::abs(rel) * (180.f / M_PIf) >= tune.follow_deadband_deg) {
-            const fp32 wz = std::clamp(tune.follow_kp * rel, -config.follow_max_wz, config.follow_max_wz);
-            w_follow = wz * config.follow_wz_to_mps;
+        fp32 w = 0.f;
+        if (yaw.world) {
+            const fp32 pd = follow.step(tune, yaw.rel_rad, yaw.rotor_rad_s, 0.f,
+                                        dt, config.follow_dir, false);
+            if (std::abs(yaw.rel_rad) * (180.f / M_PIf) >= tune.follow_deadband_deg)
+                w_follow = std::clamp(pd, -turn_mps, turn_mps);
+            w = w_follow;
+        } else {
+            follow.reset();
+            const fp32 omega = (M_PIf / 180.f) * yaw_ch0_sign * axis(rc.ch0) * config.turn_rate_deg_s;
+            w = std::clamp(omega / config.yaw_rate_per_mps, -turn_mps, turn_mps);
         }
-        const fp32 w = std::clamp(w_turn + w_follow, -turn_mps, turn_mps);
         return {-x + y + w, x + y + w, x - y + w, -x - y + w};
     }
 
@@ -265,7 +272,7 @@ namespace Chassis
                                      rc.centered(rc_deadband);
                 robot_set->wheel_bench.update(now, active && neutral && robot_set->bubin_armed &&
                     !robot_set->bubin_homing && !robot_set->bubin_fire,
-                    std::min(max_wheel_mps, tune.chassis_max_wheel_mps));
+                    std::min(bench_wheel_mps, tune.chassis_max_wheel_mps));
                 bench = robot_set->wheel_bench;
                 if (bench.enabled) active = bench.wheel >= 0;
                 if (yaw_test) {
@@ -315,7 +322,7 @@ namespace Chassis
                 continue;
             }
 
-            const fp32 rel = UserLib::rad_format(rel_rad);
+            const fp32 rel = yaw_test ? UserLib::rad_format(rel_rad) : rel_rad;
             fp32 w_follow = 0.f;
             std::array<fp32, 4> request{};
             if (bench.enabled) {
@@ -325,7 +332,8 @@ namespace Chassis
                                        follow_dt, config.follow_dir, true);
                 request.fill(w_follow);
             } else {
-                request = bubin_mix(config, rc, tune, rel, w_follow);
+                request = bubin_mix(config, rc, tune, {rel_rad, rotor_rad_s, yaw_world_follow},
+                                    follow_dt, follow, w_follow);
             }
             bubin_wheel_targets(request, tune.chassis_max_wheel_mps, tune.chassis_accel_mps2, dt, bubin_target);
 

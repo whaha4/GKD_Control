@@ -22,8 +22,8 @@ PARAMS = {
     "ki": ("积分 Ki", 10, 0, 500),
     "max_out": ("输出限幅", 14000, 0, 16384),
     "max_iout": ("积分限幅", 2000, 0, 16384),
-    "accel_mps2": ("加速度 m/s²", 6.0, 0, 50),
-    "max_wheel_mps": ("轮速上限 m/s", 4.0, 0.05, 4.0),
+    "accel_mps2": ("加速度 m/s²", 4.0, 0, 50),
+    "max_wheel_mps": ("轮速上限 m/s", 1.2, 0.05, 1.2),
 }
 DEFAULTS = {k: v[1] for k, v in PARAMS.items()}
 REQUIRED = {f"chassis_{name}{i}" for name in ("tgt", "meas", "cur") for i in range(4)}
@@ -204,7 +204,7 @@ DM_MODULES = {
             "yaw_rel_limit_nm": ("相对限幅 N·m", 1.2, 0, 10),
             "yaw_max_torque_nm": ("共用限矩 N·m", 10, 0, 10),
             "yaw_ch0_sign": ("ch0 方向 ±1", -1, -1, 1),
-            "follow_kp": ("跟随 Kp", 0.8, 0, 100),
+            "follow_kp": ("跟随 Kp", 1.2, 0, 100),
             "follow_deadband_deg": ("跟随死区 °", 0.5, 0, 180),
             "follow_ki": ("跟随 Ki / 2 ms", .0004, 0, 100),
             "follow_kd": ("跟随 Kd / 2 ms", 25, 0, 500),
@@ -466,7 +466,9 @@ class Demo:
         sw = sin(t * 0.9)
         follow_deg = 1.2 * sin(t * 0.5)
         follow_params = DM_MODULES["yaw"]["params"]
-        follow_w = (follow_params["follow_kp"][1] * follow_deg * (pi / 180) * (.5 / 1.5)
+        follow_rate = .6 * cos(t * .5)  # derivative of the demo angle in deg/s
+        follow_w = ((follow_params["follow_kp"][1] * follow_deg +
+                     follow_params["follow_kd"][1] * .002 * follow_rate) * (pi / 180)
                     if abs(follow_deg) >= follow_params["follow_deadband_deg"][1] else 0.)
         d.update({
             "neck_actual_deg": -67.1 + 0.15 * sw,

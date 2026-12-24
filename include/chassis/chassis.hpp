@@ -15,8 +15,14 @@
 namespace Chassis
 {
 #ifdef CONFIG_BUBIN
+    struct BubinFollow;
+    struct BubinYawFeedback {
+        fp32 rel_rad, rotor_rad_s;
+        bool world;
+    };
     std::array<fp32, 4> bubin_mix(const ChassisConfig &config, const Robot::Robot_set::Bubin_rc_snapshot &rc,
-                                 const Robot::Robot_set::Bubin_tune &tune, fp32 rel, fp32 &w_follow);
+                                 const Robot::Robot_set::Bubin_tune &tune, BubinYawFeedback yaw, fp32 dt,
+                                 BubinFollow &follow, fp32 &w_follow);
     void bubin_wheel_targets(std::array<fp32, 4> request, fp32 limit, fp32 accel, fp32 dt,
                              std::array<fp32, 4> &target);
 #endif

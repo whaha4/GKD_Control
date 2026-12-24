@@ -1,6 +1,7 @@
 // Link without src/io/can.cc and src/io/scope_server.cc. No real CAN or network.
 #include "io.hpp"
 #include "chassis/chassis.hpp"
+#include "chassis/bubin_follow.hpp"
 #include "user_lib.hpp"
 #include "gimbal/gimbal_temp.hpp"
 #include "robot_type_config.hpp"
@@ -23,12 +24,14 @@ static void chassis_test() {
     auto &t = rs.bubin_tune;
     auto &rc = rs.bubin_rc;
     const float dt = cfg.ControlTime * .001f;
-    assert(t.chassis_max_wheel_mps == max_wheel_mps && max_wheel_mps == .70f);
-    assert(t.chassis_accel_mps2 == accel_mps2 && accel_mps2 == 2.5f);
-    assert(t.follow_deadband_deg == cfg.follow_deadband_deg && t.follow_kp == .8f);
+    assert(t.chassis_max_wheel_mps == max_wheel_mps && max_wheel_mps == 1.20f);
+    assert(t.chassis_accel_mps2 == accel_mps2 && accel_mps2 == 4.f);
+    assert(t.follow_deadband_deg == cfg.follow_deadband_deg && t.follow_kp == 1.2f && t.follow_kd == 25.f);
     float follow = 0;
-    auto mix = [&](float deg) {
-        return Chassis::bubin_mix(cfg, rc, t, UserLib::rad_format(deg * M_PIf / 180.f), follow);
+    assert(IO::build_par_line(t).find("follow_turn_limit_mps=0.7") != std::string::npos);
+    Chassis::BubinFollow pd;
+    auto mix = [&](float deg, bool world = false, float rotor = 0.f) {
+        return Chassis::bubin_mix(cfg, rc, t, {deg * M_PIf / 180.f, rotor, world}, dt, pd, follow);
     };
     std::array<float, 4> target{};
     auto tick = [&](float deg) {
@@ -43,41 +46,63 @@ static void chassis_test() {
         assert(std::abs(mix(0)[1] + max_wheel_mps * fraction) < 1e-6f);
         rc.ch2 = 0;
         rc.ch0 = raw;
-        assert(std::abs(mix(0)[1] + fraction * M_PIf * 2 / 3 / 7.2f) < 1e-6f);
+        assert(std::abs(mix(0)[1] + fraction * M_PIf / 7.2f) < 1e-6f);
         rc.ch0 = 0;
     }
     rc.ch3 = 660;
     tick(0);
-    assert(std::abs(target[1] - .005f) < 1e-6f);
-    for (int i = 1; i < 141; ++i) tick(0);
-    assert((target == std::array<float,4>{-.70f,.70f,.70f,-.70f}));
+    assert(std::abs(target[1] - .008f) < 1e-6f);
+    for (int i = 1; i < 151; ++i) tick(0);
+    assert((target == std::array<float,4>{-1.2f,1.2f,1.2f,-1.2f}));
     rc.ch2 = 660;
     t.chassis_accel_mps2 = 0;
     tick(0);
-    assert((target == std::array<float,4>{-.70f,0,.70f,0}));
+    assert((target == std::array<float,4>{-1.2f,0,1.2f,0}));
     rc.ch2 = rc.ch3 = 0;
     rc.ch0 = 660;
-    for (float v : mix(0)) assert(std::abs(v + M_PIf * 2 / 3 / 7.2f) < 1e-6f);
-    rc.ch0 = 0;
-    mix(.49f);
+    // A turns directly even when ID7 is offset. B never adds CH0 twice.
+    for (float v : mix(90)) assert(std::abs(v + M_PIf / 7.2f) < 1e-6f);
     assert(follow == 0);
-    mix(90);
-    assert(std::abs(follow - .8f * M_PIf / 6.f) < 1e-5f);
-    mix(179);
-    assert(follow == .5f);
-    mix(181);
-    assert(follow == -.5f);
+    for (float v : mix(0, true)) assert(v == 0);
+    for (float v : mix(15, true)) assert(std::abs(v - M_PIf / 10.f) < 1e-5f);
+    rc.ch0 = 0;
+    mix(.49f, true);
+    assert(follow == 0);
+    for (float dir : {-1.f, 1.f}) {
+        for (float deg : {179.f, 181.f, 360.f}) {
+            mix(dir * deg, true);
+            assert(follow == dir * .70f);
+        }
+    }
+    mix(15, true, 1.f);
+    assert(std::abs(follow - (M_PIf / 10.f + .05f / 11.f)) < 1e-5f);
+    for (float v : mix(360)) assert(v == 0);
+    assert(follow == 0 && pd.speed == 0);
+    // A full turn leaves translation unchanged. Mixed requests scale together.
+    rc.ch3 = 660;
+    auto mixed = mix(360, true);
+    Chassis::bubin_wheel_targets(mixed, max_wheel_mps, 0, dt, target);
+    assert(std::abs(target[1] - 1.2f) < 1e-5f);
+    assert(std::abs(target[0] + .5f * 1.2f / 1.9f) < 1e-5f);
+    rc.ch3 = 0;
     std::string reply;
     auto set = [&](const char *cmd) {
         IO::handle_command(cmd, rs, reply, std::chrono::steady_clock::now());
         return reply.starts_with("OK SET");
     };
-    assert(set("SET chassis_max_wheel_mps 0.70") && !set("SET chassis_max_wheel_mps 0.71"));
+    assert(set("SET chassis_max_wheel_mps 1.20") && !set("SET chassis_max_wheel_mps 1.21"));
+    rs.wheel_bench.enabled = rs.wheel_bench.ready = true;
+    const auto now = std::chrono::steady_clock::now();
+    IO::handle_command("WHEEL 0 1 0.71 500", rs, reply, now);
+    assert(reply.starts_with("ERR") && rs.wheel_bench.wheel < 0);
+    IO::handle_command("WHEEL 0 1 0.70 500", rs, reply, now);
+    assert(reply.starts_with("OK WHEEL") && rs.wheel_bench.wheel == 1);
+    rs.wheel_bench = {};
     assert(set("SET chassis_max_wheel_mps 0.5") && set("SET follow_deadband_deg 2"));
     assert(set("SET follow_kp 0.6"));
-    mix(1);
+    mix(1, true);
     assert(follow == 0);
-    mix(90);
+    mix(30, true);
     assert(std::abs(follow - .6f * M_PIf / 6.f) < 1e-5f);
     rc.ch3 = 660;
     tick(0);
