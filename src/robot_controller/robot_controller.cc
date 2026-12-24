@@ -25,25 +25,6 @@ namespace Robot
             gimbal_sentry(Config::gimbal_config)) {
         robot_set = std::make_shared<Robot_set>();
 #ifdef CONFIG_BUBIN
-        const char *bench = std::getenv("GKD_WHEEL_TEST");
-        robot_set->wheel_bench.enabled = bench && std::string(bench) == "1";
-        const char *yaw_test = std::getenv("GKD_YAW_TEST");
-        if (yaw_test && *yaw_test) {
-            robot_set->yaw_sweep.local = std::string(yaw_test) == "local";
-            if (!robot_set->yaw_sweep.local && std::string(yaw_test) != "1" &&
-                std::string(yaw_test) != "follow" && std::string(yaw_test) != "fine") {
-                LOG_ERR("Invalid GKD_YAW_TEST, expected 1, follow, fine or local. Refusing startup.\n");
-                std::exit(EXIT_FAILURE);
-            }
-            robot_set->yaw_sweep.enabled = true;
-            robot_set->yaw_sweep.fine = robot_set->yaw_sweep.local || std::string(yaw_test) == "fine";
-            robot_set->yaw_sweep.follow = robot_set->yaw_sweep.fine || std::string(yaw_test) == "follow";
-            robot_set->wheel_bench.enabled = false;
-            LOG_INFO("GKD_YAW_TEST: follow=%d, translation and shooting inhibited, manual arming required\n",
-                     static_cast<int>(robot_set->yaw_sweep.follow));
-        }
-        if (robot_set->wheel_bench.enabled)
-            LOG_INFO("GKD_WHEEL_TEST: chassis RC mixing disabled, waiting for timed wheel tests\n");
         auto &t = robot_set->bubin_tune;
         t.chassis_kp = BubinCfg::chassis_kp;
         t.chassis_ki = BubinCfg::chassis_ki;
@@ -51,15 +32,6 @@ namespace Robot
         t.chassis_max_iout = BubinCfg::chassis_integral_limit;
         t.chassis_accel_mps2 = BubinCfg::accel_mps2;
         t.chassis_max_wheel_mps = BubinCfg::follow_wheel_limit_mps;
-        // Preserve the baseline used by the independent legacy sweep.
-        const bool sweep = robot_set->yaw_sweep.enabled;
-        t.follow_kp = sweep ? 1.6f : BubinCfg::follow_kp;
-        t.follow_ki = sweep ? 0.f : BubinCfg::follow_ki;
-        t.follow_kd = sweep ? 10.f : BubinCfg::follow_kd;
-        t.follow_rate_ff = sweep ? 1.f : BubinCfg::follow_rate_ff;
-        t.yaw_rate_ff = BubinCfg::yaw_rate_ff;
-        t.follow_max_out = BubinCfg::follow_max_out;
-        t.follow_max_iout = sweep ? .2f : BubinCfg::follow_max_iout;
         t.head_pos_kp = BubinCfg::head_pos_kp;
         t.head_pos_ki = BubinCfg::head_pos_ki;
         t.head_motor_kd = BubinCfg::head_motor_kd;
@@ -83,11 +55,6 @@ namespace Robot
         t.yaw_rate_limit = BubinCfg::yaw_rate_limit;
         t.yaw_tau_limit = BubinCfg::yaw_tau_limit;
         t.yaw_ki = BubinCfg::yaw_ki;
-        t.yaw_max_torque_nm = (sweep || robot_set->wheel_bench.enabled)
-            ? BubinCfg::yaw_bench_torque_nm : BubinCfg::yaw_max_torque_nm;
-        t.yaw_speed_deg_s = BubinCfg::yaw_speed_deg_s;
-        t.yaw_accel_deg_s2 = (sweep || robot_set->wheel_bench.enabled)
-            ? BubinCfg::yaw_bench_accel_deg_s2 : BubinCfg::yaw_accel_deg_s2;
         t.yaw_rel_kp = BubinCfg::yaw_rel_kp;
         t.yaw_rel_damp = BubinCfg::yaw_rel_damp;
         t.yaw_rel_limit_nm = BubinCfg::yaw_rel_limit_nm;
@@ -101,18 +68,6 @@ namespace Robot
         t.trigger_jam_detect_s = BubinCfg::trigger_jam_detect_s;
         t.trigger_jam_back_speed_rad_s = BubinCfg::trigger_jam_back_speed_rad_s;
         t.trigger_jam_back_time_s = BubinCfg::trigger_jam_back_time_s;
-        if (robot_set->yaw_sweep.fine) {
-            // The fixed local search window is qualified only for this baseline.
-            if (t.yaw_pos_kp != 20 || t.yaw_ki != 0 || t.yaw_damp_nm_s_per_rad != .7f ||
-                t.yaw_rate_ff != .6f || t.follow_kp != 1.6f || t.follow_ki != 0 ||
-                t.follow_kd != 10 || t.follow_rate_ff != 1.0f || t.yaw_accel_deg_s2 != 350 ||
-                t.yaw_speed_deg_s < 20) {
-                LOG_ERR("ID7 fine: unexpected baseline, refusing startup.\n");
-                std::exit(EXIT_FAILURE);
-            }
-            robot_set->yaw_sweep.search.base.read(t);
-            LOG_INFO("ID7 fine: supervised, 43 deg follow travel. Manual confirmation required.\n");
-        }
 #endif
     }
 

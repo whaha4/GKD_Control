@@ -352,7 +352,7 @@ namespace Shoot
             Robot::Robot_set::Bubin_tune tune{};
             {
                 std::lock_guard lock(robot_set->bubin_mtx);
-                armed = robot_set->bubin_armed && !robot_set->yaw_sweep.enabled;
+                armed = robot_set->bubin_armed;
                 allowed = robot_set->bubin_shoot_allowed;
                 fire = robot_set->bubin_fire;
                 fault = robot_set->bubin_fault;

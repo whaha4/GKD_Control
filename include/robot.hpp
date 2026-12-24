@@ -5,8 +5,6 @@
 
 #include "types.hpp"
 #include "bubin_safety.hpp"
-#include "chassis/wheel_bench.hpp"
-#include "gimbal/yaw_sweep.hpp"
 #include "gimbal/yaw_cascade.hpp"
 
 namespace Robot
@@ -92,8 +90,6 @@ namespace Robot
         float bubin_chassis_tgt[4] = {};
         float bubin_chassis_meas[4] = {};
         int16_t bubin_chassis_cur[4] = {};
-        Chassis::WheelBench wheel_bench{};
-        Gimbal::BubinYaw::Sweep yaw_sweep{};
         Gimbal::BubinYaw::Cascade yaw_cascade{};
         int16_t wheel_feedback[4] = {}, wheel_rpm[4] = {};
         int wheel_temp[4] = {};

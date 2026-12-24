@@ -11,7 +11,6 @@
 #include "gimbal/gimbal_config.hpp"
 #ifdef CONFIG_BUBIN
 #include "gimbal/bubin_pitch.hpp"
-#include "gimbal/bubin_csv.hpp"
 #include "gimbal/bubin_yaw.hpp"
 #endif
 #include "robot.hpp"
@@ -88,11 +87,6 @@ namespace Gimbal
         BubinSafety::NeutralHold neutral_hold;
         double enable_deadline_s = -1.0;
         double now_s = 0.0;
-        double last_show_s = -1e9;
-        double last_log_s = -1e9;
-        double last_csv_s = -1e9;
-        BubinCsv csv_log;
-        double log_t0_s = 0.0;
 
         char mode = 'A';
         bool neck_frozen = false;
@@ -148,12 +142,9 @@ namespace Gimbal
         void bubin_apply_controls(float ch0, float ch1, float ch2, float ch3, int s1, int s2, float dt);
         void bubin_homing_step(float dt);
         void bubin_demo_tick(float dt);
-        void bubin_lock(const char *reason, float trip_yaw_deg_s = NAN, float trip_limit = 0);
+        void bubin_lock(const char *reason);
         void bubin_log(const char *fmt, ...);
-        void bubin_show();
-        void bubin_write_csv();
         void bubin_publish_shared();
-        void bubin_publish_telemetry();
         void bubin_reset_bias_accum();
         void bubin_collect_bias();
         void bubin_finish_bias();
