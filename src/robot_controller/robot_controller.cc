@@ -60,10 +60,9 @@ namespace Robot
         t.yaw_rate_ff = BubinCfg::yaw_rate_ff;
         t.follow_max_out = BubinCfg::follow_max_out;
         t.follow_max_iout = sweep ? .2f : BubinCfg::follow_max_iout;
-        t.head_imu_kp = BubinCfg::head_imu_kp;
-        t.head_imu_ki = BubinCfg::head_imu_ki;
+        t.head_pos_kp = BubinCfg::head_pos_kp;
+        t.head_pos_ki = BubinCfg::head_pos_ki;
         t.head_motor_kd = BubinCfg::head_motor_kd;
-        t.head_max_torque_nm = BubinCfg::head_max_torque_nm;
         t.head_jog_speed_deg_s = BubinCfg::head_jog_speed_deg_s;
         t.neck_pos_kp = BubinCfg::neck_pos_kp;
         t.neck_ki = BubinCfg::neck_ki;

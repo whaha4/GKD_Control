@@ -53,8 +53,7 @@ namespace IO
             {"follow_kd", offsetof(Robot::Robot_set::Bubin_tune, follow_kd), 0.0f, 500.f},
             {"follow_max_out", offsetof(Robot::Robot_set::Bubin_tune, follow_max_out), 0.0f, 20.0f},
             {"follow_max_iout", offsetof(Robot::Robot_set::Bubin_tune, follow_max_iout), 0.0f, 10.0f},
-            {"head_imu_kp", offsetof(Robot::Robot_set::Bubin_tune, head_imu_kp), 0.0f, 30.0f},
-            {"head_max_torque_nm", offsetof(Robot::Robot_set::Bubin_tune, head_max_torque_nm), 0.0f, 5.0f},
+            {"head_pos_kp", offsetof(Robot::Robot_set::Bubin_tune, head_pos_kp), 0.0f, 30.0f},
             {"head_jog_speed_deg_s", offsetof(Robot::Robot_set::Bubin_tune, head_jog_speed_deg_s), 0.0f, 230.0f},
             {"neck_pos_kp", offsetof(Robot::Robot_set::Bubin_tune, neck_pos_kp), 0.0f, 300.0f},
             {"neck_ki", offsetof(Robot::Robot_set::Bubin_tune, neck_ki), 0.0f, 500.0f},
@@ -91,7 +90,7 @@ namespace IO
             {"trigger_jam_detect_s", offsetof(Robot::Robot_set::Bubin_tune, trigger_jam_detect_s), 0.02f, 1.0f},
             {"trigger_jam_back_speed_rad_s", offsetof(Robot::Robot_set::Bubin_tune, trigger_jam_back_speed_rad_s), 0.0f, 30.0f},
             {"trigger_jam_back_time_s", offsetof(Robot::Robot_set::Bubin_tune, trigger_jam_back_time_s), 0.0f, 1.0f},
-            {"head_imu_ki", offsetof(Robot::Robot_set::Bubin_tune, head_imu_ki), 0.0f, 30.0f},
+            {"head_pos_ki", offsetof(Robot::Robot_set::Bubin_tune, head_pos_ki), 0.0f, 30.0f},
             {"head_motor_kd", offsetof(Robot::Robot_set::Bubin_tune, head_motor_kd), 0.f, Hardware::DMProtocol::kDM4310.kd_max},
         };
 

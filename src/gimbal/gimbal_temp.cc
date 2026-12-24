@@ -781,7 +781,7 @@ namespace
             wheels_still = false;
         }
         // 发射期间及结束后 2 s 对角速度做 9 拍滑动平均。积分角只供保护与诊断，
-        // 不切换位置反馈源。振动引起四元数偏移时，仍执行姿态分歧检查。
+        // 不切换位置反馈源。振动引起四元数偏移时，IMU 仍用于回平。
         const float gy = sample.gyro[1] - (gyro_bias_ready ? gyro_bias[1] : 0.0f);
         const float gz = sample.gyro[2] - (gyro_bias_ready ? gyro_bias[2] : 0.0f);
         const float roll = sample.roll;
@@ -862,12 +862,13 @@ namespace
             gyro_bias_ready = true;
             if (static_dwell_s >= 0.25f) {
                 const float err_target_deg =
-                    pitch_filt_rad * kBubinRad2Deg - pitch_target.deg;
+                    pitch_target.manual ? (head_motor.feedback().data.position * kBubinRad2Deg - pitch_target.deg)
+                                        : pitch_filt_rad * kBubinRad2Deg;
                 float quat_gap = sample.pitch - pitch_filt_rad;
                 while (quat_gap > M_PIf) quat_gap -= 2.0f * M_PIf;
                 while (quat_gap < -M_PIf) quat_gap += 2.0f * M_PIf;
                 const float quat_gap_deg = std::abs(quat_gap) * kBubinRad2Deg;
-                // 只在头部基本回到水平目标、不在发射恢复窗口、且四元数与融合角一致时对正；
+                // 只在头部接近当前目标、不在发射恢复窗口、且四元数与融合角一致时对正；
                 // 避免发射冲击污染四元数后把 1~4° 的假误差硬切进反馈造成点头回摆。
                 if (fire_quiet_s <= 0.0f && std::abs(err_target_deg) < 0.5f && quat_gap_deg < 0.5f) {
                     pitch_filt_rad = sample.pitch;
@@ -1162,7 +1163,7 @@ namespace
 
         const bool is_mode_b_ready = (mode == 'B' && neck_state == NeckState::Hold);
         pitch_slow = s1 == S1_UP || fire_quiet_s > 0.f;
-        // 手柄正方向对应世界 pitch 增大，仅在最后输出时转换电机方向。
+        // 手柄正方向抬头，写入目标时转换为电机负方向。
         pitch_request_deg_s = is_mode_b_ready && s2 != S2_UP
             ? bubin_axis(ch1) * (pitch_slow ? std::min(head_filtered_speed_deg_s, tune.head_jog_speed_deg_s)
                                              : tune.head_jog_speed_deg_s) : 0.f;
@@ -1271,28 +1272,12 @@ namespace
         }
         const auto neck_fb = neck_motor.feedback();
         const auto head_fb = head_motor.feedback();
-        const bool enabling = enable_deadline_s >= 0.0;
         if (neck_motor.offline() || !std::isfinite(neck_fb.data.torque)) {
             bubin_lock("颈部4340 反馈超时或无效");
             return;
         }
-        // 小 Pitch 仍执行原有的状态、力矩、速度和温度检查。
-        if (head_motor.offline()) {
-            bubin_lock("头部4310 反馈超时");
-            return;
-        }
-        char fault[128] = {};
-        if (head_fb.raw.status != 1 && !enabling)
-            std::snprintf(fault, sizeof(fault), "头部4310 状态异常 %u", head_fb.raw.status);
-        else if (BubinSafety::torque_trip(head_fb.data.torque, head_feedback_limit_nm, head_motor.ranges_.tmax))
-            std::snprintf(fault, sizeof(fault), "头部4310 反馈力矩保护 %.3f N·m，阈值 %.2f",
-                          head_fb.data.torque, head_feedback_limit_nm);
-        else if (std::abs(head_fb.data.velocity) * kBubinRad2Deg > vel_limit_deg_s)
-            std::snprintf(fault, sizeof(fault), "头部4310 速度 %.1f°/s 超限", head_fb.data.velocity * kBubinRad2Deg);
-        else if (std::max<int>(head_fb.raw.tmos, head_fb.raw.trot) > temp_limit_c)
-            std::snprintf(fault, sizeof(fault), "头部4310 温度 %u/%u°C 超限", head_fb.raw.tmos, head_fb.raw.trot);
-        if (*fault) {
-            bubin_lock(fault);
+        if (head_motor.offline() || !std::isfinite(head_fb.data.torque)) {
+            bubin_lock("头部4310 反馈超时或无效");
             return;
         }
 
@@ -1307,34 +1292,21 @@ namespace
         }
 
         float pitch_now = 0.0f;
-        // 互补滤波角仅供分歧、限位和回平检查，不作为位置误差的测量值。
+        // 互补滤波角用于回平确认，不参与 B 模式位置控制。
         const float pitch_guard = pitch_filt_rad * kBubinRad2Deg;
         if (!bubin_imu_pitch_deg(pitch_now) || !pitch_filt_valid ||
             !std::isfinite(pitch_guard) || !std::isfinite(pitch_rate_deg_s)) {
             bubin_lock("IMU Pitch 姿态无效");
             return;
         }
-        // 抬头为正，头轴编码器方向相反。
+        // 大 Pitch 接触确认和升降沿用原有的反馈新鲜度条件。
         const auto now = std::chrono::steady_clock::now();
         const auto oldest = std::min({neck_fb.received, head_fb.received,
             now - std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                 std::chrono::duration<float>(sample.age_s))});
         const float age = std::chrono::duration<float>(now - oldest).count();
         const bool stale = dt > .010f || age > .015f;
-        const float rel_rate = neck_vel_deg - head_fb.data.velocity * kBubinRad2Deg;
-        const float gap = std::abs(pitch_now - pitch_guard);
-        pitch_target.suspended = gap > (pitch_target.suspended ? 1.5f : 3.f);
-        const bool paused = stale || pitch_target.suspended;
-        const bool manual = mode == 'B' && !homing;
-        const float kd_max = head_motor.ranges_.kd_max;
-        const auto kd_raw = Hardware::DMProtocol::to_uint(tune.head_motor_kd, 0.f, kd_max, 12);
-        const float head_kd = Hardware::DMProtocol::to_float(kd_raw, 0.f, kd_max, 12);
-        const float capacity = head_kd > 0.f ? tune.head_max_torque_nm / head_kd * kBubinRad2Deg : 0.f;
-        const bool accept = manual && !paused && capacity > 0.f;
-        const float request = accept ? pitch_request_deg_s : 0.f;
-        const float pitch_step = accept ? pitch_target_delta_pending : 0.f;
-        pitch_target_delta_pending = 0.f;
-        const bool level_ok = !paused &&
+        const bool level_ok = !stale &&
                               std::abs(pitch_now) <= pitch_level_tol_deg &&
                               std::abs(pitch_guard) <= pitch_level_tol_deg;
         const bool returning = mode == 'A' && neck_state == NeckState::Hold;
@@ -1515,64 +1487,49 @@ namespace
                 freeze_i ? 0.f : tune.neck_ki * err * dt, low);
         }
 
-        // 小 Pitch：把摇杆速度前馈等效为位置偏移，仅约束角度，不规划末端速度。
-        // 只取 IMU 世界角与头轴自身的可用行程，头轴负方向对应抬头。
-        const float up = std::min(imu_pitch_max_deg - std::max(pitch_now, pitch_guard),
-                                  head_now - head_enc_soft_min_deg);
-        const float down = std::min(std::min(pitch_now, pitch_guard) - imu_pitch_min_deg,
-                                    head_enc_soft_max_deg - head_now);
-        const bool forbid_negative = up <= 0.f;
-        const bool forbid_positive = down <= 0.f;
-        const float lo = std::clamp(pitch_now - std::max(0.f, down), imu_pitch_min_deg, imu_pitch_max_deg);
-        const float hi = std::clamp(pitch_now + std::max(0.f, up), imu_pitch_min_deg, imu_pitch_max_deg);
-        pitch_target.update(request, pitch_step, dt, pitch_now, lo, hi);
-        const float kp = tune.head_imu_kp;
-        const float error = pitch_target.deg - pitch_now;
-        const float reference = std::clamp(pitch_target.deg + (kp > 0.f ? request / kp : 0.f), lo, hi);
-        const float drive = kp * (reference - pitch_now);
+        // A 模式回平并跟随实测颈速，B 模式只跟踪 4310 编码器目标。
+        const bool manual = mode == 'B' && neck_state == NeckState::Hold && !homing;
+        const float kd_max = head_motor.ranges_.kd_max;
+        const auto kd_raw = Hardware::DMProtocol::to_uint(tune.head_motor_kd, 0.f, kd_max, 12);
+        const float head_kd = Hardware::DMProtocol::to_float(kd_raw, 0.f, kd_max, 12);
+        const float request = head_kd > 0.f ? pitch_sign * pitch_request_deg_s : 0.f;
+        const float step = head_kd > 0.f ? pitch_sign * pitch_target_delta_pending : 0.f;
+        pitch_target_delta_pending = 0.f;
+        pitch_target.update(manual, head_now, request, step, dt);
+        const float error = manual ? pitch_target.deg - head_now : -pitch_sign * pitch_now;
         auto &i = pitch_target.integral_deg_s;
-        const bool hold = !paused && capacity > 0.f && kp > 0.f && tune.head_imu_ki > 0.f &&
-            (request == 0.f || reference == pitch_target.deg) && pitch_step == 0.f &&
-            up > 0.f && down > 0.f && pitch_target.deg >= lo - .05f && pitch_target.deg <= hi + .05f &&
-            std::abs(error) <= 4.f && head_kd == head_command_kd;
+        const bool hold = pitch_target.rate == 0.f && step == 0.f && head_kd > 0.f &&
+                          head_kd == head_command_kd &&
+                          tune.head_pos_kp > 0.f && tune.head_pos_ki > 0.f && std::abs(error) <= 4.f;
         if (!hold || i * error < 0.f) i = 0.f;
-        constexpr float recovery_speed = 50.f;
-        const float world_rate = manual ? drive + i : std::clamp(drive + i, -recovery_speed, recovery_speed);
-        const float desired = tune.neck_head_ff * neck_vel_deg + pitch_sign * world_rate;
-        const float speed = manual && tune.head_jog_speed_deg_s > 0.f ? tune.head_jog_speed_deg_s : head_jog_speed_deg_s;
+        const float feedback = tune.head_pos_kp * error + i;
+        const float desired = manual ? head_velocity_ff * pitch_target.rate + feedback
+            : tune.neck_head_ff * neck_vel_deg + std::clamp(feedback, -50.f, 50.f);
+        const float speed = manual && tune.head_jog_speed_deg_s > 0.f ?
+            tune.head_jog_speed_deg_s : head_jog_speed_deg_s;
         const float max_speed = pitch_slow ? std::min(speed, head_filtered_speed_deg_s) : speed;
-        float motor_rate = paused || capacity <= 0.f ? 0.f : std::clamp(desired, -max_speed, max_speed);
-        // 界外反打时，速度差产生的阻尼本身不能超出限矩，否则 MIT 只能退回被动制动。
+        head_plan_deg_s = head_kd > 0.f ? std::clamp(desired, -max_speed, max_speed) : 0.f;
         const float measured = head_fb.data.velocity * kBubinRad2Deg;
-        if (forbid_negative) motor_rate = std::min(motor_rate, std::max(0.f, measured + capacity));
-        if (forbid_positive) motor_rate = std::max(motor_rate, std::min(0.f, measured - capacity));
+        const bool still = manual ? std::abs(measured) <= 5.f :
+            std::abs(pitch_rate_deg_s) <= 5.f && std::abs(neck_vel_deg) <= 5.f &&
+            std::abs(neck_vel_deg - measured) <= 5.f;
+        if (hold && still && std::abs(desired) < max_speed && (manual || std::abs(feedback) < 50.f))
+            i = std::clamp(i + tune.head_pos_ki * error * dt, -head_pos_i_max_deg_s, head_pos_i_max_deg_s);
+
         head_model_nm = tune.head_gravity_scale * BubinPitch::head_gravity(neck_fb.data.position);
-        float no_integral = 0.f;
-        const auto head_out = BubinPitch::mit_command(motor_rate * kBubinDeg2Rad,
-            head_fb.data.velocity, head_kd, head_model_nm, tune.head_max_torque_nm,
-            no_integral, 0.f, forbid_negative, forbid_positive);
-        // 静止保持和归位共用积分。速度、力矩或回平限速饱和时不积累。
-        if (hold && std::abs(pitch_rate_deg_s) <= 5.f && std::abs(rel_rate) <= 5.f &&
-            std::abs(neck_vel_deg) <= 5.f && world_rate == drive + i &&
-            std::abs(desired) < std::min(max_speed, capacity) &&
-            std::abs(head_out.estimated) < tune.head_max_torque_nm && head_out.tff == head_model_nm) {
-            i = std::clamp(i + tune.head_imu_ki * error * dt, -head_imu_i_max_deg_s, head_imu_i_max_deg_s);
-        }
-        head_plan_deg_s = head_out.velocity * kBubinRad2Deg;
         neck_tff_log = neck_out.tff;
-        head_tff_log = head_out.tff;
+        head_tff_log = head_model_nm;
         neck_mit_vel_rad_s = neck_out.velocity;
-        head_mit_vel_rad_s = head_out.velocity;
+        head_mit_vel_rad_s = head_plan_deg_s * kBubinDeg2Rad;
         head_command_kd = head_kd;
         neck_tau_est_nm = neck_out.estimated;
-        head_tau_est_nm = head_out.estimated;
+        head_tau_est_nm = head_tff_log + head_kd * (head_mit_vel_rad_s - head_fb.data.velocity);
         if (!std::isfinite(neck_tau_est_nm) || !std::isfinite(head_tau_est_nm)) {
             bubin_lock("Pitch 合成力矩无效");
             return;
         }
         neck_motor.set_pos_vel(0.f, neck_mit_vel_rad_s, neck_tff_log);
-        head_motor.set_pos_vel(0.f, head_mit_vel_rad_s, head_tff_log,
-            Hardware::DMMotor::TimedDamping{head_command_kd, oldest + std::chrono::milliseconds(16)});
+        head_motor.set_pos_vel(0.f, head_mit_vel_rad_s, head_tff_log, head_command_kd);
 
         if (!robot_set->yaw_sweep.enabled && !robot_set->wheel_bench.enabled) return;
         const auto yaw_fb = yaw_motor.feedback();
@@ -1655,10 +1612,10 @@ namespace
             robot_set->bubin_neck_torque = nfb.data.torque;
             robot_set->bubin_neck_status = nfb.raw.status;
             robot_set->bubin_head_actual_deg = hfb.data.position * kBubinRad2Deg;
-            // 兼容旧编码器曲线：由世界角误差换算，仅用于显示，不参与控制。
-            robot_set->pitch_target_deg = pitch_target.deg;
-            robot_set->bubin_head_target_deg = robot_set->bubin_head_actual_deg +
-                Config::Bubin::pitch_sign * (pitch_target.deg - pitch_deg);
+            robot_set->bubin_head_target_deg = pitch_target.deg;
+            // 旧版世界角列只作显示，依据当前姿态估算，不能送回控制器。
+            robot_set->pitch_target_deg = pitch_target.manual ? pitch_deg + Config::Bubin::pitch_sign *
+                (pitch_target.deg - robot_set->bubin_head_actual_deg) : 0.f;
             robot_set->bubin_head_cmd_deg = robot_set->bubin_head_target_deg;
             robot_set->bubin_head_torque = hfb.data.torque;
             robot_set->neck_plan_deg_s = neck_plan_deg_s;
@@ -1760,9 +1717,6 @@ namespace
         const int s1 = rc.s1, s2 = rc.s2;
         const auto rc_now_ms = bubin_steady_ms();
         const bool rc_ok = rc.fresh(rc_now_ms, rc_timeout_ms);
-        // 100 ms 是总机失联锁机窗口。高速头部单独使用更短的输入租约，
-        // 防止控制线程继续复用旧满杆帧走完一段明显行程。
-        if (!rc.fresh(rc_now_ms, head_manual_rc_timeout_ms)) ch1 = 0;
         const bool centered = rc.centered(rc_deadband);
         if (robot_set->yaw_sweep.enabled) {
             const auto fb = yaw_motor.feedback();
@@ -2015,8 +1969,9 @@ namespace
         const float pitch_rate_deg = pitch_filt_valid ? pitch_rate_deg_s : 0.0f;
         const char *state_txt = bubin_state == BubinState::Locked ? "locked" :
                                 bubin_state == BubinState::Drive ? "drive" : "hold";
-        const float head_display_deg = hfb.data.position * kBubinRad2Deg +
-            Config::Bubin::pitch_sign * (pitch_target.deg - pitch_deg);
+        const float head_display_deg = pitch_target.deg;
+        const float world_display_deg = pitch_target.manual ? pitch_deg + Config::Bubin::pitch_sign *
+            (pitch_target.deg - hfb.data.position * kBubinRad2Deg) : 0.f;
         std::ostringstream bubin_csv;
         bubin_csv << std::fixed << std::setprecision(6) << now_s << ",," << state_txt << "," << (armed_snap ? 1 : 0) << ","
                   << (homing_snap ? 1 : 0) << "," << mode << "," << static_cast<int>(neck_state)
@@ -2071,11 +2026,11 @@ namespace
                   << "," << follow_ff << "," << tune.yaw_rate_ff << "," << tune.follow_rate_ff
                   << std::setprecision(6) << "," << tune.follow_kp << "," << tune.follow_ki
                   << "," << tune.follow_kd << std::setprecision(3)
-                  << "," << pitch_target.deg << "," << pitch_target.suspended << "," << level_paused
+                  << "," << world_display_deg << ",0" << "," << level_paused
                   << "," << neck_plan_deg_s << "," << neck_plan_accel
                   << "," << nfb.data.velocity * kBubinRad2Deg << "," << hfb.data.velocity * kBubinRad2Deg
                   << "," << neck_integral << ",0," << neck_tff_log << "," << head_tff_log
-                  << "," << (pitch_target.suspended ? 0 : 1) << "," << pitch_target.rate << "," << csv_log.dropped()
+                  << ",1" << "," << pitch_target.rate << "," << csv_log.dropped()
                   << "," << head_plan_deg_s << "," << tune.neck_head_ff << "," << 0.f
                   << "," << tune.neck_speed_deg_s << "," << tune.neck_accel_deg_s2
                   << "," << 0.f
@@ -2106,7 +2061,7 @@ namespace
                   << "," << pitch_request_deg_s << "," << tune.head_jog_speed_deg_s
                   << ",0,0"
                   << "," << head_command_kd << "," << pitch_slow
-                  << ",1," << pitch_target.integral_deg_s << "," << tune.head_imu_ki
+                  << ",1," << pitch_target.integral_deg_s << "," << tune.head_pos_ki
                   << "," << (!sweep.enabled && !robot_set->wheel_bench.enabled)
                   << "," << std::quoted(last_lock, '"', '"') << "\n";
         csv_log.push(std::move(bubin_csv).str());
@@ -2175,7 +2130,7 @@ namespace
                              "lock_yaw_trip_deg_s,lock_yaw_world_deg_s,lock_yaw_pred_deg_s,"
                              "lock_yaw_diff_deg_s,lock_yaw_diff_valid,lock_count,pitch_request_deg_s,"
                              "head_jog_speed_deg_s,head_accel_deg_s2,head_decel_deg_s2,head_command_kd,"
-                             "pitch_slow,yc_simple,pitch_i_deg_s,head_imu_ki,yc_continuous,last_lock_reason\n";
+                             "pitch_slow,yc_simple,pitch_i_deg_s,head_pos_ki,yc_continuous,last_lock_reason\n";
                 csv_log.push(std::move(bubin_csv).str());
                 std::printf("日志 CSV: %s\n", fname);
             }

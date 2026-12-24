@@ -74,22 +74,25 @@ struct Dwell {
     }
 };
 
-// 手动目标直接积分摇杆；rate 只为遥测记录目标角变化，不参与调速。
+// B 模式使用电机坐标，deg 和 rate 都以 4310 编码器正向为正。
+// 切换控制源时从实测角接管，不能把世界角或上次的目标当作电机位置。
 struct Target {
     float deg = 0.f, rate = 0.f, integral_deg_s = 0.f;
-    bool suspended = false;
+    bool manual = false;
 
-    void update(float request, float step, float dt, float measured, float lo, float hi) {
-        // 松杆锁定目标，反打从实测位置开始，不必先走完旧方向误差。
-        rate = 0.f;
-        if (request != 0.f) {
-            if (request * (deg - measured) < 0.f) deg = std::clamp(measured, lo, hi);
-            const float next = std::clamp(deg + request * dt, lo, hi);
-            rate = (next - deg) / dt;
-            deg = next;
+    void update(bool enabled, float measured, float velocity, float step, float dt) {
+        if (manual != enabled) {
+            manual = enabled;
+            deg = measured;
+            integral_deg_s = 0.f;
         }
-        if (step != 0.f) deg = std::clamp(deg + step, lo, hi);
+        rate = enabled ? velocity : 0.f;
+        if (!enabled) {
+            deg = measured;
+            return;
+        }
+        if (rate * (deg - measured) < 0.f) deg = measured;
+        deg += rate * dt + step;
     }
 };
-
 }  // namespace Gimbal::BubinPitch

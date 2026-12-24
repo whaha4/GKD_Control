@@ -126,10 +126,9 @@ namespace Robot
             float follow_max_out = 6.0f;
             float follow_max_iout = 0.f;
 
-            float head_imu_kp = 30.f;
-            float head_imu_ki = 10.f;
+            float head_pos_kp = 30.f;
+            float head_pos_ki = 10.f;
             float head_motor_kd = 1.5f;
-            float head_max_torque_nm = 5.0f;
             float head_jog_speed_deg_s = 230.0f;
 
             float neck_pos_kp = 50.0f;

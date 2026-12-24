@@ -38,7 +38,7 @@ static void schedule_test() {
     assert(bench.advance(start) && bench.next == start + 5ms);
 }
 
-static void timed_damping(CAN &bus) {
+static void command_damping(CAN &bus) {
     using namespace Hardware;
     using namespace std::chrono;
     // A nonzero configured Kp makes it possible to detect a stale position loop.
@@ -60,19 +60,18 @@ static void timed_damping(CAN &bus) {
         assert(frame.can_id == 5 && frame.len == 8 && !std::memcmp(frame.data, expected.data, 8));
     };
 
-    head.set_pos_vel(.25f, -3.8f, .45f, DMMotor::TimedDamping{.75f, deadline});
+    head.set_pos_vel(.25f, -3.8f, .45f, .75f);
     expect(deadline - 1ms, .25f, -3.8f, 6.f, .75f, .45f);
     for (float kd : {0.f, 2.5f, 5.f}) {
-        head.set_pos_vel(.25f, -1.f, .45f, DMMotor::TimedDamping{kd, deadline});
+        head.set_pos_vel(.25f, -1.f, .45f, kd);
         expect(deadline - 1ms, .25f, -1.f, 6.f, kd, .45f);
     }
-    // The deadline is exclusive. New feedback alone cannot revive an expired command.
-    expect(deadline, 0, 0, 0, 1.5f, 0);
+    // Feedback remains online. The old 16 ms deadline no longer changes the MIT frame.
     head.unpack(fb);
-    expect(deadline + 1ms, 0, 0, 0, 1.5f, 0);
+    expect(deadline + 20ms, .25f, -1.f, 6.f, 5.f, .45f);
     assert(!head.faulted());
     head.set_pos_vel(-.1f, 1.2f, -.3f);
-    expect(deadline + 2ms, -.1f, 1.2f, 6.f, 1.5f, -.3f);
+    expect(deadline + 21ms, -.1f, 1.2f, 6.f, 1.5f, -.3f);
 }
 
 // Exercise the actual B-mode path between the Scope command and outgoing frame.
@@ -204,7 +203,7 @@ int main() {
     CAN bus("mock");
     IO::io<CAN>.insert(bus);
     schedule_test();
-    timed_damping(bus);
+    command_damping(bus);
     DMMotor motor(DMMotorConfig(DMMotorType::DM4310, "mock", 7, 0x17, 0.f, 1.5f));
     motor.enable();
     can_frame fb{};
@@ -257,7 +256,9 @@ int main() {
         assert(reply.starts_with("ERR"));
     }
     assert(gains.neck_speed_deg_s == neck_speed_deg_s && gains.neck_accel_deg_s2 == neck_accel_deg_s2);
-    assert(gains.head_imu_ki == head_imu_ki);
+    IO::handle_command("SET head_max_torque_nm 5",rs,reply,now);
+    assert(reply.starts_with("ERR"));
+    assert(gains.head_pos_ki == head_pos_ki);
     assert(gains.head_motor_kd == head_motor_kd);
     for (auto kd : {0.f, 2.5f, 5.f}) {
         IO::handle_command("SET head_motor_kd " + std::to_string(kd),rs,reply,now);
@@ -269,12 +270,12 @@ int main() {
     }
     IO::handle_command("SET head_motor_kd " + std::to_string(head_motor_kd),rs,reply,now);
     assert(gains.head_motor_kd == head_motor_kd);
-    IO::handle_command("SET head_imu_ki 0",rs,reply,now);
-    assert(reply.starts_with("OK SET") && gains.head_imu_ki == 0.f);
-    IO::handle_command("SET head_imu_ki 30",rs,reply,now);
-    assert(reply.starts_with("OK SET") && gains.head_imu_ki == 30.f);
-    IO::handle_command("SET head_imu_ki 30.1",rs,reply,now);
-    assert(reply.starts_with("ERR") && gains.head_imu_ki == 30.f);
+    IO::handle_command("SET head_pos_ki 0",rs,reply,now);
+    assert(reply.starts_with("OK SET") && gains.head_pos_ki == 0.f);
+    IO::handle_command("SET head_pos_ki 30",rs,reply,now);
+    assert(reply.starts_with("OK SET") && gains.head_pos_ki == 30.f);
+    IO::handle_command("SET head_pos_ki 30.1",rs,reply,now);
+    assert(reply.starts_with("ERR") && gains.head_pos_ki == 30.f);
     assert(gains.yaw_angle_kp==yaw_angle_kp && gains.yaw_angle_ki==yaw_angle_ki && gains.yaw_angle_kd==yaw_angle_kd);
     assert(gains.yaw_rate_kp==yaw_rate_kp && gains.yaw_rate_ki==yaw_rate_ki && gains.yaw_rate_kd==yaw_rate_kd);
     assert(gains.follow_kp==follow_kp && gains.follow_ki==follow_ki && gains.follow_kd==follow_kd);
