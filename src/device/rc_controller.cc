@@ -58,6 +58,12 @@ namespace Device
             rc.ch4 = pkg.ch4;
             rc.s1 = pkg.s1;
             rc.s2 = pkg.s2;
+            // S2 上保留给 Bubin 的保持/重新使能，右键沿用老步兵。
+            robot_set->auto_aim_status = valid && pkg.mouse_r && pkg.s2 != S2_UP;
+            if (!robot_set->auto_aim_status || !continuous) {
+                robot_set->is_aiming = false;
+                robot_set->cv_fire = false;
+            }
             rc.stamp(now_ms, valid, pkg.s2 != S2_UP, Config::Bubin::rc_deadband,
                      Config::Bubin::rc_timeout_ms);
         }

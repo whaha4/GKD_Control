@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 
 #include "UI.hpp"
+#include "control/ramp.hpp"
 #include "gimbal/gimbal_config.hpp"
 #include "macro_helpers.hpp"
 #include "referee_runtime.hpp"
@@ -153,6 +154,7 @@ namespace Gimbal
 #ifdef CONFIG_BUBIN
         shoot.init(robot);
         imu.enable();
+        bubin_init_auto_aim();
         Hardware::DMMotorManager::register_motor(neck_motor);
         Hardware::DMMotorManager::register_motor(head_motor);
         Hardware::DMMotorManager::register_motor(yaw_motor);
@@ -602,13 +604,6 @@ namespace
     constexpr float kBubinRad2Deg = 57.29577951308232f;
     constexpr float kBubinDeg2Rad = 0.017453292519943295f;
 
-    float bubin_approach(float cur, float target, float step) {
-        if (std::abs(target - cur) <= step) {
-            return target;
-        }
-        return cur + std::copysign(step, target - cur);
-    }
-
     float bubin_wrap180f(float deg) {
         float r = std::fmod(deg + 180.0f, 360.0f);
         if (r < 0.0f) {
@@ -629,6 +624,45 @@ namespace
             std::chrono::steady_clock::now().time_since_epoch()).count());
     }
 }  // namespace
+
+    void GimbalT::bubin_init_auto_aim() {
+        auto *socket = IO::io<SOCKET>["AUTO_AIM_CONTROL"];
+        socket->add_client(config.header, config.auto_aim_ip, config.auto_aim_port);
+        socket->register_callback_key(config.header, [this](const Robot::Auto_aim_control &vc) {
+            if (!std::isfinite(vc.yaw_set) || !std::isfinite(vc.pitch_set)) return;
+            std::lock_guard lock(robot_set->bubin_mtx);
+            receive_auto_aim = std::chrono::steady_clock::now();
+            if (!robot_set->auto_aim_status || robot_set->bubin_fault ||
+                !robot_set->bubin_rc.fresh(bubin_steady_ms(), Config::Bubin::rc_timeout_ms)) return;
+
+            // 直接复用老步兵字段（rad）。不写 Bubin 的运动目标和发射输出。
+            robot_set->gimbalT_1_yaw_set = vc.yaw_set;
+            robot_set->gimbalT_1_pitch_set = vc.pitch_set;
+            robot_set->cv_fire = vc.fire;
+            robot_set->is_aiming = true;
+        });
+        socket->start_auto_aim();
+    }
+
+    void GimbalT::bubin_update_auto_aim() {
+        {
+            std::lock_guard lock(robot_set->bubin_mtx);
+            if (!robot_set->bubin_rc.fresh(bubin_steady_ms(), Config::Bubin::rc_timeout_ms))
+                robot_set->auto_aim_status = false;
+            if (!robot_set->auto_aim_status || robot_set->bubin_fault ||
+                std::chrono::steady_clock::now() - receive_auto_aim > std::chrono::milliseconds(300)) {
+                robot_set->is_aiming = false;
+                robot_set->cv_fire = false;
+            }
+        }
+
+        // 老步兵协议直接发送 IMU 欧拉角（rad），不取多圈 yaw 或电机角。
+        if (!sample.has_quat || !std::isfinite(sample.yaw) || !std::isfinite(sample.pitch) ||
+            !std::isfinite(sample.roll)) return;
+        const Robot::SendAutoAimInfo pkg{
+            config.header, sample.yaw, sample.pitch, sample.roll, Config::Bubin::auto_aim_red};
+        IO::io<SOCKET>["AUTO_AIM_CONTROL"]->send(pkg);
+    }
 
     float GimbalT::bubin_neck_deg() const {
         return neck_motor.feedback().data.position * kBubinRad2Deg;
@@ -1092,7 +1126,7 @@ namespace
         } else if (homing_step == HomingStep::YawZero) {
             neck_key_dir = 0;
             if (robot_set->yaw_sweep.enabled || robot_set->wheel_bench.enabled)
-                yaw_target_deg = bubin_approach(yaw_target_deg, 0.0f, yaw_home_speed_deg_s * dt);
+                yaw_target_deg = UserLib::Ramp::advance(yaw_target_deg, 0.f, yaw_home_speed_deg_s * dt);
             const auto feedback = yaw_motor.feedback();
             const float rel = feedback.data.position * kBubinRad2Deg - yaw_zero_deg;
             const float velocity = feedback.data.velocity * kBubinRad2Deg;
@@ -1230,10 +1264,11 @@ namespace
                 pitch_target_delta_pending += c.head_pitch_delta;
                 c.head_pitch_delta = 0;
             } else {
+                const float step = yaw_home_speed_deg_s * dt;
                 if (!homing) yaw_target_deg = 0;
                 else if (zeroing)
-                    yaw_target_deg = bubin_approach(yaw_target_deg, 0.f, yaw_home_speed_deg_s * dt);
-                yaw_cmd_deg = bubin_approach(yaw_cmd_deg, yaw_target_deg, yaw_home_speed_deg_s * dt);
+                    yaw_target_deg = UserLib::Ramp::advance(yaw_target_deg, 0.f, step);
+                yaw_cmd_deg = UserLib::Ramp::advance(yaw_cmd_deg, yaw_target_deg, step);
                 const float limit = std::min({tune.yaw_rel_limit_nm, tune.yaw_max_torque_nm, tune.yaw_tau_limit});
                 if (zeroing) {
                     // 归零用多圈相对角 PD，零速阻尼由 ID7 的 MIT Kd 提供。
@@ -1281,7 +1316,7 @@ namespace
             deg = measured;
         }
         if (centering) {
-            deg = bubin_approach(deg, head_zero_deg, head_filtered_speed_deg_s * std::min(dt, .010f));
+            deg = UserLib::Ramp::advance(deg, head_zero_deg, head_filtered_speed_deg_s * std::min(dt, .010f));
             centering = deg != head_zero_deg;
         } else {
             if (rate * (deg - measured) < 0.f) deg = measured;
@@ -1614,8 +1649,8 @@ namespace
                 yaw_loop.reset();
             }
             if (!homing) yaw_target_deg = 0;
-            yaw_cmd_deg = bubin_approach(yaw_cmd_deg, yaw_target_deg,
-                                         yaw_home_speed_deg_s * std::min(dt, 0.010f));
+            yaw_cmd_deg = UserLib::Ramp::advance(yaw_cmd_deg, yaw_target_deg,
+                                                yaw_home_speed_deg_s * std::min(dt, 0.010f));
         }
         const float yaw_tff = yaw_loop.step(tune, world,
             world ? yaw_world_target_deg : yaw_cmd_deg,
@@ -2199,6 +2234,7 @@ namespace
             now_s = std::chrono::duration<double>(tic - t0).count();
             bubin_tick(schedule.pitch_dt, schedule.yaw_dt);
             bubin_publish_telemetry();
+            bubin_update_auto_aim();
 #ifdef GKD_ENABLE_PRINT
             bubin_show();
 #endif

@@ -5,6 +5,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -24,23 +25,33 @@ namespace IO
         void task();
         void add_client(uint8_t header, std::string ip, int port);
 
+#ifdef CONFIG_BUBIN
+        // IO::insert 先启动接收线程。等客户端和回调都注册好再分发数据。
+        void start_auto_aim() { auto_aim_ready.store(true); }
+#endif
+
         template<typename T>
         void send(const T &pkg) {
+            if (sockfd < 0) return;
             uint8_t header = *(uint8_t *)(&pkg);
-            // LOG_INFO("header %d client: %d\n", header, clients.find(header)->second.sin_addr.s_addr);
+            const auto it = clients.find(header);
+            if (it == clients.end()) return;
             auto n = sendto(
                 sockfd,
                 (const char *)(&pkg),
                 sizeof(pkg),
-                MSG_CONFIRM,
-                (const struct sockaddr *)&clients.find(header)->second,
-                sizeof(clients.find(header)->second));
+                MSG_CONFIRM | MSG_DONTWAIT,
+                (const struct sockaddr *)&it->second,
+                sizeof(it->second));
             if(n == -1) {
                 LOG_ERR("error socket send");
             }  
         }
 
        private:
+#ifdef CONFIG_BUBIN
+        std::atomic<bool> auto_aim_ready{false};
+#endif
         int64_t port_num;
         int sockfd;
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <fstream>
 #include <memory>
 
@@ -135,6 +136,9 @@ namespace Gimbal
         double yaw_settled_s = -1;
         float yaw_freeze_deg = 0.f;
 
+        std::chrono::steady_clock::time_point receive_auto_aim{};
+        void bubin_init_auto_aim();
+        void bubin_update_auto_aim();
         void bubin_tick(float dt, float yaw_dt);
         void bubin_yaw_tick(float dt, const Robot::Robot_set::Bubin_rc_snapshot &rc);
         void bubin_yaw_only(float dt);

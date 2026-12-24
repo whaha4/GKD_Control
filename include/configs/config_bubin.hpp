@@ -25,6 +25,9 @@ namespace Config
         inline constexpr const char *dm_imu_port =
             "/dev/serial/by-id/usb-DM-Tech_DM-IMU-L1_DMIMU20250212-if00";
 
+        // 自瞄回传己方颜色，true 红方，false 蓝方（Bubin 暂未接裁判系统）。
+        inline constexpr bool auto_aim_red = true;
+
         // ---- 遥控 ----
         inline constexpr int rc_deadband = 35;
         inline constexpr uint64_t rc_timeout_ms = 100;
@@ -180,7 +183,7 @@ namespace Config
 
     const std::vector<std::string> CanInitList = { "can0", "can1" };
 
-    const std::vector<std::string> SocketInitList = {};
+    const std::vector<std::string> SocketInitList = { "AUTO_AIM_CONTROL" };
 
     const std::vector<std::tuple<std::string, int, int>> SerialInitList = {
         { "/dev/IMU_HERO", 115200, 2000 },
@@ -259,8 +262,8 @@ namespace Config
                 Hardware::DMMotorType::DM4310, "can1", 6, 0x16),
         },
         .header = 0x6A,
-        .auto_aim_ip = "",
-        .auto_aim_port = 0,
+        .auto_aim_ip = "127.0.0.1",
+        .auto_aim_port = 11453,
         .bubin_neck_motor_config = Hardware::DMMotorConfig(
             Hardware::DMMotorType::DM4340, "can1", 2, 0x12, 0.0f, 1.5f),
         .bubin_head_motor_config = Hardware::DMMotorConfig(

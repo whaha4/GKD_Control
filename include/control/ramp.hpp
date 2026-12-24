@@ -1,25 +1,33 @@
 #ifndef __RAMP_CONTROLLER__
 #define __RAMP_CONTROLLER__
-#include "types.hpp"
+#include <cmath>
 
 namespace UserLib
 {
     class Ramp
     {
        public:
-        explicit Ramp(fp32 acc, fp32 dt);
+        explicit Ramp(float acc, float dt);
         ~Ramp() = default;
-        void update(fp32 input);
-        void setAcc(fp32 acc_t);
+        // Variable-period callers supply the step for this tick and own the state.
+        static float advance(float current, float target, float max_step) {
+            const float delta = target - current;
+            if (std::abs(delta) > max_step)
+                return current + std::copysign(max_step, delta);
+            return target;
+        }
+
+        void update(float input);
+        void setAcc(float acc_t);
         void clear();
-        void clear(fp32 set_v);
+        void clear(float set_v);
 
        public:
-        fp32 out = 0.f;
+        float out = 0.f;
 
        private:
-        fp32 acc = 0.f; //加速度
-        fp32 dt = 0.f;
+        float max_step = 0.f;
+        float dt = 0.f;
     };
 
 }  // namespace Ramp

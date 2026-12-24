@@ -201,7 +201,16 @@ static void follow_position() {
         assert(std::abs(g.yaw_loop.tff + .03f*j*rad*12.f)<.00001f);
         expect_yaw_frame(1.5f, g.yaw_loop.tff);
     }
-    g.yaw_target_deg=g.yaw_cmd_deg=0;
+    // A short final step must land on zero, even after a late or early tick.
+    for (float dir : {-1.f, 1.f}) {
+        g.yaw_target_deg = g.yaw_cmd_deg = dir * .075f;
+        g.bubin_yaw_tick(.0005f, rc);
+        assert(std::abs(g.yaw_cmd_deg - dir * .060f) < .00001f);
+        g.bubin_yaw_tick(.0015f, rc);
+        assert(std::abs(g.yaw_cmd_deg - dir * .015f) < .00001f);
+        g.bubin_yaw_tick(.001f, rc);
+        assert(g.yaw_cmd_deg == 0 && g.yaw_target_deg == 0);
+    }
     for (float dir : {-1.f, 1.f}) {
         g.yaw_motor.data_.position=(yaw_zero_deg+dir*7.25f)*rad;
         g.yaw_motor.data_.velocity=-dir*60.f*rad;

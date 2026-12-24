@@ -13,6 +13,21 @@ struct Tune {
 
 int main() {
     for (float sign : {-1.f, 1.f}) {
+        // Vary the actual period mid-ramp, then reverse without resetting the rate.
+        CascadePid pid;
+        const Tune tune;
+        float expected = 0;
+        for (float direction : {sign, -sign, -sign}) {
+            for (float dt : {.0006f, .0014f, .001f, .0025f}) {
+                const float step = tune.yaw_accel_deg_s2 * dt;
+                pid.control(tune, direction * 90.f, 0, dt, tune.yaw_rate_limit,
+                            tune.yaw_tau_limit, 0, 0, step);
+                expected += direction * step;
+                assert(std::abs(pid.rate - expected) < .0001f);
+                assert(pid.angle_integral == 0);
+            }
+        }
+
         Cascade c;
         Tune p;
         Cascade::Time now{1s};

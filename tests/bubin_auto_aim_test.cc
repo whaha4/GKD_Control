@@ -1,0 +1,108 @@
+// Linux/WSL loopback only. Link like bubin_pitch_test.cc, without src/main.cc.
+#include <arpa/inet.h>
+#include <cassert>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <thread>
+
+#include "robot_controller.hpp"
+#include "io.hpp"
+
+using namespace std::chrono_literals;
+
+int main() {
+    static_assert(sizeof(Robot::Auto_aim_control) == 14);
+    static_assert(sizeof(Robot::SendAutoAimInfo) == 14);
+    static_assert(offsetof(Robot::Auto_aim_control, fire) == 9);
+    static_assert(offsetof(Robot::SendAutoAimInfo, red) == 13);
+    const int client = socket(AF_INET, SOCK_DGRAM, 0);
+    assert(client >= 0);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons(11453);
+    assert(bind(client, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
+    timeval timeout{1, 0};
+    assert(setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
+
+    Gimbal::GimbalT g(Config::gimbal_config);
+    g.robot_set = std::make_shared<Robot::Robot_set>();
+    auto &r = *g.robot_set;
+    Device::Rc_Controller rc(Config::rc_controller_serial);
+    rc.init(g.robot_set); // No serial device registered. Inject frames via unpack().
+    Types::ReceivePacket_RC_CTRL input{};
+    input.s1 = S1_MIDDLE;
+    input.s2 = S2_MIDDLE;
+    input.mouse_r = 1;
+    for (const auto &name : Config::SocketInitList) IO::io<SOCKET>.insert(name);
+    g.bubin_init_auto_aim();
+    g.sample.has_quat = true;
+    g.sample.yaw = -1.25f;
+    g.sample.pitch = .125f;
+    g.sample.roll = -.25f;
+    g.yaw_world_deg = 720.f;
+    g.bubin_update_auto_aim();
+    Robot::SendAutoAimInfo reply{};
+    socklen_t size = sizeof(addr);
+    assert(recvfrom(client, &reply, sizeof(reply), MSG_TRUNC,
+                    reinterpret_cast<sockaddr*>(&addr), &size) == sizeof(reply));
+    assert(ntohs(addr.sin_port) == 11451 && addr.sin_addr.s_addr == htonl(INADDR_LOOPBACK));
+    assert(reply.header == 0x6a && reply.red == Config::Bubin::auto_aim_red);
+    assert(reply.yaw == -1.25f && reply.pitch == .125f && reply.roll == -.25f);
+
+    const auto send_frame = [&](const Robot::Auto_aim_control &p, size_t n = 14) {
+        assert(sendto(client, &p, n, 0, reinterpret_cast<sockaddr*>(&addr), size) == ssize_t(n));
+    };
+    const auto wait_for_rx = [&](auto before) {
+        for (int i = 0; i < 100; ++i) {
+            {
+                std::lock_guard lock(r.bubin_mtx);
+                if (g.receive_auto_aim > before) return;
+            }
+            std::this_thread::sleep_for(1ms);
+        }
+        assert(false && "UDP callback timeout");
+    };
+    Robot::Auto_aim_control cmd{0x6a, .75f, -.125f, true};
+    send_frame(cmd);
+    wait_for_rx(std::chrono::steady_clock::time_point{});
+    assert(!r.is_aiming && !r.cv_fire);
+    rc.unpack(input);
+    const auto first = g.receive_auto_aim;
+    send_frame(cmd);
+    wait_for_rx(first);
+    assert(r.is_aiming && r.cv_fire && r.gimbalT_1_yaw_set == cmd.yaw_set &&
+           r.gimbalT_1_pitch_set == cmd.pitch_set);
+    assert(!r.bubin_fire && !r.bubin_drive && !r.bubin_armed);
+    assert(g.yaw_world_target_deg == 0 && g.pitch_target.deg == 0);
+    const auto good = g.receive_auto_aim;
+    send_frame(cmd, 6);
+    send_frame({0x37, 0, 0, false});
+    send_frame({0x6a, NAN, 0, false});
+    std::this_thread::sleep_for(20ms);
+    {
+        std::lock_guard lock(r.bubin_mtx);
+        assert(g.receive_auto_aim == good && r.cv_fire);
+        g.receive_auto_aim -= 301ms;
+    }
+    rc.unpack(input);
+    g.bubin_update_auto_aim();
+    assert(r.auto_aim_status && !r.is_aiming && !r.cv_fire);
+    send_frame(cmd);
+    wait_for_rx(good);
+    assert(r.is_aiming);
+    input.mouse_r = 0;
+    rc.unpack(input);
+    assert(!r.auto_aim_status && !r.cv_fire && !r.is_aiming);
+    input.s1 = S1_DOWN;
+    input.s2 = S2_UP;
+    rc.unpack(input);
+    assert(!r.auto_aim_status);
+    close(client);
+    std::printf("PASS Bubin UDP 11451/11453, 14-byte frames, IMU, red=%d, RC, timeout, isolation\n",
+                int(reply.red));
+    std::fflush(stdout);
+    std::_Exit(0); // The IO registry owns a process-lifetime receive thread.
+}

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bubin_yaw.hpp"
+#include "control/ramp.hpp"
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -65,7 +66,7 @@ struct CascadePid {
         if (!p.yaw_angle_ki || !output_limit) angle_integral = 0;
         else if (!ramp_limited && (!saturated || torque * error <= 0))
             angle_integral = integrate(angle_integral, p.yaw_angle_ki * error * dt, outer, vmax, 3.f);
-        const float limited = std::clamp(outer + angle_integral, rate - rate_step, rate + rate_step);
+        const float limited = UserLib::Ramp::advance(rate, outer + angle_integral, rate_step);
         rate = std::clamp(limited, -vmax, vmax);
 
         rate_error = rate - gyro_rad_s / rad;
