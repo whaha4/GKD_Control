@@ -97,7 +97,7 @@ namespace Config
         inline constexpr float contact_vel_deg_s = 1.5f;
         inline constexpr float contact_torque_margin_nm = 0.5f;
         inline constexpr float contact_confirm_s = 0.25f;
-        inline constexpr float preload_torque_nm = 0.5f;
+        inline constexpr float preload_torque_nm = 0.65f;
         inline constexpr float release_time_s = 0.5f;
         inline constexpr float neck_max_torque_nm = 5.0f;
         inline constexpr float neck_pos_kp = 50.0f;   // N·m/rad
