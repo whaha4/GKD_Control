@@ -1329,8 +1329,8 @@ namespace
         } else if (stick_deg && (!linked || deflected) && speed > 0.f && dt > 0.f) {
             linked = false;
             const float goal = std::clamp(head_zero_deg + *stick_deg, head_min_deg, head_max_deg);
-            // 反打时撤销原方向的超前量，不让同一杆位反复累加。
-            if ((goal - deg) * (deg - measured) < 0.f)
+            // 反打时撤销原方向的超前量。松杆时从上一目标按限速回平，避免目标跳变。
+            if (deflected && (goal - deg) * (deg - measured) < 0.f)
                 deg = std::clamp(measured, std::min(deg, goal), std::max(deg, goal));
             rate = std::clamp((goal - deg) / dt, -speed, speed);
             deg = UserLib::Ramp::advance(deg, goal, speed * dt);

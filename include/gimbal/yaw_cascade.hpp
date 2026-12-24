@@ -213,11 +213,11 @@ struct Cascade : CascadePid {
         const bool takeover = (phase == turning || phase == oscillating) &&
             (!x.middle || !x.neutral || moving);
         if (stop || takeover || (x.up && !was_up)) {
-            inhibit = stop && x.stick != 0;
+            inhibit = stop && moving;
             stop = false;
             capture(cancelled);
         }
-        if (x.stick == 0) inhibit = false;
+        if (!moving) inhibit = false;
         was_up = x.up;
         if (!x.up && !inhibit && moving) {
             phase = manual;

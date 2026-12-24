@@ -256,7 +256,7 @@ struct Rig {
     bool manual_motion(int dir, Move move, bool legacy=false) {
         using namespace Config::Bubin;
         start_hold();
-        // 13 拍满杆约为 14.95°，来回使用相同的输入时长。旧测试持续推杆。
+        // 位置控制下，准备阶段必须持续推杆才能保持在对侧。短推组松杆后应回平。
         const bool half=move==Move::Half;
         const bool interrupt=move==Move::Release || move==Move::Reverse;
         const double offset=reference_zero+top-head_at_top;
@@ -272,13 +272,13 @@ struct Rig {
         phase=legacy?"legacy_prep":"manual_prep";
         bool ok=true;
         for(int j=0;j<300 && ok;++j)
-            ok=sample(!half && j<(legacy?240:13) ? -dir*660.f : 0.f);
+            ok=sample(half ? 0.f : -dir*660.f);
         const double start=pitch();
         const char *name=half?"half":move==Move::Full?"full":move==Move::Release?"release":"reverse";
         char label[48];
         std::snprintf(label,sizeof(label),"manual_%s_%s",name,dir>0?"up":"down");
         phase=label;
-        double peak=0.,plan=0.,back=0.,torque=0.,estimate=0.,gap=0.;
+        double peak=0.,plan=0.,back=0.,torque=0.,estimate=0.,gap=0.,furthest=0.,reversed=0.;
         double at=0.,v_at=0.,extra=0.,settled=-1.,stop_s=-1.;
         int run95=0,longest95=0,run230=0,longest230=0,change=-1,paused=0;
         for(int j=0;j<400 && ok;++j) {
@@ -292,6 +292,8 @@ struct Rig {
             float stick=change<0 ? dir*660.f : move==Move::Release ? 0.f : -dir*660.f;
             if (!legacy && ((change<0 && j>=(half?13:26)) || (change>=0 && j-change>=15))) stick=0.f;
             ok=sample(stick);
+            furthest=std::max(furthest,dir*pitch());
+            if(change>=0) reversed=std::max(reversed,-dir*pitch());
             const double v=dir*(nv-hv)/rad;
             peak=std::max(peak,v);
             back=std::max(back,-v);
@@ -319,17 +321,21 @@ struct Rig {
             ok=ok && settled>=0. && std::abs(h-g.pitch_target.deg)<=.5;
             if (move==Move::Full)
                 ok=ok && plan>=229.99 && peak>=.9*head_jog_speed_deg_s &&
-                   peak<=1.15*head_jog_speed_deg_s && dir*pitch()>13.;
+                   peak<=1.15*head_jog_speed_deg_s && furthest>13.;
             if (interrupt) ok=ok && stop_s>=0. && stop_s<=.10;
-            if (move==Move::Reverse) ok=ok && dir*pitch() < -13.;
+            if (move==Move::Reverse) ok=ok && reversed>13.;
+            if (!legacy || move==Move::Release)
+                ok=ok && g.pitch_target.deg==head_zero_deg && std::abs(pitch())<1.;
+            else
+                ok=ok && (move==Move::Reverse ? -dir : dir)*pitch()>13.;
         }
         if(legacy) std::printf("legacy ");
         std::printf("%s %s %s start=%.2f end=%.2f peak=%.1f back=%.1f plan=%.1f "
-                    "n95=%d n230=%d angle=%.3f encoder=%.3f torque=%.3f est=%.3f "
+                    "n95=%d n230=%d reach=%.3f reverse=%.3f angle=%.3f encoder=%.3f torque=%.3f est=%.3f "
                     "gap=%.2f paused=%d switch=%.2f speed=%.1f brake_deg=%.3f stop_s=%.3f "
                     "settle_s=%.3f end_err=%.3f armed=%d\n",
                     L.name,label,ok?"OK":"FAIL",start,pitch(),peak,back,plan,longest95,longest230,
-                    angle,relative,torque,estimate,gap,paused,at,v_at,extra,stop_s,settled,
+                    furthest,reversed,angle,relative,torque,estimate,gap,paused,at,v_at,extra,stop_s,settled,
                     h-g.pitch_target.deg,int(g.armed));
         phase="initial";
         return ok;
@@ -343,7 +349,7 @@ struct Rig {
         // 在 15° 目标限位内测量带载末段响应，同时检查目标没有越界。
         double at12=-1,at14=-1;
         for (int j=0; j<300 && g.armed; ++j) {
-            tick(S2_MIDDLE,j<16 ? 660.f : 0.f);
+            tick(S2_MIDDLE,660.f);
             if (tick_hi>reference_limit || tick_lo<-reference_limit) return false;
             if (at12<0 && pitch()>=12.) at12=g.now_s;
             if (g.pitch_target.deg<head_min_deg) return false;
@@ -354,7 +360,7 @@ struct Rig {
                     L.name,at14<0 ? -1. : 1000*(at14-at12),pitch(),int(ok));
         return ok;
     }
-    // 同一编码器目标，对比松杆保持时的带载静差和卸载后的行程。
+    // 同一编码器目标，对比满杆保持时的带载静差和卸载后的行程。
     bool hold_load(int dir, float ki, double& error, double bias=.40) {
         using namespace Config::Bubin;
         start_hold();
@@ -366,7 +372,7 @@ struct Rig {
                 error=std::abs(g.pitch_target.deg-h);
                 head_bias_nm=0.;
             }
-            tick(S2_MIDDLE, j<13 ? dir*660.f : 0.f);
+            tick(S2_MIDDLE, dir*660.f);
             peak=std::max({peak, std::abs(tick_lo), std::abs(tick_hi)});
         }
         std::printf("%s hold dir=%d Ki=%.1f bias=%.2f loaded_err=%.3f peak=%.3f end=%.3f\n",

@@ -30,6 +30,8 @@ int main() {
     C::Input x{};
     auto step = [&] {
         t += std::chrono::milliseconds(std::lround(x.dt * 1000));
+        // Synthetic increments keep this PID test independent of receiver cadence.
+        x.stick_delta_deg = x.stick * p.yaw_rate_limit * x.dt;
         c.step(p,t,x);
         assert(std::isfinite(c.torque) && std::abs(c.torque) <= c.output_limit);
         assert(std::abs(c.rate) <= p.yaw_rate_limit);
