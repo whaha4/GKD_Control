@@ -34,8 +34,6 @@ int main() {
         Cascade::Input x{sign * 179, 0, 0, .001f, true, false, true, true};
         auto tick = [&] {
             now += 1ms;
-            // Synthetic increments keep this PID test independent of receiver cadence.
-            x.stick_delta_deg = x.stick * p.yaw_rate_limit * x.dt;
             c.step(p, now, x);
             assert(std::abs(c.torque) <= c.output_limit);
         };

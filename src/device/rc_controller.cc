@@ -51,15 +51,6 @@ namespace Device
             // 间隔已超时的首帧不能掩盖掉线，即使底盘线程刚好错过了超时点。
             const bool continuous = valid && rc.fresh(now_ms, Config::Bubin::rc_timeout_ms);
             BubinSafety::drive_allowed(*robot_set, continuous, pkg.s2 != S2_UP);
-            // 按接收帧累加，避免同一毫秒内的多帧丢失或 1 ms 控制环重复积分。
-            auto &pending = robot_set->bubin_pending_yaw_rad;
-            if (!continuous || pkg.s2 == S2_UP || robot_set->bubin_fault ||
-                !robot_set->bubin_yaw_world_control || robot_set->yaw_sweep.enabled ||
-                robot_set->wheel_bench.enabled) {
-                pending = 0.f;
-            } else {
-                pending += Config::Bubin::rc_axis(pkg.ch0) * GIMBAL_YAW_SENSITIVITY;
-            }
             rc.ch0 = pkg.ch0;
             rc.ch1 = pkg.ch1;
             rc.ch2 = pkg.ch2;

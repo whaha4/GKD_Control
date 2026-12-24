@@ -122,7 +122,6 @@ struct Cascade : CascadePid {
     struct Input {
         float angle, gyro_rad_s, stick, dt;
         bool up, middle, neutral, still;
-        float stick_delta_deg = 0.f; // 仅本拍新收到的增量，摇杆持续偏转时也可能为零
     };
     void reset() { *this = {}; }
     void hold() { stop = active; ready = false; }
@@ -209,29 +208,28 @@ struct Cascade : CascadePid {
     // their reference even when the chassis rotates underneath the gimbal.
     float update_target(Time now, const Input &x, float vmax, float kp) {
         using namespace std::chrono;
-        const bool moving = x.stick != 0 || x.stick_delta_deg != 0;
         const bool takeover = (phase == turning || phase == oscillating) &&
-            (!x.middle || !x.neutral || moving);
+            (!x.middle || !x.neutral || x.stick != 0);
         if (stop || takeover || (x.up && !was_up)) {
-            inhibit = stop && moving;
+            inhibit = stop && x.stick != 0;
             stop = false;
             capture(cancelled);
         }
-        if (!moving) inhibit = false;
+        if (x.stick == 0) inhibit = false;
         was_up = x.up;
-        if (!x.up && !inhibit && moving) {
+        if (!x.up && !inhibit && x.stick != 0) {
             phase = manual;
             tracking_goal = false;
-            stick_rate = std::clamp(x.stick_delta_deg / x.dt, -vmax, vmax);
+            stick_rate = x.stick * vmax;
             // Stop winding up a moving reference at the position loop's speed
             // limit. Never wrap a stalled target into the opposite direction.
             const float lead = wrap(goal - world);
             const float span = std::min(vmax / kp, 179.99f);
-            const float delta = x.stick_delta_deg;
+            const float delta = stick_rate * x.dt;
             const float advance = std::clamp(delta, std::min(0.f, -span - lead),
                                                     std::max(0.f, span - lead));
             goal = wrap(goal + advance);
-            return std::clamp(advance / x.dt, -vmax, vmax);
+            return advance / x.dt;
         } else if (phase == manual) {
             phase = holding;
             stick_rate = 0;

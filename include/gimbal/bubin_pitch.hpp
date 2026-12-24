@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <optional>
 
 namespace Gimbal::BubinPitch {
 inline constexpr float neck_torque_ceiling_nm = 10.f;  // DM4340 软件指令上限
@@ -95,9 +94,8 @@ struct Dwell {
 // 切入 B 时从实测角向标定水平点过渡，首次手动或联动输入结束回平。
 struct Target {
     float deg = 0.f, rate = 0.f, integral_deg_s = 0.f;
-    bool manual = false, centering = false, linked = false;
+    bool manual = false, centering = false;
 
-    void update(bool enabled, float measured, std::optional<float> stick_deg,
-                float speed, float step, float dt);
+    void update(bool enabled, float measured, float velocity, float step, float dt);
 };
 }  // namespace Gimbal::BubinPitch

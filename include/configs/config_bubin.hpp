@@ -30,8 +30,6 @@ namespace Config
         inline constexpr bool auto_aim_red = true;
 
         // ---- 遥控 ----
-        // 普通驾驶与老步兵共用线性换算。死区只用于回中判定和专用调试。
-        inline constexpr float rc_axis(float raw) { return raw / RC_SCALE; }
         inline constexpr int rc_deadband = 35;
         inline constexpr uint64_t rc_timeout_ms = 100;
         inline constexpr uint64_t neutral_hold_ms = 400;

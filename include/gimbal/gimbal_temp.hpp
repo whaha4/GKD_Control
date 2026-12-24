@@ -125,7 +125,7 @@ namespace Gimbal
         double release_start_s = 0.0;
         float release_from_preload = 0.f;
 
-        std::optional<float> pitch_stick_deg; // 相对水平的目标角，空值表示暂停摇杆控制
+        float pitch_request_deg_s = 0.f;
         bool pitch_slow = false;
         BubinPitch::Target pitch_target;
         float pitch_target_delta_pending = 0.f; // 来自 yaw 联动命令的头部 pitch 相对变化（°）
@@ -141,7 +141,7 @@ namespace Gimbal
         void bubin_init_auto_aim();
         void bubin_update_auto_aim();
         void bubin_tick(float dt, float yaw_dt);
-        void bubin_yaw_tick(float dt);
+        void bubin_yaw_tick(float dt, const Robot::Robot_set::Bubin_rc_snapshot &rc);
         void bubin_yaw_only(float dt);
         [[noreturn]] void bubin_task_run();
         bool bubin_try_arm();

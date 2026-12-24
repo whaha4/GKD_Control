@@ -1,6 +1,5 @@
 // Link without src/io/can.cc and src/io/scope_server.cc. No real CAN or network.
 #include "io.hpp"
-#include "device/rc_controller.hpp"
 #include "chassis/chassis.hpp"
 #include "user_lib.hpp"
 #include "gimbal/gimbal_temp.hpp"
@@ -36,7 +35,7 @@ static void chassis_test() {
         Chassis::bubin_wheel_targets(mix(deg), t.chassis_max_wheel_mps, t.chassis_accel_mps2, dt, target);
     };
     for (int raw : {-660, -330, -35, -1, 0, 1, 20, 35, 330, 660}) {
-        const float fraction = raw / 660.f;
+        const float fraction = std::copysign(std::max(0, std::abs(raw) - 35) / 625.f, float(raw));
         rc.ch3 = raw;
         assert(std::abs(mix(0)[1] - max_wheel_mps * fraction) < 1e-6f);
         rc.ch3 = 0;
@@ -194,7 +193,7 @@ static void follow_position() {
         rc.rx_ms = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
         g.now_s += .005;
         g.bubin_apply_controls(0,0,0,0,rc.s1,s2,.005f);
-        g.bubin_yaw_tick(.001f);
+        g.bubin_yaw_tick(.001f,rc);
         g.bubin_demo_tick(.005f);
         assert(g.armed && m.active);
         g.bubin_publish_shared();
@@ -224,51 +223,35 @@ static void follow_position() {
     tick(S2_MIDDLE, yaw_zero_deg - .3f, .5f * yaw_angle_kp + .5f * yaw_angle_ki * .001f);
     tick(S2_UP, yaw_zero_deg - .3f, 0);
     assert(m.phase == Trial::cancelled && rs.yaw_error_deg == 0);
-    // Exercise the real receiver callback without opening a serial port.
-    Device::Rc_Controller radio("mock-rc");
-    radio.init(g.robot_set);
-    Types::ReceivePacket_RC_CTRL pkt{};
-    pkt.s1 = S1_MIDDLE;
-    pkt.s2 = S2_MIDDLE;
-    pkt.ch4 = -660;
+    // Five independent 1 ms updates, each with a new torque command.
+    auto &rc = rs.bubin_rc;
+    rc.s2 = S2_MIDDLE;
+    rc.ch0 = 660;
     const float start = m.goal;
-    const float full = .005f / rad;
-    auto send = [&](int ch0) {
-        pkt.ch0 = ch0;
-        radio.unpack(pkt);
-        assert(rs.bubin_rc.ch4 == -660);
-    };
-    send(660);
     for (int i=1;i<=5;++i) {
-        g.bubin_yaw_tick(.001f);
-        assert(m.phase == Trial::manual && std::abs(m.error + full) < .001f);
-        assert(std::abs(m.rate) <= 5.f*i + .001f);
+        g.bubin_yaw_tick(.001f, rc);
+        assert(m.phase == Trial::manual && std::abs(m.error + .42f*i) < .001f);
+        assert(std::abs(m.rate + 5.f*i) < .001f);
         const auto count = frames.size();
         g.yaw_motor.send_frame(mock,steady_clock::now());
         assert(frames.size() > count);
         const auto expected = DMProtocol::encode_mit(0,0,0,0,m.torque,7,g.yaw_motor.ranges_);
         assert(!std::memcmp(frames.back().data,expected.data,8));
     }
-    // Three packets including release in one control interval. No timestamp deduplication.
-    send(330);
-    send(-20);
-    send(0);
-    g.bubin_yaw_tick(.001f);
-    const float total = full * (1.f + 310.f/660.f);
-    assert(std::abs(Gimbal::BubinYaw::wrap(m.goal-start)+total)<.001f);
-    assert(!rs.bubin_pending_yaw_rad);
+    rc.ch0=0;
     g.yaw_motor.data_.velocity = 551.f*rad;
     g.yaw_motor.data_.torque = 9.6f;
     g.yaw_motor.motor_measure_.tmos = 85;
-    g.bubin_yaw_tick(.001f);
+    g.bubin_yaw_tick(.001f,rc);
     g.bubin_demo_tick(.005f);
     assert(g.armed && !rs.rearm_blocked && m.phase==Trial::holding);
-    assert(std::abs(Gimbal::BubinYaw::wrap(m.goal-start)+total)<.001f);
+    assert(std::abs(m.rate + 20.f) < .001f);
+    assert(std::abs(Gimbal::BubinYaw::wrap(m.goal-start)+2.1f)<.001f);
     g.bubin_write_csv();
     g.mode='A';
     g.yaw_motor.data_.position=(yaw_zero_deg+12)*rad;
     g.yaw_motor.data_.velocity=0;
-    g.bubin_yaw_tick(.001f);
+    g.bubin_yaw_tick(.001f,rc);
     assert(!m.active && std::abs(m.error+.03f)<.001f && m.output_limit==1.2f);
     assert(std::abs(m.rate - (yaw_angle_kp + yaw_angle_ki*.001f)*m.error)<.0001f);
     g.yaw_motor.send_frame(mock,steady_clock::now());
@@ -286,7 +269,7 @@ static void follow_position() {
         assert(!std::memcmp(frames.back().data,frame.data,8));
     };
     for (int j=1;j<=5;++j) {
-        g.bubin_yaw_tick(.001f);
+        g.bubin_yaw_tick(.001f,rc);
         assert(std::abs(g.yaw_cmd_deg-(12-.12f*j))<.0001f);
         assert(!m.active && !m.rate_deriv_valid && !m.integral && !m.rate);
         assert(std::abs(g.yaw_loop.tff + .12f*j*rad*12.f)<.00001f);
@@ -295,17 +278,17 @@ static void follow_position() {
     // A short final step must land on zero, even after a late or early tick.
     for (float dir : {-1.f, 1.f}) {
         g.yaw_target_deg = g.yaw_cmd_deg = dir * .300f;
-        g.bubin_yaw_tick(.0005f);
+        g.bubin_yaw_tick(.0005f, rc);
         assert(std::abs(g.yaw_cmd_deg - dir * .240f) < .00001f);
-        g.bubin_yaw_tick(.0015f);
+        g.bubin_yaw_tick(.0015f, rc);
         assert(std::abs(g.yaw_cmd_deg - dir * .060f) < .00001f);
-        g.bubin_yaw_tick(.001f);
+        g.bubin_yaw_tick(.001f, rc);
         assert(g.yaw_cmd_deg == 0 && g.yaw_target_deg == 0);
     }
     for (float dir : {-1.f, 1.f}) {
         g.yaw_motor.data_.position=(yaw_zero_deg+dir*25.f)*rad;
         g.yaw_motor.data_.velocity=-dir*60.f*rad;
-        g.bubin_yaw_tick(.001f);
+        g.bubin_yaw_tick(.001f,rc);
         assert(m.saturated && m.output_limit == 5.f && g.yaw_loop.tff == -dir*5.f);
         expect_yaw_frame(1.5f, -dir*5.f);
     }
@@ -333,24 +316,9 @@ static void follow_position() {
     g.now_s+=.010;
     g.bubin_homing_step(.005f);
     assert(!g.homing);
-    g.bubin_yaw_tick(.001f);
+    g.bubin_yaw_tick(.001f,rc);
     assert(m.active && !m.error && !m.integral && !m.torque);
     expect_yaw_frame(0.f, 0.f);
-    // A hold command overrides pending motion even when the newest packet is centered.
-    send(660);
-    send(0);
-    m.hold();
-    g.bubin_yaw_tick(.001f);
-    assert(m.phase == Trial::cancelled && m.goal == g.yaw_world_deg);
-    send(660);
-    assert(rs.bubin_pending_yaw_rad > 0.f);
-    pkt.s2 = S2_UP;
-    send(660);
-    assert(!rs.bubin_pending_yaw_rad);
-    pkt.s2 = S2_MIDDLE;
-    send(330);
-    send(701);
-    assert(!rs.bubin_rc.valid && !rs.bubin_pending_yaw_rad);
 }
 
 int main() {

@@ -214,10 +214,10 @@ int main(int argc, char** argv) {
         assert(g.armed && target.deg == head_zero_deg-dir*15.f && !target.rate);
         float held = target.deg;
         r.head = held;
-        r.step(S2_MIDDLE,dir*27.f,dir*660.f);
+        r.step(S2_MIDDLE,dir*27.f);
         assert(target.deg == held && target.rate == 0.f && std::abs(g.head_plan_deg_s)<.01f);
         r.head += dir*2.f;
-        r.step(S2_MIDDLE,0,dir*660.f);
+        r.step(S2_MIDDLE,0);
         assert(std::abs(g.head_plan_deg_s + dir*2.f*head_pos_kp) < .01f);
         assert(dir*target.integral_deg_s < 0.f);
         r.step(S2_MIDDLE,0,-dir*660);
@@ -245,24 +245,9 @@ int main(int argc, char** argv) {
         assert(target.manual && target.centering && std::abs(target.deg-r.head+dir*.3f)<.001f);
         r.step(S2_MIDDLE,0,-dir*660.f);
         assert(!target.centering && std::abs(target.deg-r.head-dir*230.f*dt)<.001f);
-        // ch1 now selects a position. Holding half stick must not creep to the stop.
-        for (float raw : {330.f, 35.f, 20.f, 1.f, 0.f}) {
-            for (int j=0; j<50; ++j) {
-                r.head = target.deg;
-                r.step(S2_MIDDLE,0,dir*raw);
-            }
-            const float expected = head_zero_deg - dir * raw / 660.f * .3f / rad;
-            assert(std::abs(target.deg - expected)<.001f && !target.rate);
-        }
-        assert(target.deg == head_zero_deg);
-        // With lagging feedback, releasing the stick must still respect the target ramp.
-        for (int j=0; j<20; ++j) r.step(S2_MIDDLE,0,dir*660.f);
-        for (int j=0; j<20; ++j) {
-            const float before = target.deg;
-            r.step(S2_MIDDLE,0);
-            assert(std::abs(target.deg - before) <= head_jog_speed_deg_s*dt + .0001f);
-        }
-        assert(target.deg == head_zero_deg);
+        held = target.deg;
+        r.step(S2_MIDDLE,0);
+        assert(target.deg == held);
     }
     {
         Rig r(-134);
