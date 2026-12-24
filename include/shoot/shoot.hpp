@@ -41,7 +41,6 @@ namespace Shoot
         TriggerJam trigger_jam;
         std::chrono::steady_clock::time_point trigger_enable_deadline{};
         float friction_integral[2] = {0.0f, 0.0f};
-        float friction_currents[2] = {0.0f, 0.0f};
         [[noreturn]] void bubin_task();
         void set_bubin_fault(const char *reason);
 #else

@@ -80,6 +80,6 @@ struct Target {
     float deg = 0.f, rate = 0.f, integral_deg_s = 0.f;
     bool manual = false, centering = false;
 
-    void update(bool enabled, float measured, float velocity, float step, float dt);
+    void update(bool enabled, float measured, float velocity, float dt);
 };
 }  // namespace Gimbal::BubinPitch

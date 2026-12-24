@@ -19,7 +19,7 @@ struct BubinFollow {
         // ID7 already reports velocity. A single low-pass keeps encoder ripple
         // out of the derivative term without adding a second state machine.
         speed += dt / (.020f + dt) * (rotor - speed);
-        const float limit = std::min(p.follow_max_out, p.chassis_max_wheel_mps);
+        const float limit = std::min(p.follow_max_out, p.follow_wheel_limit_mps);
         if (!(limit > 0.f)) {
             reset();
             return 0;

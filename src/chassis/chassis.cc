@@ -177,7 +177,6 @@ namespace Chassis
         while (true) {
             const auto tic = std::chrono::steady_clock::now();
             Robot::Robot_set::Bubin_rc_snapshot rc{};
-            Robot::Robot_set::Bubin_tune tune{};
             bool wheels_ok = true;
             fp32 measured[4];
             for (int i = 0; i < 4; ++i) {
@@ -194,7 +193,6 @@ namespace Chassis
             {
                 std::lock_guard lock(robot_set->bubin_mtx);
                 rc = robot_set->bubin_rc;
-                tune = robot_set->bubin_tune;
                 rel_rad = robot_set->gimbalT_1_yaw_reletive;
                 // 只有云台 yaw 世界闭环（模式 B）激活时才使用 follow-gimbal；
                 // 模式 A 下 yaw 编码器锁定相对 0，残余小角度不应让底盘持续自转。
@@ -220,7 +218,7 @@ namespace Chassis
             }
 
             // 平移按云台相对角旋转（旧库 decomposition_speed 的分解方式，符号按实车标定）
-            const fp32 translation_limit = std::clamp(tune.chassis_max_wheel_mps, 0.01f, max_wheel_mps);
+            const fp32 translation_limit = std::clamp(follow_wheel_limit_mps, 0.01f, max_wheel_mps);
             const fp32 x0 = translation_limit * axis(rc.ch3);
             const fp32 y0 = translation_limit * config.lateral_sign * axis(rc.ch2);
             const fp32 heading = UserLib::rad_format(rel_rad);
@@ -232,7 +230,7 @@ namespace Chassis
             fp32 w_follow = 0.0f;
             // 平移变换用单圈朝向，跟随误差保留编码器圈数与方向。
             if (yaw_world_follow) {
-                w_follow = follow.step(tune, rel_rad, rotor_rad_s, follow_dt, config.follow_dir);
+                w_follow = follow.step(follow_params, rel_rad, rotor_rad_s, follow_dt, config.follow_dir);
             } else {
                 follow.reset();
             }
@@ -257,8 +255,8 @@ namespace Chassis
                 }
             }
 
-            if (tune.chassis_accel_mps2 > 0.0f) {
-                const fp32 step = tune.chassis_accel_mps2 * dt;
+            if (accel_mps2 > 0.0f) {
+                const fp32 step = accel_mps2 * dt;
                 fp32 max_delta = step;
                 for (int i = 0; i < 4; ++i) {
                     max_delta = std::max(max_delta, std::abs(request[i] - bubin_target[i]));
@@ -272,7 +270,7 @@ namespace Chassis
                 }
             }
 
-            // 软件速度环 PID
+            // 软件速度环 PI
             for (int i = 0; i < 4; ++i) {
                 if (std::abs(bubin_target[i]) < 0.01f) {
                     bubin_integral[i] = 0.0f;
@@ -280,15 +278,15 @@ namespace Chassis
                     continue;
                 }
                 const fp32 error = bubin_target[i] - measured[i];
-                const fp32 p = tune.chassis_kp * error;
+                const fp32 p = chassis_kp * error;
                 const fp32 raw = p + bubin_integral[i];
-                if (std::abs(raw) <= tune.chassis_max_out || raw * error <= 0.0f) {
+                if (std::abs(raw) <= chassis_current_limit || raw * error <= 0.0f) {
                     bubin_integral[i] = std::clamp(
-                        bubin_integral[i] + tune.chassis_ki * error * (dt / 0.002f),
-                        -tune.chassis_max_iout, tune.chassis_max_iout);
+                        bubin_integral[i] + chassis_ki * error * (dt / 0.002f),
+                        -chassis_integral_limit, chassis_integral_limit);
                 }
                 const fp32 out = std::clamp(p + bubin_integral[i],
-                                            -tune.chassis_max_out, tune.chassis_max_out);
+                                            -chassis_current_limit, chassis_current_limit);
                 motors[i].give_current = static_cast<int16_t>(out);
             }
             const auto elapsed = std::chrono::steady_clock::now() - tic;

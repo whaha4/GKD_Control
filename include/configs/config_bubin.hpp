@@ -37,10 +37,9 @@ namespace Config
         // ---- 底盘 ----
         inline constexpr float chassis_rpm_to_mps =
             6.28318530718f * 0.075f / (60.0f * 19.0f);
-        inline constexpr float max_wheel_mps = 0.70f;  // 平移及单轮台架
+        inline constexpr float max_wheel_mps = 0.70f;  // 平移上限
         // 原地跟随约 270 (°/s)/(m/s)，200°/s 需约 0.74 m/s，留出纠偏余量。
         inline constexpr float follow_wheel_limit_mps = 0.85f;
-        inline constexpr float turn_mps = 0.50f;
         inline constexpr float accel_mps2 = 2.5f;
         inline constexpr float chassis_kp = 15000.0f;
         inline constexpr float chassis_ki = 10.0f;
@@ -54,7 +53,6 @@ namespace Config
         inline constexpr float follow_kp = 1.2f;
         inline constexpr float follow_ki = 0.f;
         inline constexpr float follow_kd = 25.f;    // 等效速度系数 0.05
-        inline constexpr float follow_rate_ff = 0.f;
         inline constexpr float follow_max_out = 6.0f;
         inline constexpr float follow_max_iout = 0.f;
         inline constexpr uint32_t chassis_feedback_timeout_ms = 40;
@@ -108,11 +106,8 @@ namespace Config
 
         inline constexpr float yaw_zero_deg = -17.781f;
         // can0 ID7 DM4310. B 模式世界角跟踪；松杆后立即停止推进世界目标。
-        inline constexpr float yaw_speed_deg_s = 200.0f;
         inline constexpr float yaw_accel_deg_s2 = 5000.0f;
-        inline constexpr float yaw_bench_accel_deg_s2 = 350.f; // 旧整定和单轮台架使用原斜坡
-        inline constexpr float yaw_pos_kp = 20.0f;
-        // B 模式世界角 PID → 世界角速度 PID → ID7 MIT 纯力矩。原世界角参数仅供旧整定模式。
+        // B 模式世界角 PID → 世界角速度 PID → ID7 MIT 纯力矩。
         inline constexpr float yaw_angle_kp = 4.5f; // (deg/s) / deg
         inline constexpr float yaw_angle_ki = .2f; // (deg/s) / (deg·s)
         inline constexpr float yaw_angle_kd = .2f; // (deg/s) / (deg/s)
@@ -121,12 +116,8 @@ namespace Config
         inline constexpr float yaw_rate_kd = .008f; // Nm / (rad/s²)
         inline constexpr float yaw_rate_limit = 420.f; // B 模式世界角速度指令上限，deg/s
         inline constexpr float yaw_tau_limit = Hardware::DMProtocol::kDM4310.tmax; // 普通 B 模式串级限矩，N·m
-        inline constexpr float yaw_ki = 0.0f;
         inline constexpr float yaw_max_torque_nm = Hardware::DMProtocol::kDM4310.tmax;
-        inline constexpr float yaw_bench_torque_nm = 5.f; // 保留旧台架基线
-        inline constexpr float yaw_damp_nm_s_per_rad = 0.7f;
-        inline constexpr float yaw_rate_ff = 0.6f;
-        // A 模式和归位。编码器环不积分，默认只使用电机内部的 MIT 阻尼。
+        // 归零使用多圈相对角 PD 和 MIT 阻尼，A 模式使用相对角串级。
         inline constexpr float yaw_home_speed_deg_s = 30.0f;
         inline constexpr float yaw_home_tolerance_deg = 1.00f; // 仅判断 ID7 归零完成，不移动机械零点
         inline constexpr float yaw_rel_kp = 12.0f;
@@ -145,11 +136,8 @@ namespace Config
         inline constexpr auto yaw_period = std::chrono::milliseconds(1);
         inline constexpr auto pitch_period = std::chrono::milliseconds(5);
         inline constexpr float control_period_s = 0.005f; // Shoot
-        inline constexpr float show_period_s = 0.50f;
-        inline constexpr float log_period_s = 0.010f;
 
         // ---- 射击 ----
-        inline constexpr float friction_targets[2] = {25.0f, -25.0f}; // 输出轴 rad/s（兼容保留）
         inline constexpr float friction_speed_rad_s = 25.0f;
         // 两侧摩擦轮都达到目标速度的该比例后，才启动拨弹；达标后本次开火期间锁存
         inline constexpr float friction_ready_ratio = 0.95f;
@@ -161,7 +149,6 @@ namespace Config
         inline constexpr float friction_max_i = 300.0f;
         inline constexpr float friction_timeout_s = 0.10f;
         inline constexpr int friction_temp_limit = 80;
-        inline constexpr float trigger_speed = 10.0f;
         inline constexpr float trigger_sign = -1.0f;
         inline constexpr float trigger_max_speed = 10.0f;
         inline constexpr float trigger_guard_torque = 11.0f;
@@ -176,6 +163,46 @@ namespace Config
         inline constexpr float trigger_jam_cooldown_s = 0.10f;      // 反转后恢复前进、暂不判卡的窗口
         inline constexpr float trigger_jam_clear_s = 0.30f;         // 正常转动多久清零重试计数
         inline constexpr int trigger_jam_max_retries = 3;           // 连续脱困次数上限
+
+        // 控制器共用只读配置，离线测试可传入独立参数。
+        struct YawParams {
+            float yaw_angle_kp = Bubin::yaw_angle_kp;
+            float yaw_angle_ki = Bubin::yaw_angle_ki;
+            float yaw_angle_kd = Bubin::yaw_angle_kd;
+            float yaw_rate_kp = Bubin::yaw_rate_kp;
+            float yaw_rate_ki = Bubin::yaw_rate_ki;
+            float yaw_rate_kd = Bubin::yaw_rate_kd;
+            float yaw_rate_limit = Bubin::yaw_rate_limit;
+            float yaw_accel_deg_s2 = Bubin::yaw_accel_deg_s2;
+            float yaw_tau_limit = Bubin::yaw_tau_limit;
+            float yaw_max_torque_nm = Bubin::yaw_max_torque_nm;
+        };
+        inline constexpr YawParams yaw_params{};
+
+        struct PitchParams {
+            float head_pos_kp = Bubin::head_pos_kp;
+            float head_pos_ki = Bubin::head_pos_ki;
+            float head_motor_kd = Bubin::head_motor_kd;
+            float head_jog_speed_deg_s = Bubin::head_jog_speed_deg_s;
+            float neck_pos_kp = Bubin::neck_pos_kp;
+            float neck_ki = Bubin::neck_ki;
+            float neck_max_torque_nm = Bubin::neck_max_torque_nm;
+            float neck_speed_deg_s = Bubin::neck_speed_deg_s;
+            float neck_accel_deg_s2 = Bubin::neck_accel_deg_s2;
+            float neck_head_ff = Bubin::neck_head_ff;
+            float neck_gravity_scale = Bubin::neck_gravity_scale;
+            float head_gravity_scale = Bubin::head_gravity_scale;
+            float neck_default_gravity_nm = Bubin::neck_default_gravity_nm;
+        };
+        inline constexpr PitchParams pitch_params{};
+
+        struct FollowParams {
+            float follow_kp = Bubin::follow_kp;
+            float follow_kd = Bubin::follow_kd;
+            float follow_max_out = Bubin::follow_max_out;
+            float follow_wheel_limit_mps = Bubin::follow_wheel_limit_mps;
+        };
+        inline constexpr FollowParams follow_params{};
     }  // namespace Bubin
 
     using GimbalType = Gimbal::GimbalT;

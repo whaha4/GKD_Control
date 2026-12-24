@@ -8,10 +8,6 @@
 #include <cstdlib>
 #include <mutex>
 
-#ifdef CONFIG_BUBIN
-namespace BubinCfg = Config::Bubin;
-#endif
-
 namespace Robot
 {
     std::atomic<bool> bubin_stop_requested{false};
@@ -24,51 +20,6 @@ namespace Robot
             ,
             gimbal_sentry(Config::gimbal_config)) {
         robot_set = std::make_shared<Robot_set>();
-#ifdef CONFIG_BUBIN
-        auto &t = robot_set->bubin_tune;
-        t.chassis_kp = BubinCfg::chassis_kp;
-        t.chassis_ki = BubinCfg::chassis_ki;
-        t.chassis_max_out = BubinCfg::chassis_current_limit;
-        t.chassis_max_iout = BubinCfg::chassis_integral_limit;
-        t.chassis_accel_mps2 = BubinCfg::accel_mps2;
-        t.chassis_max_wheel_mps = BubinCfg::follow_wheel_limit_mps;
-        t.head_pos_kp = BubinCfg::head_pos_kp;
-        t.head_pos_ki = BubinCfg::head_pos_ki;
-        t.head_motor_kd = BubinCfg::head_motor_kd;
-        t.head_jog_speed_deg_s = BubinCfg::head_jog_speed_deg_s;
-        t.neck_pos_kp = BubinCfg::neck_pos_kp;
-        t.neck_ki = BubinCfg::neck_ki;
-        t.neck_max_torque_nm = BubinCfg::neck_max_torque_nm;
-        t.neck_speed_deg_s = BubinCfg::neck_speed_deg_s;
-        t.neck_accel_deg_s2 = BubinCfg::neck_accel_deg_s2;
-        t.neck_head_ff = BubinCfg::neck_head_ff;
-        t.neck_gravity_scale = BubinCfg::neck_gravity_scale;
-        t.head_gravity_scale = BubinCfg::head_gravity_scale;
-        t.neck_default_gravity_nm = BubinCfg::neck_default_gravity_nm;
-        t.yaw_pos_kp = BubinCfg::yaw_pos_kp;
-        t.yaw_angle_kp = BubinCfg::yaw_angle_kp;
-        t.yaw_angle_ki = BubinCfg::yaw_angle_ki;
-        t.yaw_angle_kd = BubinCfg::yaw_angle_kd;
-        t.yaw_rate_kp = BubinCfg::yaw_rate_kp;
-        t.yaw_rate_ki = BubinCfg::yaw_rate_ki;
-        t.yaw_rate_kd = BubinCfg::yaw_rate_kd;
-        t.yaw_rate_limit = BubinCfg::yaw_rate_limit;
-        t.yaw_tau_limit = BubinCfg::yaw_tau_limit;
-        t.yaw_ki = BubinCfg::yaw_ki;
-        t.yaw_rel_kp = BubinCfg::yaw_rel_kp;
-        t.yaw_rel_damp = BubinCfg::yaw_rel_damp;
-        t.yaw_rel_limit_nm = BubinCfg::yaw_rel_limit_nm;
-        t.yaw_damp_nm_s_per_rad = BubinCfg::yaw_damp_nm_s_per_rad;
-        t.yaw_ch0_sign = BubinCfg::yaw_ch0_sign;
-        t.friction_speed_rad_s = BubinCfg::friction_speed_rad_s;
-        t.friction_ready_ratio = BubinCfg::friction_ready_ratio;
-        t.trigger_speed_rad_s = BubinCfg::trigger_speed_rad_s;
-        t.trigger_jam_speed_rad_s = BubinCfg::trigger_jam_speed_rad_s;
-        t.trigger_jam_torque_nm = BubinCfg::trigger_jam_torque_nm;
-        t.trigger_jam_detect_s = BubinCfg::trigger_jam_detect_s;
-        t.trigger_jam_back_speed_rad_s = BubinCfg::trigger_jam_back_speed_rad_s;
-        t.trigger_jam_back_time_s = BubinCfg::trigger_jam_back_time_s;
-#endif
     }
 
     Robot_ctrl::~Robot_ctrl() = default;

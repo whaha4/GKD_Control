@@ -12,7 +12,10 @@ after_check(function(option)
 	option:set("basename", option:value())
 end)
 
-if get_config("type") ~= "bubin" then
+option_end()
+
+local robot = get_config("type") or "bubin"
+if robot ~= "bubin" then
     add_requires("serial")
 end
 
@@ -34,7 +37,7 @@ add_includedirs(
 	"./include/io",
 	"./include/shoot"
 )
-if get_config("type") == "bubin" then
+if robot == "bubin" then
     -- Use the tracked Linux serial implementation, including on an offline NUC.
     add_includedirs("3rdparty/include")
     add_files("3rdparty/src-serial/src/serial.cc",
@@ -47,7 +50,7 @@ end
 set_warnings("allextra")
 
 add_options("type")
-set_basename(get_config("type"))
+set_basename(robot)
 
 if is_mode("debug") then
 	add_defines("__DEBUG__")

@@ -12,6 +12,8 @@
 #ifdef CONFIG_BUBIN
 #include "gimbal/bubin_pitch.hpp"
 #include "gimbal/bubin_yaw.hpp"
+#include "gimbal/yaw_cascade.hpp"
+namespace Config::Bubin { struct PitchParams; }
 #endif
 #include "robot.hpp"
 #include "shoot.hpp"
@@ -82,7 +84,6 @@ namespace Gimbal
         float gyro_lp[3] = {0.f, 0.f, 0.f};
         float yaw_world_deg = 0.f;
         bool yaw_world_valid = false;
-        float yaw_world_target_deg = 0.f;
         bool yaw_world_control = false;
         BubinSafety::NeutralHold neutral_hold;
         double enable_deadline_s = -1.0;
@@ -121,11 +122,10 @@ namespace Gimbal
         float pitch_request_deg_s = 0.f;
         bool pitch_slow = false;
         BubinPitch::Target pitch_target;
-        float pitch_target_delta_pending = 0.f; // 来自 yaw 联动命令的头部 pitch 相对变化（°）
 
         float yaw_target_deg = 0.f;
         float yaw_cmd_deg = 0.f;
-        BubinYaw::Controller yaw_loop;
+        BubinYaw::Cascade yaw_cascade;
         BubinYaw::Rearm rearm;
         double yaw_settled_s = -1;
         float yaw_freeze_deg = 0.f;
@@ -139,9 +139,9 @@ namespace Gimbal
         [[noreturn]] void bubin_task_run();
         bool bubin_try_arm();
         Robot::Robot_set::Bubin_rc_snapshot bubin_read_rc() const;
-        void bubin_apply_controls(float ch0, float ch1, float ch2, float ch3, int s1, int s2, float dt);
+        void bubin_apply_controls(float ch1, int s1, int s2, float dt);
         void bubin_homing_step(float dt);
-        void bubin_demo_tick(float dt);
+        void bubin_pitch_tick(float dt, const Config::Bubin::PitchParams &params);
         void bubin_lock(const char *reason);
         void bubin_log(const char *fmt, ...);
         void bubin_publish_shared();
