@@ -145,6 +145,8 @@ namespace Config
         inline constexpr auto yaw_period = std::chrono::milliseconds(1);
         inline constexpr auto pitch_period = std::chrono::milliseconds(5);
         inline constexpr float control_period_s = 0.005f; // Shoot
+        // CAN1 上颈部/头部/拨弹 DM 电机的指令发送周期（ms），降低 CAN1 总线占用
+        inline constexpr int dm_can1_send_period_ms = 2;
         inline constexpr float show_period_s = 0.50f;
         inline constexpr float log_period_s = 0.010f;
         inline constexpr uint16_t scope_port = 9001;
@@ -258,15 +260,16 @@ namespace Config
             .trigger_speed_pid_config = { 5000.0f, 2.0f, 0.0f, 10000.0f, 9000.0f },
             .gimbal_id = 1,
             .dm_trigger_motor_config = Hardware::DMMotorConfig::velocity(
-                Hardware::DMMotorType::DM4310, "can1", 6, 0x16),
+                Hardware::DMMotorType::DM4310, "can1", 6, 0x16, Bubin::dm_can1_send_period_ms),
         },
         .header = 0x6A,
         .auto_aim_ip = "127.0.0.1",
         .auto_aim_port = 11453,
         .bubin_neck_motor_config = Hardware::DMMotorConfig(
-            Hardware::DMMotorType::DM4340, "can1", 2, 0x12, 0.0f, 1.5f),
+            Hardware::DMMotorType::DM4340, "can1", 2, 0x12, 0.0f, 1.5f, Bubin::dm_can1_send_period_ms),
         .bubin_head_motor_config = Hardware::DMMotorConfig(
-            Hardware::DMMotorType::DM4310, "can1", 5, 0x15, 0.0f, Bubin::head_motor_kd),
+            Hardware::DMMotorType::DM4310, "can1", 5, 0x15, 0.0f, Bubin::head_motor_kd,
+            Bubin::dm_can1_send_period_ms),
         .bubin_yaw_motor_config = Hardware::DMMotorConfig(
             Hardware::DMMotorType::DM4310, "can0", 7, 0x17, 0.0f, Bubin::yaw_motor_kd),
     };

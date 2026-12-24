@@ -199,22 +199,24 @@ namespace Hardware {
         float kp_;        // MIT 位置环 kp (N·m/rad)
         float kd_;        // MIT 位置环 kd (N·m·s/rad)
         DMControlMode mode_ = DMControlMode::MIT;
+        int send_period_ms_ = 1;  // 指令帧发送周期（ms）；反馈通常随指令帧返回，频率随之降低
         // 映射范围（寄存器 0x15~0x17）。电机的这几个寄存器改过、和型号默认值不一样时才需要给。
         std::optional<DMProtocol::Ranges> ranges_;
 
         // master_id 按手册的惯例取 CAN ID + 0x10；kp、kd 的默认值没有上过真机
         DMMotorConfig(const DMMotorType type, const std::string &can_name, const int id,
-                      const float kp = 10.f, const float kd = 1.5f) :
-            DMMotorConfig(type, can_name, id, id + 0x10, kp, kd) {}
+                      const float kp = 10.f, const float kd = 1.5f, const int send_period_ms = 1) :
+            DMMotorConfig(type, can_name, id, id + 0x10, kp, kd, send_period_ms) {}
 
         DMMotorConfig(const DMMotorType type, const std::string &can_name, const int id, const int master_id,
-                      const float kp, const float kd) :
-            type_(type), can_name_(can_name), id_(id), master_id_(master_id), kp_(kp), kd_(kd) {}
+                      const float kp, const float kd, const int send_period_ms = 1) :
+            type_(type), can_name_(can_name), id_(id), master_id_(master_id), kp_(kp), kd_(kd),
+            send_period_ms_(send_period_ms) {}
 
         // 速度模式：电机的寄存器 0x0A 要是 3。电机内部做速度闭环，不用 kp、kd。
         static DMMotorConfig velocity(const DMMotorType type, const std::string &can_name, const int id,
-                                      const int master_id) {
-            DMMotorConfig config(type, can_name, id, master_id, 0.f, 0.f);
+                                      const int master_id, const int send_period_ms = 1) {
+            DMMotorConfig config(type, can_name, id, master_id, 0.f, 0.f, send_period_ms);
             config.mode_ = DMControlMode::Velocity;
             return config;
         }
@@ -314,8 +316,10 @@ namespace Hardware {
             return mode_ == DMControlMode::Velocity ? target_velocity_ : target_;
         }
 
-        // DMMotorManager 的发送线程每毫秒调用一次
+        // DMMotorManager 的发送线程每毫秒检查一次，按各自 send_period_ms_ 发送
         void send_frame(IO::Can_interface &can, const std::chrono::steady_clock::time_point &now);
+        int send_period_ms_ = 1;
+        std::chrono::steady_clock::time_point next_send_{};
 
     private:
         friend void DMMotorManager::register_motor(DMMotor &motor);

@@ -32,7 +32,8 @@ namespace Hardware {
         ranges_(config.ranges_ ? *config.ranges_ : ranges_of(config.type_)),
         kp_(config.kp_),
         kd_(config.kd_),
-        mode_(config.mode_) {
+        mode_(config.mode_),
+        send_period_ms_(std::max(1, config.send_period_ms_)) {
         const auto &type = config.type_;
         const auto &can_name = config.can_name_;
         const auto id = config.id_;
@@ -318,7 +319,15 @@ namespace Hardware {
                         continue;
                     }
                     for (const auto motor: can_block.motors_) {
+                        if (now < motor->next_send_) {
+                            continue;
+                        }
                         motor->send_frame(*can_block.can_, now);
+                        const auto period = std::chrono::milliseconds(motor->send_period_ms_);
+                        motor->next_send_ += period;
+                        if (motor->next_send_ <= now) {
+                            motor->next_send_ = now + period;
+                        }
                     }
                 }
                 data_lock.unlock();
