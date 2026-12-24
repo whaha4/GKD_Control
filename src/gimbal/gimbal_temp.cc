@@ -997,18 +997,12 @@ namespace
     bool GimbalT::bubin_try_arm() {
         using namespace Config::Bubin;
         bool chassis_ok = false;
-        bool friction_ok = false;
         {
             std::lock_guard lock(robot_set->bubin_mtx);
             chassis_ok = robot_set->bubin_chassis_ok;
-            friction_ok = robot_set->bubin_friction_ok;
         }
         if (!chassis_ok) {
             bubin_log("使能失败：底盘 4 个轮子反馈不全");
-            return false;
-        }
-        if (!friction_ok) {
-            bubin_log("使能失败：摩擦轮 3508 反馈不全");
             return false;
         }
         if (neck_motor.offline() || head_motor.offline() || yaw_motor.offline()) {
@@ -1368,7 +1362,7 @@ namespace
         if (neck_state == NeckState::Approach) {
             level_paused = !level_ok;
             const float fb_tau = neck_fb.data.torque;
-            // 顶位前 8° 开始慢行，前 4° 取未接触时的基准。
+            // 进入接近段后，在接触窗口前采集未接触时的力矩基准。
             if (level_ok && neck_actual < contact_window_low_deg &&
                 neck_vel_deg > contact_vel_deg_s && neck_vel_deg <= neck_approach_entry_deg_s &&
                 fb_tau > .8f && fb_tau <= params.neck_default_gravity_nm + contact_torque_margin_nm) {

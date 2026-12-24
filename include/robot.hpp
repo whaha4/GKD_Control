@@ -82,7 +82,6 @@ namespace Robot
         bool bubin_shoot_allowed = false; // 拨弹允许使能（武装且不在归位）
         bool bubin_fire = false;          // S1 高位：摩擦轮+拨弹同时转
         bool bubin_chassis_ok = false;    // 4 个底盘轮反馈正常
-        bool bubin_friction_ok = false;   // 2 个摩擦轮反馈正常
         bool bubin_fault = false;
         std::string bubin_fault_reason;
         // Pitch uses wheel motion and trigger torque for its stationary and firing filters.

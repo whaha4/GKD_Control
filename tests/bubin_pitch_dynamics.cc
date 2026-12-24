@@ -477,7 +477,7 @@ int main(int argc,char **argv) {
         Rig cycle(l,file);
         if (cycle.neck_cycle()) ++cycle_ok; else ok=false;
         Rig r(l,file);
-        std::puts("default 60/700");
+        std::printf("default %.0f/%.0f\n", Config::Bubin::neck_speed_deg_s, Config::Bubin::neck_accel_deg_s2);
         if(!r.test())ok=false;
         std::puts("reduced acceleration 60/450");
         Rig previous(l,nullptr);
