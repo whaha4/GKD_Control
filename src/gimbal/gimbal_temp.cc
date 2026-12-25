@@ -903,6 +903,8 @@ namespace Gimbal
                 yaw_cmd_deg = UserLib::Ramp::advance(yaw_cmd_deg, yaw_target_deg, step);
                 const float limit = std::min({zeroing ? yaw_home_limit_nm : tune.yaw_rel_limit_nm,
                                               tune.yaw_max_torque_nm, tune.yaw_tau_limit});
+                if (mode == 'A' && !homing) c.relative_rate.update(fb.data.velocity, dt);
+                else c.relative_rate = {};
                 if (zeroing) {
                     // 归零用多圈相对角 PD，零速阻尼由 ID7 的 MIT Kd 提供。
                     c.clear_pid();
@@ -913,7 +915,8 @@ namespace Gimbal
                     c.torque = std::clamp(pd, -limit, limit);
                     c.saturated = std::abs(pd) >= limit;
                 } else {
-                    c.control(tune, yaw_cmd_deg - rel, fb.data.velocity, dt,
+                    const float velocity = c.relative_rate.valid ? c.relative_rate.filtered : fb.data.velocity;
+                    c.control(tune, yaw_cmd_deg - rel, velocity, dt,
                               std::min(yaw_rel_speed_deg_s, tune.yaw_rate_limit), limit);
                 }
             }

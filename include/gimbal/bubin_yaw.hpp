@@ -10,7 +10,7 @@ namespace Gimbal::BubinYaw {
         return std::remainder(deg, 360.0f);
     }
 
-    // 只滤波世界竖直轴角速度，航向角直接来自 IMU 0x03。
+    // IMU 世界角速度与 ID7 相对角速度复用一阶低通，各自保存历史。
     struct WorldRate {
         float raw = 0, filtered = 0;
         bool valid = false;

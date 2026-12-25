@@ -306,7 +306,27 @@ static void follow_position() {
     g.yaw_motor.send_frame(mock,steady_clock::now());
     auto expected=DMProtocol::encode_mit(0,0,0,0,m.torque,7,g.yaw_motor.ranges_);
     assert(!std::memcmp(frames.back().data,expected.data,8));
-    g.homing=true;
+    // A filters ID7 speed with the actual dt. Chassis feedback stays raw.
+    g.yaw_motor.data_.velocity = 13.f*rad;
+    g.bubin_yaw_tick(.001f, rc);
+    assert(std::abs(m.rate - m.rate_error - 1.f) < .0001f);
+    assert(rs.follow_rotor_rad_s == 13.f*rad);
+    g.bubin_yaw_tick(.002f, rc);
+    assert(std::abs(m.rate - m.rate_error - (1.f + 12.f/7.f)) < .0001f);
+    // B uses its own IMU history. Re-entering A starts at the current ID7 speed.
+    g.mode = 'B';
+    g.bubin_yaw_tick(.001f, rc);
+    assert(m.active && !m.relative_rate.valid && m.rate_error == 0.f);
+    g.mode = 'A';
+    g.yaw_motor.data_.velocity = -3.f*rad;
+    g.bubin_yaw_tick(.001f, rc);
+    assert(std::abs(m.rate - m.rate_error + 3.f) < .0001f);
+    g.homing = true;
+    g.homing_step = G::HomingStep::Raise;
+    g.yaw_motor.data_.velocity = 2.f*rad;
+    g.bubin_yaw_tick(.001f, rc);
+    assert(!m.relative_rate.valid && std::abs(m.rate - m.rate_error - 2.f) < .0001f);
+    g.yaw_motor.data_.velocity = 0;
     g.homing_step=G::HomingStep::YawZero;
     g.yaw_target_deg=g.yaw_cmd_deg=12;
     g.mode='B'; // Neck is already in Hold, but Yaw still owns the homing command.
