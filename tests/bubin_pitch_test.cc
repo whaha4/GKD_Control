@@ -84,10 +84,9 @@ static void test_head_kd() {
     }
     kd = head_motor_kd;
     r.step(S2_MIDDLE,0,660);
-    assert(g.pitch_target.rate == -head_jog_speed_deg_s);
-    const float expected = -head_velocity_ff * head_jog_speed_deg_s + head_pos_kp * (g.pitch_target.deg-r.head);
-    assert(std::abs(g.head_plan_deg_s - expected) < .01f);
-    assert(g.head_tau_est_nm < -5.f);
+    assert(g.pitch_target.rate == head_jog_speed_deg_s);
+    assert(g.head_plan_deg_s == -head_jog_speed_deg_s);
+    assert(std::abs(g.head_tau_est_nm - (g.head_tff_log + g.head_command_kd*g.head_mit_vel_rad_s)) < .001f);
 }
 
 int main(int argc, char** argv) {
@@ -95,14 +94,14 @@ int main(int argc, char** argv) {
     test_head_kd();
     if (argc == 2 && std::string_view(argv[1]) == "--head-kd") return 0;
     {
-        static_assert(head_motor_kd == 1.5f && head_jog_speed_deg_s == 230.f);
+        static_assert(head_motor_kd == 1.05f && head_pos_kp == 12.f && head_jog_speed_deg_s == 230.f);
         static_assert(neck_speed_deg_s == 120.f && neck_accel_deg_s2 == 1400.f);
         static_assert(neck_approach_deg_s == 14.f && neck_slow_zone_deg == neck_max_deg - 5.5f);
         static_assert(contact_confirm_s == .20f && pitch_settle_s == .015f && release_time_s == .30f);
         const Robot::Robot_set::Bubin_tune defaults{};
         static_assert(neck_max_torque_nm == 10.f);
         assert(defaults.neck_max_torque_nm == neck_max_torque_nm);
-        assert(defaults.head_motor_kd == head_motor_kd);
+        assert(defaults.head_motor_kd == head_motor_kd && defaults.head_pos_kp == head_pos_kp);
         assert(defaults.head_pos_ki == head_pos_ki && head_pos_ki > 0.f);
         assert(defaults.neck_speed_deg_s == neck_speed_deg_s && defaults.neck_accel_deg_s2 == neck_accel_deg_s2);
         for (float sign : {-1.f,1.f}) {
@@ -209,66 +208,54 @@ int main(int argc, char** argv) {
             else assert(std::abs(r.g.neck_cmd_deg-neck_min_deg-bottom_margin_deg)<.01f);
         }
     }
-    // On entry the residual from IMU leveling is removed in encoder coordinates.
-    static_assert(head_zero_deg == 141.58f && head_min_deg == 126.58f && head_max_deg == 156.58f);
-    {
-        Rig r(-67.3f);
-        r.head = 141.903f;
-        r.contact();
-        r.step(S2_MIDDLE, -.293f);
-        assert(r.g.pitch_target.deg == head_zero_deg && r.g.head_plan_deg_s < 0.f);
-        r.head = head_zero_deg;
-        r.step(S2_MIDDLE, -.293f);
-        assert(std::abs(r.g.head_plan_deg_s - r.g.pitch_target.integral_deg_s) < .01f);
-    }
-    // B tracks the encoder independently of the IMU. Test both physical directions.
+    static_assert(imu_pitch_min_deg == -15.f && imu_pitch_max_deg == 15.f);
+    static_assert(head_min_deg == 126.58f && head_max_deg == 156.58f);
     for (float dir : {-1.f, 1.f}) {
         Rig r(-67.3f);
         r.contact();
         auto& g = r.g;
         auto& target = g.pitch_target;
-        assert(target.manual && std::abs(target.deg-r.head)<.001f);
-        const float initial = target.deg;
-        r.step(S2_MIDDLE,dir*25.f,0,0,dir*5.f);
-        assert(target.deg == initial && std::abs(g.head_plan_deg_s)<.01f);
-        for (int j=0;j<200;++j) r.step(S2_MIDDLE,dir*25.f,dir*660.f,0,dir*5.f);
-        assert(g.armed && target.deg == head_zero_deg-dir*15.f && !target.rate);
-        float held = target.deg;
-        r.head = held;
-        r.step(S2_MIDDLE,dir*27.f);
-        assert(target.deg == held && target.rate == 0.f && std::abs(g.head_plan_deg_s)<.01f);
+        assert(target.manual && target.deg == 0.f);
+        // Encoder displacement alone does not change the world-angle error.
         r.head += dir*2.f;
         r.step(S2_MIDDLE,0);
+        assert(std::abs(g.head_plan_deg_s)<.01f);
+        r.step(S2_MIDDLE,dir*2.f);
+        assert(std::abs(g.head_plan_deg_s-dir*2.f*head_pos_kp)<.01f);
+        for (int j=0;j<200;++j) r.step(S2_MIDDLE,0,dir*660.f);
+        assert(g.armed && target.deg == dir*15.f && !target.rate);
+        r.step(S2_MIDDLE,dir*15.f);
+        assert(target.deg == dir*15.f && !target.rate && std::abs(g.head_plan_deg_s)<.01f);
+        r.step(S2_MIDDLE,dir*13.f);
         assert(std::abs(g.head_plan_deg_s + dir*2.f*head_pos_kp) < .01f);
         assert(dir*target.integral_deg_s < 0.f);
-        r.step(S2_MIDDLE,0,-dir*660);
-        assert(!target.integral_deg_s && std::abs(target.deg-r.head-dir*230.f*dt)<.001f);
-        held=target.deg;
+        r.step(S2_MIDDLE,dir*13.f,-dir*660);
+        assert(!target.integral_deg_s && std::abs(target.deg-dir*(13.f-230.f*dt))<.001f);
+        const float held = target.deg;
         g.pitch_target_delta_pending = dir*3.f;
         r.step(S2_MIDDLE,1.f);
         r.step(S2_MIDDLE,2.f);
-        assert(std::abs(target.deg-held+dir*3.f)<.001f && !g.pitch_target_delta_pending);
+        assert(std::abs(target.deg-held-dir*3.f)<.001f && !g.pitch_target_delta_pending);
         g.bubin_publish_telemetry();
-        assert(g.robot_set->bubin_head_target_deg==target.deg);
+        assert(g.robot_set->pitch_target_deg==target.deg);
         g.pitch_target_delta_pending = dir*30.f;
         r.step(S2_MIDDLE,0);
-        assert(target.deg == head_zero_deg-dir*15.f);
-        r.head = target.deg - dir*.2f;
-        r.step(S2_MIDDLE,0,dir*660);
-        assert(!target.rate && dir*g.head_plan_deg_s > 0.f);
+        assert(target.deg == dir*15.f);
+        r.head = head_zero_deg-dir*15.2f;
+        r.step(S2_MIDDLE,dir*13.f,dir*660);
+        assert(!target.rate && !g.head_plan_deg_s && !target.integral_deg_s);
         assert(std::abs(g.head_tff_log - head_gravity(r.neck*rad)) < .001f);
-        r.step(S2_MIDDLE,0,-dir*660);
-        assert(dir*(target.deg-r.head)>1.f && dir*target.rate>0.f);
+        r.step(S2_MIDDLE,dir*13.f,-dir*660);
+        assert(dir*g.head_plan_deg_s>0.f && dir*target.rate<0.f);
         r.step(S2_DOWN,dir*8.f);
         assert(!target.manual && g.mode=='A' && dir*g.head_plan_deg_s > 49.f);
         r.head = head_zero_deg+dir*3.f;
         r.step(S2_MIDDLE,dir*6.f);
-        assert(target.manual && target.centering && std::abs(target.deg-r.head+dir*.3f)<.001f);
-        r.step(S2_MIDDLE,0,-dir*660.f);
-        assert(!target.centering && std::abs(target.deg-r.head-dir*230.f*dt)<.001f);
-        held = target.deg;
+        assert(target.manual && std::abs(target.deg-dir*6.f)<.001f && !g.head_plan_deg_s);
+        r.step(S2_MIDDLE,dir*6.f,-dir*660.f);
+        assert(std::abs(target.deg-dir*(6.f-230.f*dt))<.001f);
         r.step(S2_MIDDLE,0);
-        assert(target.deg == held);
+        assert(std::abs(target.deg-dir*(6.f-230.f*dt))<.001f);
     }
     {
         Rig r(-134);
@@ -470,7 +457,7 @@ int main(int argc, char** argv) {
         r.step(S2_MIDDLE,0);
         assert(g.neck_state == Neck::Approach);
         const float pos = g.neck_cmd_deg;
-        r.step(S2_MIDDLE,4.f);
+        r.step(S2_MIDDLE,5.f); // 回平速度饱和，不产生积分残留。
         assert(g.level_paused && !g.neck_plan_deg_s && g.neck_cmd_deg == pos);
         g.robot_set->bubin_tune.neck_speed_deg_s = 0.f;
         r.step(S2_MIDDLE,0);
@@ -606,8 +593,7 @@ int main(int argc, char** argv) {
         Rig r(-67.3f);
         r.contact();
         auto& g = r.g;
-        r.head -= 2.f;
-        for (int i=0; i<400; ++i) r.step(S2_MIDDLE,0);
+        for (int i=0; i<400; ++i) r.step(S2_MIDDLE,2.f);
         assert(g.pitch_target.integral_deg_s == head_pos_i_max_deg_s);
         g.robot_set->bubin_tune.head_pos_ki = 0.f;
         r.step(S2_MIDDLE,0);
@@ -615,9 +601,9 @@ int main(int argc, char** argv) {
         r.step(S2_MIDDLE,0,660.f);
         const float held = g.pitch_target.deg;
         r.step(S2_UP,0,660.f);
-        assert(g.pitch_target.deg < held && g.pitch_target.rate < 0);
+        assert(g.pitch_target.deg > held && g.pitch_target.rate > 0);
         r.step(S2_UP,0,660.f,0,0,S1_UP);
-        assert(g.pitch_target.rate < 0);
+        assert(g.pitch_target.rate > 0);
         g.bubin_lock("reset");
         assert(!g.pitch_target.manual && !g.pitch_target.integral_deg_s && !g.pitch_target.deg);
     }
@@ -626,7 +612,7 @@ int main(int argc, char** argv) {
         Rig home(-78.89f);
         home.g.homing = true;
         home.g.homing_step = G::HomingStep::Raise;
-        for(int j=0; j<60; ++j) home.step(S2_MIDDLE,-3.7f);
+        for(int j=0; j<60; ++j) home.step(S2_MIDDLE,-5.f);
         assert(home.g.level_paused && home.g.head_plan_deg_s < -49.f);
         assert(!home.g.pitch_target.integral_deg_s);
         home.step(S2_MIDDLE, -1.f);
@@ -641,7 +627,7 @@ int main(int argc, char** argv) {
         float peak=0.f;
         for (int i=0;i<25;++i) {
             r.step(S2_MIDDLE,0.f,dir*660.f,0,0,firing ? S1_UP : S1_MIDDLE);
-            const float rate=-dir*r.g.pitch_target.rate;
+            const float rate=dir*r.g.pitch_target.rate;
             assert(r.g.armed && rate>=0.f && rate<=60.001f);
             assert(std::abs(r.g.head_plan_deg_s)<=60.001f);
             peak=std::max(peak,rate);

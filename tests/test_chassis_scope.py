@@ -74,13 +74,13 @@ class AnalysisTest(unittest.TestCase):
 
     def test_head_tuning_limits(self):
         expected_params = {"head_jog_speed_deg_s": (230, 0, 230),
-                           "head_pos_kp": (30, 0, 30),
+                           "head_pos_kp": (12, 0, 30),
                            "head_pos_ki": (10, 0, 30),
-                           "head_motor_kd": (1.5, 0, 5),
+                           "head_motor_kd": (1.05, 0, 5),
                            "head_gravity_scale": (1.0, 0, 1.2)}
         head = DM_MODULES["head"]
         self.assertEqual(set(head["params"]), set(expected_params))
-        self.assertFalse({"pitch_target_deg", "head_cmd_deg", "head_plan_deg_s"} &
+        self.assertFalse({"head_target_deg", "head_cmd_deg", "head_plan_deg_s"} &
                          {trace[3] for trace in head["traces"].values()})
         for name, expected in expected_params.items():
             text, default, low, high = head["params"][name]
@@ -167,18 +167,18 @@ class GuiTest(unittest.TestCase):
                     a.draw(time.monotonic())
                 series = draw.call_args.args[1]
                 if key == "head":
-                    expected = {"head_target_deg", "head_actual_deg", "pitch_plan_deg_s",
+                    expected = {"pitch_target_deg", "imu_pitch_deg", "pitch_plan_deg_s",
                                 "imu_pitch_rate_deg_s", "head_mit_vel_deg_s", "head_velocity_deg_s",
                                 "head_tff_nm", "head_torque"}
                     for metric, channel in zip(a.metrics, ("pitch_plan_deg_s", "imu_pitch_rate_deg_s",
                                                            "head_mit_vel_deg_s", "head_velocity_deg_s")):
                         self.assertEqual(metric["text"], a._fmt_dm(keys.index(channel), "°/s"))
-                    self.assertIn(f"{keys.index('head_target_deg'):+.2f}°", a.head_move_info["text"])
+                    self.assertIn(f"{keys.index('pitch_target_deg'):+.2f}°", a.head_move_info["text"])
                     self.assertIn(f"4310 编码器角度  {keys.index('head_actual_deg'):+.2f}°", a.head_move_info["text"])
                     self.assertIn(f"IMU  {keys.index('imu_pitch_deg'):+.2f}°", a.head_move_info["text"])
                     state = a._dm_state({
                         "mode": ord("B"),
-                        "head_target_deg": keys.index("head_target_deg"),
+                        "pitch_target_deg": keys.index("pitch_target_deg"),
                         "head_actual_deg": keys.index("head_actual_deg"),
                         "imu_pitch_deg": keys.index("imu_pitch_deg"),
                     })
@@ -276,17 +276,17 @@ class GuiTest(unittest.TestCase):
                 self.assertEqual(str(a.dm_entries[k]["state"]), "disabled")
             a.disconnect("test")
 
-    def test_head_encoder_angle_fallback(self):
+    def test_head_world_angle_fallback(self):
         a = self.app
         a.set_module("head")
         a.draw(time.monotonic())
         self.assertNotEqual(a.readings["target"]["text"], "—")
-        # Do not display an IMU world target in place of a missing encoder target.
+        # Do not display an encoder target in place of a missing world target.
         a.sim = None
         a.clear()
         a.sock, peer = socket.socketpair()
         with peer:
-            a.rows.append(dict(t=.1, pitch_target_deg=144, head_cmd_deg=143, head_plan_deg_s=45,
+            a.rows.append(dict(t=.1, head_target_deg=144, head_cmd_deg=143, head_plan_deg_s=45,
                                imu_pitch_deg=2.5, head_tau_est_nm=-.5,
                                pitch_plan_deg_s=45, head_mit_vel_deg_s=-45))
             a.draw(time.monotonic())

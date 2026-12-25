@@ -391,7 +391,7 @@ class Scope:
             label(hold, "升降使用位置 PI 和重力补偿，MIT 目标速度为 0。\n顶位只保持重力基准和预紧力矩。",
                   12, MUTED, justify="left").pack(anchor="w", pady=(7, 2))
         elif key == "head":
-            label(motion, "A 模式 IMU 回平，B 模式锁编码器角度。\nKi 用于回平和保持，设为 0 关闭积分。\nMIT Kd 协议范围 0～5，0 关闭速度反馈。\nB 模式水平 141.58°，目标限幅 ±15°。",
+            label(motion, "A 模式 IMU 回平，B 模式保持 IMU 世界角。\nKi 用于回平和保持，设为 0 关闭积分。\nMIT Kd 协议范围 0～5，0 关闭速度反馈。\nB 模式世界角目标限幅 ±15°。",
                   12, MUTED, justify="left").pack(anchor="w", pady=(7, 2))
         if key == "yaw":
             for name, entry in self.dm_entries.items():
@@ -449,7 +449,7 @@ class Scope:
         self.analysis_hint.configure(text=self.chassis_hint if key == "chassis" else
             "世界目标与 IMU 同参考系，ID7 编码器测相对底盘速度" if key == "yaw" else
             "实线为反馈，虚线为目标或估算值  ·  目标速度取升降规划" if key == "neck" else
-            "B 模式目标与反馈均为 4310 电机角，抬头时角度减小。" if key == "head" else "")
+            "世界 Pitch 目标与 IMU 欧拉角同向，抬头为正。" if key == "head" else "")
         self._style_module_buttons()
         if key == "chassis":
             self.dm_panel.pack_forget()
@@ -1546,7 +1546,7 @@ class Scope:
             v = live.get(key)
             return "—" if v is None else f"{v:+.2f}°"
         self.head_move_info.configure(text=(
-            f"4310 目标  {fmt('head_target_deg')}   IMU  {fmt('imu_pitch_deg')}\n"
+            f"世界 Pitch 目标  {fmt('pitch_target_deg')}   IMU  {fmt('imu_pitch_deg')}\n"
             f"ID7 编码器   {fmt('yaw_actual_deg')}   世界 yaw {fmt('yaw_world_deg')}\n"
             f"4310 编码器角度  {fmt('head_actual_deg')}"))
         status = "等待连接普通驾驶版串级控制"
@@ -1701,10 +1701,10 @@ class Scope:
             states = {0: "Free", 1: "Approach", 2: "Hold", 3: "Release"}
             return f"模式 {mode_txt}  ·  颈部 {states.get(int(live.get('neck_state', -1)), '?')}"
         if self.module == "head":
-            target = self._fmt_dm(live["head_target_deg"], "°") if "head_target_deg" in live else "—"
+            target = self._fmt_dm(live["pitch_target_deg"], "°") if "pitch_target_deg" in live else "—"
             encoder = self._fmt_dm(live["head_actual_deg"], "°") if "head_actual_deg" in live else "—"
             imu = self._fmt_dm(live["imu_pitch_deg"], "°") if "imu_pitch_deg" in live else "—"
-            return f"模式 {mode_txt}  ·  4310 目标 {target}  ·  编码器 {encoder}  ·  IMU {imu}"
+            return f"模式 {mode_txt}  ·  世界 Pitch 目标 {target}  ·  编码器 {encoder}  ·  IMU {imu}"
         if self.module == "trigger":
             return f"状态 {live.get('trigger_status', 0):.0f}  ·  fire={live.get('fire', 0):.0f}  摩擦轮达标={live.get('friction_ready', 0):.0f}"
         if self.module == "yaw":
@@ -1780,7 +1780,7 @@ class Scope:
                   if self.module in ("yaw", "neck", "head") else "应用后将自动读回参数。"))
         if self.module in ("neck", "head") and self.sock and live and not locked:
             if f"{self.module}_tau_est_nm" not in live or (
-                    self.module == "head" and not {"head_target_deg", "head_actual_deg", "imu_pitch_deg",
+                    self.module == "head" and not {"pitch_target_deg", "head_actual_deg", "imu_pitch_deg",
                                                    "pitch_plan_deg_s", "head_mit_vel_deg_s"} <= live.keys()):
                 self.dm_hint.configure(text="旧版车端缺少部分通道。缺失值显示为 —，请更新 NUC。", fg=RED)
         if self.module == "head":

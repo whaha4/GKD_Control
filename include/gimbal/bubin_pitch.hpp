@@ -90,11 +90,10 @@ struct Dwell {
     }
 };
 
-// B 模式使用电机坐标，deg 和 rate 都以 4310 编码器正向为正。
-// 切入 B 时从实测角向标定水平点过渡，首次手动或联动输入结束回平。
+// deg 和 rate 为世界 Pitch 目标角和角速度，抬头为正。
 struct Target {
     float deg = 0.f, rate = 0.f, integral_deg_s = 0.f;
-    bool manual = false, centering = false;
+    bool manual = false;
 
     void update(bool enabled, float measured, float velocity, float step, float dt);
 };

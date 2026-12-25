@@ -345,7 +345,7 @@ namespace Gimbal
         if (!sample.has_gyro || !sample.has_euler) {
             return false;
         }
-        // 回平和遥测直接取 IMU 0x03 的 Pitch。
+        // 回平、保角和遥测直接取 IMU 0x03 的 Pitch。
         pitch_deg = sample.pitch * kBubinRad2Deg;
         return std::isfinite(pitch_deg);
     }
@@ -789,7 +789,7 @@ namespace Gimbal
 
         const bool is_mode_b_ready = (mode == 'B' && neck_state == NeckState::Hold);
         pitch_slow = s1 == S1_UP || fire_quiet_s > 0.f;
-        // 手柄正方向抬头，写入目标时转换为电机负方向。
+        // 手柄正方向抬头，仅输出到电机时转换方向。
         pitch_request_deg_s = is_mode_b_ready && !hold_switch
             ? bubin_axis(ch1) * (pitch_slow ? std::min(head_filtered_speed_deg_s, tune.head_jog_speed_deg_s)
                                              : tune.head_jog_speed_deg_s) : 0.f;
@@ -941,29 +941,16 @@ namespace Gimbal
     void BubinPitch::Target::update(bool enabled, float measured, float velocity, float step, float dt) {
         using namespace Config::Bubin;
         if (manual != enabled) {
-            manual = centering = enabled;
-            deg = measured;
+            manual = enabled;
+            deg = enabled ? measured : 0.f;
             integral_deg_s = 0.f;
         }
         rate = enabled ? velocity : 0.f;
-        if (!enabled) {
-            deg = measured;
-            return;
-        }
-        if (centering && (rate != 0.f || step != 0.f)) {
-            centering = false;
-            deg = measured;
-        }
-        if (centering) {
-            deg = UserLib::Ramp::advance(deg, head_zero_deg, head_filtered_speed_deg_s * std::min(dt, .010f));
-            centering = deg != head_zero_deg;
-        } else {
-            if (rate * (deg - measured) < 0.f) deg = measured;
-            deg += rate * dt + step;
-        }
-        deg = std::clamp(deg, head_min_deg, head_max_deg);
-        if ((std::min(deg, measured) <= head_min_deg && rate < 0.f) ||
-            (std::max(deg, measured) >= head_max_deg && rate > 0.f))
+        if (!enabled) return;
+        if (rate * (deg - measured) < 0.f) deg = measured;
+        deg = std::clamp(deg + rate * dt + step, imu_pitch_min_deg, imu_pitch_max_deg);
+        if ((std::min(deg, measured) <= imu_pitch_min_deg && rate < 0.f) ||
+            (std::max(deg, measured) >= imu_pitch_max_deg && rate > 0.f))
             rate = 0.f;
     }
 
@@ -1227,23 +1214,23 @@ namespace Gimbal
                 freeze_i ? 0.f : tune.neck_ki * err * dt, low);
         }
 
-        // A 模式回平并跟随实测颈速，B 模式只跟踪 4310 编码器目标。
+        // A 模式回平并跟随实测颈速，B 模式保持世界 Pitch。
         const bool manual = mode == 'B' && neck_state == NeckState::Hold && !homing;
         const float kd_max = head_motor.ranges_.kd_max;
         const auto kd_raw = Hardware::DMProtocol::to_uint(tune.head_motor_kd, 0.f, kd_max, 12);
         const float head_kd = Hardware::DMProtocol::to_float(kd_raw, 0.f, kd_max, 12);
-        const float request = head_kd > 0.f ? pitch_sign * pitch_request_deg_s : 0.f;
-        const float step = head_kd > 0.f ? pitch_sign * pitch_target_delta_pending : 0.f;
+        const float request = head_kd > 0.f ? pitch_request_deg_s : 0.f;
+        const float step = head_kd > 0.f ? pitch_target_delta_pending : 0.f;
         pitch_target_delta_pending = 0.f;
-        pitch_target.update(manual, head_now, request, step, dt);
-        const float error = manual ? pitch_target.deg - head_now : -pitch_sign * pitch_now;
+        pitch_target.update(manual, pitch_now, request, step, dt);
+        const float error = pitch_sign * (pitch_target.deg - pitch_now);
         auto &i = pitch_target.integral_deg_s;
-        const bool hold = !pitch_target.centering && pitch_target.rate == 0.f && step == 0.f && head_kd > 0.f &&
+        const bool hold = pitch_target.rate == 0.f && step == 0.f && head_kd > 0.f &&
                           head_kd == head_command_kd &&
                           tune.head_pos_kp > 0.f && tune.head_pos_ki > 0.f && std::abs(error) <= 4.f;
         if (!hold || i * error < 0.f) i = 0.f;
         const float feedback = tune.head_pos_kp * error + i;
-        const float desired = manual ? head_velocity_ff * pitch_target.rate + feedback
+        const float desired = manual ? pitch_sign * pitch_target.rate + feedback
             : tune.neck_head_ff * neck_vel_deg + std::clamp(feedback, -50.f, 50.f);
         const float speed = manual && tune.head_jog_speed_deg_s > 0.f ?
             tune.head_jog_speed_deg_s : head_jog_speed_deg_s;
@@ -1308,10 +1295,9 @@ namespace Gimbal
             robot_set->bubin_neck_torque = nfb.data.torque;
             robot_set->bubin_neck_status = nfb.raw.status;
             robot_set->bubin_head_actual_deg = hfb.data.position * kBubinRad2Deg;
-            robot_set->bubin_head_target_deg = pitch_target.deg;
-            // 旧版世界角列只作显示，依据当前姿态估算，不能送回控制器。
-            robot_set->pitch_target_deg = pitch_target.manual ? pitch_deg + Config::Bubin::pitch_sign *
-                (pitch_target.deg - robot_set->bubin_head_actual_deg) : 0.f;
+            robot_set->bubin_head_target_deg = robot_set->bubin_head_actual_deg +
+                Config::Bubin::pitch_sign * (pitch_target.deg - pitch_deg);
+            robot_set->pitch_target_deg = pitch_target.deg;
             robot_set->bubin_head_cmd_deg = robot_set->bubin_head_target_deg;
             robot_set->bubin_head_torque = hfb.data.torque;
             robot_set->neck_plan_deg_s = neck_plan_deg_s;
@@ -1669,9 +1655,8 @@ namespace Gimbal
         const char *state_txt = bubin_state == BubinState::Locked ? "locked" :
                                 bubin_state == BubinState::Drive ? "drive" : "hold";
         const float yaw_actual_deg = yfb.data.position * kBubinRad2Deg;
-        const float head_display_deg = pitch_target.deg;
-        const float world_display_deg = pitch_target.manual ? pitch_deg + Config::Bubin::pitch_sign *
-            (pitch_target.deg - hfb.data.position * kBubinRad2Deg) : 0.f;
+        const float head_display_deg = hfb.data.position * kBubinRad2Deg +
+            Config::Bubin::pitch_sign * (pitch_target.deg - pitch_deg);
         std::ostringstream bubin_csv;
         bubin_csv << std::fixed << std::setprecision(6) << now_s << ",," << state_txt << "," << (armed_snap ? 1 : 0) << ","
                   << (homing_snap ? 1 : 0) << "," << mode << "," << static_cast<int>(neck_state)
@@ -1726,7 +1711,7 @@ namespace Gimbal
                   << "," << follow_ff << "," << tune.yaw_rate_ff << "," << tune.follow_rate_ff
                   << std::setprecision(6) << "," << tune.follow_kp << "," << tune.follow_ki
                   << "," << tune.follow_kd << std::setprecision(3)
-                  << "," << world_display_deg << ",0" << "," << level_paused
+                  << "," << pitch_target.deg << ",0" << "," << level_paused
                   << "," << neck_plan_deg_s << "," << neck_plan_accel
                   << "," << nfb.data.velocity * kBubinRad2Deg << "," << hfb.data.velocity * kBubinRad2Deg
                   << "," << neck_integral << ",0," << neck_tff_log << "," << head_tff_log

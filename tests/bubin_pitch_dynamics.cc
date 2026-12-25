@@ -265,7 +265,7 @@ struct Rig {
             angle=std::max({angle,std::abs(tick_lo),std::abs(tick_hi)});
             relative=std::max({relative,std::abs(offset+tick_lo),std::abs(offset+tick_hi)});
             return g.armed && g.mode=='B' && g.neck_state==State::Hold &&
-                   g.pitch_target.deg>=head_min_deg && g.pitch_target.deg<=head_max_deg &&
+                   g.pitch_target.deg>=imu_pitch_min_deg && g.pitch_target.deg<=imu_pitch_max_deg &&
                    tick_lo>=-reference_limit && tick_hi<=reference_limit;
         };
         phase=legacy?"legacy_prep":"manual_prep";
@@ -294,7 +294,7 @@ struct Rig {
             const double v=dir*(nv-hv)/rad;
             peak=std::max(peak,v);
             back=std::max(back,-v);
-            plan=std::max(plan,double(-dir*g.pitch_target.rate));
+            plan=std::max(plan,double(dir*g.pitch_target.rate));
             torque=std::max(torque,std::abs(ht));
             estimate=std::max(estimate,std::abs(double(g.head_tau_est_nm)));
             gap=std::max(gap,std::abs(pitch()-raw));
@@ -308,14 +308,14 @@ struct Rig {
                 if(stop_s<0. && v<=2.) stop_s=(j+1-change)*dt;
             }
             // Start of the final uninterrupted interval within 0.5 deg and 2 deg/s.
-            if(std::abs(v)>2. || std::abs(h-g.pitch_target.deg)>.5) settled=-1.;
+            if(std::abs(v)>2. || std::abs(pitch()-g.pitch_target.deg)>.5) settled=-1.;
             else if(settled<0.) settled=(j+1-std::max(0,change))*dt;
         }
         const bool delayed=L.raw_tau>.020;
         ok=ok && (half ? std::abs(start)<1. : dir*start < -12.) && (!interrupt || change>=0);
         if (!delayed) {
             // Require actual motion and settling, even if the reference reached full speed.
-            ok=ok && settled>=0. && std::abs(h-g.pitch_target.deg)<=.5;
+            ok=ok && settled>=0. && std::abs(pitch()-g.pitch_target.deg)<=.5;
             if (move==Move::Full)
                 ok=ok && plan>=229.99 && peak>=.9*head_jog_speed_deg_s &&
                    peak<=1.15*head_jog_speed_deg_s && dir*pitch()>13.;
@@ -329,7 +329,7 @@ struct Rig {
                     "settle_s=%.3f end_err=%.3f armed=%d\n",
                     L.name,label,ok?"OK":"FAIL",start,pitch(),peak,back,plan,longest95,longest230,
                     angle,relative,torque,estimate,gap,paused,at,v_at,extra,stop_s,settled,
-                    h-g.pitch_target.deg,int(g.armed));
+                    pitch()-g.pitch_target.deg,int(g.armed));
         phase="initial";
         return ok;
     }
@@ -345,15 +345,15 @@ struct Rig {
             tick(S2_MIDDLE,j<16 ? 660.f : 0.f);
             if (tick_hi>reference_limit || tick_lo<-reference_limit) return false;
             if (at12<0 && pitch()>=12.) at12=g.now_s;
-            if (g.pitch_target.deg<head_min_deg) return false;
+            if (g.pitch_target.deg>imu_pitch_max_deg) return false;
             if (at14<0 && pitch()>=14.) at14=g.now_s;
         }
-        const bool ok=g.armed && g.pitch_target.deg==head_min_deg && at12>=0 && at14>=at12 && at14-at12<.15;
+        const bool ok=g.armed && g.pitch_target.deg==imu_pitch_max_deg && at12>=0 && at14>=at12 && at14-at12<.15;
         std::printf("%s loaded_raise 12_to_14_ms=%.0f end=%.2f ok=%d\n",
                     L.name,at14<0 ? -1. : 1000*(at14-at12),pitch(),int(ok));
         return ok;
     }
-    // 同一编码器目标，对比松杆保持时的带载静差和卸载后的行程。
+    // 同一世界角目标，对比松杆保持时的带载静差和卸载后的行程。
     bool hold_load(int dir, float ki, double& error, double bias=.40) {
         using namespace Config::Bubin;
         start_hold();
@@ -362,7 +362,7 @@ struct Rig {
         for (int j=0; j<1800 && g.armed; ++j) {
             if (j==200) head_bias_nm=-dir*bias;
             if (j==1400) {
-                error=std::abs(g.pitch_target.deg-h);
+                error=std::abs(g.pitch_target.deg-pitch());
                 head_bias_nm=0.;
             }
             tick(S2_MIDDLE, j<13 ? dir*660.f : 0.f);
@@ -370,15 +370,17 @@ struct Rig {
         }
         std::printf("%s hold dir=%d Ki=%.1f bias=%.2f loaded_err=%.3f peak=%.3f end=%.3f\n",
                     L.name,dir,ki,bias,error,peak,pitch());
-        return g.armed && dir*(head_at_top-g.pitch_target.deg)>13.99f && peak<=reference_limit;
+        return g.armed && dir*g.pitch_target.deg>13.99f && peak<=reference_limit;
     }
     bool stuck_imu(float stuck_pitch_deg) {
-        // At upper preload with a centered stick, both IMU angles report a fixed value.
+        // Establish the B-mode target before freezing the IMU reading.
         start_hold();
+        tick(S2_MIDDLE);
+        const float held = g.pitch_target.deg;
         double peak=0.;
         for (int j=0; j<1400 && g.armed; ++j) {
             tick(S2_MIDDLE,0,stuck_pitch_deg);
-            if (std::abs(g.pitch_target.deg-head_at_top)>.001 || !std::isfinite(pitch())) return false;
+            if (std::abs(g.pitch_target.deg-held)>.001 || !std::isfinite(pitch())) return false;
             // Stop at the first true excursion. Motion beyond a physical stop is not modelled.
             peak=std::max({peak,std::abs(tick_lo),std::abs(tick_hi)});
             if (tick_lo<-reference_limit || tick_hi>reference_limit) {
@@ -473,7 +475,7 @@ struct Rig {
 int main(int argc,char **argv) {
     auto *file=argc>1 ? std::fopen(argv[1],"w") : nullptr;
     if(argc>1 && !file)return 2;
-    if(file)std::fputs("case,phase,time,state,paused,neck,cmd,v,plan,mit_vel,tau,tff,head,head_v,head_mit_vel,head_tau,head_tff,pitch,raw,head_target_deg,neck_integral\n",file);
+    if(file)std::fputs("case,phase,time,state,paused,neck,cmd,v,plan,mit_vel,tau,tff,head,head_v,head_mit_vel,head_tau,head_tff,pitch,raw,pitch_target_deg,neck_integral\n",file);
     bool ok=true;
     int manual_ok=0,legacy_ok=0,stuck_ok=0,cycle_ok=0;
     for(const auto &l:cases) {
@@ -505,7 +507,7 @@ int main(int argc,char **argv) {
         for(bool lagged : {false,true}) for(int dir : {1,-1})
             for(auto motion : {Rig::Move::Half,Rig::Move::Full,Rig::Move::Release,Rig::Move::Reverse}) {
                 // Typical manual trace (190427, ~8 ms raw lag) and the original
-                // 25–60 ms stress cases, used to compare B-mode encoder tracking with different IMU delays.
+                // 25–60 ms stress cases, used to compare B-mode world pitch tracking with different IMU delays.
                 Rig manual(l,lagged ? nullptr : file);
                 if (!lagged) manual.L.raw_tau=.008;
                 if (lagged) std::printf("lagged ");
@@ -530,7 +532,7 @@ int main(int argc,char **argv) {
             if (fault.stuck_imu(reading)) ++stuck_ok; else ok=false;
         }
     }
-    std::printf("cycles=%d/5 encoder=%d/80 stuck=%d/20 legacy=%d/80\n",cycle_ok,manual_ok,stuck_ok,legacy_ok);
+    std::printf("cycles=%d/5 world=%d/80 stuck=%d/20 legacy=%d/80\n",cycle_ok,manual_ok,stuck_ok,legacy_ok);
     if(file) std::fclose(file);
     return ok?0:1;
 }
