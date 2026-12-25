@@ -108,7 +108,6 @@ namespace Gimbal
           pitch_motor(config.pitch_motor_config),
           another_yaw_set(nullptr),
           another_pitch_set(nullptr),
-          yaw_rela(nullptr),
 #endif
           shoot(config.shoot_config) {
 #ifndef CONFIG_BUBIN
@@ -122,13 +121,13 @@ namespace Gimbal
         const bool first = config.gimbal_id == 1;
         yaw_set = first ? &robot_set->gimbalT_1_yaw_set : &robot_set->gimbalT_2_yaw_set;
         pitch_set = first ? &robot_set->gimbalT_1_pitch_set : &robot_set->gimbalT_2_pitch_set;
+        yaw_rela = first ? &robot_set->gimbalT_1_yaw_reletive : &robot_set->gimbalT_2_yaw_reletive;
 
 #ifdef CONFIG_BUBIN
         imu.enable();
 #else
         another_yaw_set = first ? &robot_set->gimbalT_2_yaw_set : &robot_set->gimbalT_1_yaw_set;
         another_pitch_set = first ? &robot_set->gimbalT_2_pitch_set : &robot_set->gimbalT_1_pitch_set;
-        yaw_rela = first ? &robot_set->gimbalT_1_yaw_reletive : &robot_set->gimbalT_2_yaw_reletive;
 
         yaw_motor.setCtrl(Pid::PidPosition(config.yaw_rate_pid_config, yaw_gyro)); //速度环     
         pitch_motor.setCtrl(
@@ -230,7 +229,7 @@ namespace Gimbal
         }
         LOG_INFO("Gimbal bubin ready: neck %.2f deg, head %.2f deg, yaw_rel %.2f deg\n",
                  bubin_neck_deg(), head_motor.feedback().data.position * kBubinRad2Deg,
-                 bubin_yaw_rel_deg());
+                 bubin_yaw_rel_deg(yaw_motor.feedback().data.position));
         return;
 #else
         static int delta = 0;
@@ -289,6 +288,13 @@ namespace Gimbal
     void GimbalT::update_data() {
 #ifdef CONFIG_BUBIN
         sample = imu.snapshot(Config::Bubin::imu_timeout_s);
+        const float gx = sample.gyro[0] - (gyro_bias_ready ? gyro_bias[0] : 0.0f);
+        const float gy = sample.gyro[1] - (gyro_bias_ready ? gyro_bias[1] : 0.0f);
+        const float gz = sample.gyro[2] - (gyro_bias_ready ? gyro_bias[2] : 0.0f);
+        // ZYX 旋转矩阵第三行。只将机体系角速度投影到世界竖直轴，不累加航向。
+        const float cp = std::cos(sample.pitch);
+        yaw_gyro = -std::sin(sample.pitch) * gx +
+                   cp * (std::sin(sample.roll) * gy + std::cos(sample.roll) * gz);
 #else
         if (imu_yaw.offline() && !imu_pitch.offline()) {
             imu_yaw.yaw = imu_pitch.yaw;
@@ -331,8 +337,8 @@ namespace Gimbal
         return neck_motor.feedback().data.position * kBubinRad2Deg;
     }
 
-    float GimbalT::bubin_yaw_rel_deg() const {
-        return yaw_motor.feedback().data.position * kBubinRad2Deg - Config::Bubin::yaw_zero_deg;
+    float GimbalT::bubin_yaw_rel_deg(float position_rad) const {
+        return position_rad * kBubinRad2Deg - Config::Bubin::yaw_zero_deg;
     }
 
     bool GimbalT::bubin_imu_pitch_deg(float &pitch_deg) const {
@@ -404,14 +410,7 @@ namespace Gimbal
             return;
         }
         yaw_world_deg = sample.yaw * kBubinRad2Deg;
-        const float gx = sample.gyro[0] - (gyro_bias_ready ? gyro_bias[0] : 0.0f);
-        const float gy = sample.gyro[1] - (gyro_bias_ready ? gyro_bias[1] : 0.0f);
-        const float gz = sample.gyro[2] - (gyro_bias_ready ? gyro_bias[2] : 0.0f);
-        // ZYX 旋转矩阵第三行。只将机体系角速度投影到世界竖直轴，不累加航向。
-        const float cp = std::cos(sample.pitch);
-        const float wz = -std::sin(sample.pitch) * gx +
-                         cp * (std::sin(sample.roll) * gy + std::cos(sample.roll) * gz);
-        yaw_rate_sensor.update(wz, dt);
+        yaw_rate_sensor.update(yaw_gyro, dt);
     }
 
     void GimbalT::bubin_update_pitch_rate(float dt) {
@@ -613,7 +612,7 @@ namespace Gimbal
             robot_set->bubin_shoot = {};
             robot_set->bubin_fault = false;
             robot_set->bubin_fault_reason.clear();
-            robot_set->gimbalT_1_yaw_reletive = 0.f;
+            *yaw_rela = 0.f;
         }
     }
 
@@ -638,7 +637,7 @@ namespace Gimbal
             return false;
         }
         const float neck_now = bubin_neck_deg();
-        const float yaw_rel_now = bubin_yaw_rel_deg();
+        const float yaw_rel_now = bubin_yaw_rel_deg(yaw_motor.feedback().data.position);
         if (neck_now < neck_min_deg || neck_now > neck_max_deg) {
             bubin_log("警告：颈部当前 %+.2f° 不在软限位 [%+.2f, %+.2f] 内，先保持当前位置",
                       neck_now, neck_min_deg, neck_max_deg);
@@ -723,7 +722,7 @@ namespace Gimbal
             if (robot_set->yaw_sweep.enabled || robot_set->wheel_bench.enabled)
                 yaw_target_deg = UserLib::Ramp::advance(yaw_target_deg, 0.f, yaw_home_speed_deg_s * dt);
             const auto feedback = yaw_motor.feedback();
-            const float rel = feedback.data.position * kBubinRad2Deg - yaw_zero_deg;
+            const float rel = bubin_yaw_rel_deg(feedback.data.position);
             const float velocity = feedback.data.velocity * kBubinRad2Deg;
             const bool angle_ok = std::abs(rel) < yaw_home_tolerance_deg;
             const bool target_ok = std::abs(yaw_target_deg) < 0.2f;
@@ -810,13 +809,64 @@ namespace Gimbal
         }
     }
 
-    void GimbalT::bubin_yaw_tick(float dt, const Robot::Robot_set::Bubin_rc_snapshot &rc) {
+    void GimbalT::bubin_yaw_tick(float dt, const Robot::Robot_set::Bubin_rc_snapshot &rc,
+                                 const Robot::Robot_set::Bubin_tune *bench_tune) {
         using namespace Config::Bubin;
-        if (enable_deadline_s >= 0) return;
+        if (!bench_tune && enable_deadline_s >= 0) return;
         const auto fb = yaw_motor.feedback();
-        const float rel = fb.data.position * kBubinRad2Deg - yaw_zero_deg;
-        const bool world = mode == 'B' && neck_state == NeckState::Hold && !homing && yaw_world_valid;
+        const float rel = bubin_yaw_rel_deg(fb.data.position);
+        const bool world = mode == 'B' && neck_state == NeckState::Hold && !homing &&
+                           yaw_world_valid && (!bench_tune || yaw_world_control);
         const bool zeroing = homing && homing_step == HomingStep::YawZero;
+
+        // 台架在 Pitch 完成后使用 5 ms 控制器，整定和归零只修改本拍参数。
+        if (bench_tune) {
+            auto tune = *bench_tune;
+            yaw_world_control = world;
+            if (robot_set->yaw_sweep.enabled) {
+                const char *failed = nullptr;
+                {
+                    std::lock_guard lock(robot_set->bubin_mtx);
+                    const auto &sweep = robot_set->yaw_sweep;
+                    if (sweep.active()) {
+                        if (sweep.cancel) failed = sweep.cancel;
+                        else if (!world) failed = "ID7 整定世界环退出";
+                        else if (robot_set->bubin_fault) failed = "ID7 整定期间整机故障";
+                    }
+                    if (sweep.phase == BubinYaw::Sweep::running) {
+                        sweep.override_gains(tune);
+                        yaw_world_target_deg = sweep.target;
+                        yaw_loop.rate = sweep.rate;
+                    }
+                }
+                if (failed) {
+                    bubin_lock(failed);
+                    return;
+                }
+            }
+            if (!world) {
+                if (yaw_loop.world) {
+                    // 退出世界环时从实测位置接管，避免跳回旧的相对角指令。
+                    yaw_cmd_deg = rel;
+                    yaw_loop.reset();
+                }
+                if (!homing) yaw_target_deg = 0;
+                const float speed = zeroing ? yaw_home_speed_deg_s : yaw_rel_speed_deg_s;
+                yaw_cmd_deg = UserLib::Ramp::advance(yaw_cmd_deg, yaw_target_deg, speed * std::min(dt, 0.010f));
+                if (zeroing) tune.yaw_rel_limit_nm = std::min(yaw_home_limit_nm, tune.yaw_tau_limit);
+            }
+            const float yaw_tff = yaw_loop.step(tune, world,
+                world ? yaw_world_target_deg : yaw_cmd_deg,
+                world ? yaw_world_deg : rel,
+                world ? yaw_rate_sensor.filtered : fb.data.velocity, dt);
+            if (!std::isfinite(yaw_tff)) {
+                bubin_lock("ID7 yaw 控制值无效");
+                return;
+            }
+            yaw_motor.set_pos_vel(0.0f, 0.0f, yaw_tff);
+            return;
+        }
+
         {
             std::lock_guard lock(robot_set->bubin_mtx);
             if (robot_set->bubin_fault) return;
@@ -872,7 +922,7 @@ namespace Gimbal
             yaw_loop.integral = c.integral;
             yaw_loop.tff = c.torque;
             yaw_loop.rate_ff_nm = 0;
-            robot_set->gimbalT_1_yaw_reletive = fb.data.position - yaw_zero_deg * BubinYaw::rad;
+            *yaw_rela = fb.data.position - yaw_zero_deg * BubinYaw::rad;
             robot_set->follow_rotor_rad_s = fb.data.velocity;
             robot_set->yaw_target_rate_deg_s = c.rate;
             robot_set->bubin_yaw_world_control = world;
@@ -1221,57 +1271,6 @@ namespace Gimbal
         }
         neck_motor.set_pos_vel(0.f, neck_mit_vel_rad_s, neck_tff_log);
         head_motor.set_pos_vel(0.f, head_mit_vel_rad_s, head_tff_log, head_command_kd);
-
-        // 台架模式还在 5 ms 周期执行 Yaw，整定和归零只修改本拍的台架参数。
-        if (!robot_set->yaw_sweep.enabled && !robot_set->wheel_bench.enabled) return;
-        auto bench_tune = tune;
-        const auto yaw_fb = yaw_motor.feedback();
-        const float actual_rel = yaw_fb.data.position * kBubinRad2Deg - yaw_zero_deg;
-        const bool world = yaw_world_control && mode == 'B' && neck_state == NeckState::Hold &&
-                           !homing && yaw_world_valid;
-        yaw_world_control = world;
-        if (robot_set->yaw_sweep.enabled) {
-            const char *failed = nullptr;
-            {
-                std::lock_guard lock(robot_set->bubin_mtx);
-                const auto &sweep = robot_set->yaw_sweep;
-                if (sweep.active()) {
-                    if (sweep.cancel) failed = sweep.cancel;
-                    else if (!world) failed = "ID7 整定世界环退出";
-                    else if (robot_set->bubin_fault) failed = "ID7 整定期间整机故障";
-                }
-                if (sweep.phase == BubinYaw::Sweep::running) {
-                    sweep.override_gains(bench_tune);
-                    yaw_world_target_deg = sweep.target;
-                    yaw_loop.rate = sweep.rate;
-                }
-            }
-            if (failed) {
-                bubin_lock(failed);
-                return;
-            }
-        }
-        if (!world) {
-            if (yaw_loop.world) {
-                // 退出世界环时从实测位置接管，避免跳回旧的相对角指令。
-                yaw_cmd_deg = actual_rel;
-                yaw_loop.reset();
-            }
-            if (!homing) yaw_target_deg = 0;
-            const bool zeroing = homing && homing_step == HomingStep::YawZero;
-            const float speed = zeroing ? yaw_home_speed_deg_s : yaw_rel_speed_deg_s;
-            yaw_cmd_deg = UserLib::Ramp::advance(yaw_cmd_deg, yaw_target_deg, speed * std::min(dt, 0.010f));
-            if (zeroing) bench_tune.yaw_rel_limit_nm = std::min(yaw_home_limit_nm, bench_tune.yaw_tau_limit);
-        }
-        const float yaw_tff = yaw_loop.step(bench_tune, world,
-            world ? yaw_world_target_deg : yaw_cmd_deg,
-            world ? yaw_world_deg : actual_rel,
-            world ? yaw_rate_sensor.filtered : yaw_fb.data.velocity, dt);
-        if (!std::isfinite(yaw_tff)) {
-            bubin_lock("ID7 yaw 控制值无效");
-            return;
-        }
-        yaw_motor.set_pos_vel(0.0f, 0.0f, yaw_tff);
     }
 
     void GimbalT::bubin_publish_telemetry() {
@@ -1369,7 +1368,7 @@ namespace Gimbal
             robot_set->bubin_shoot_allowed = normal && drive && !robot_set->bubin_fault;
             if (!robot_set->bubin_shoot_allowed) robot_set->bubin_shoot = {};
             // Publish one coherent follow sample with the drive flag.
-            robot_set->gimbalT_1_yaw_reletive = rel_rad;
+            *yaw_rela = rel_rad;
             robot_set->bubin_yaw_world_control = yaw_world_control;
             robot_set->follow_rotor_rad_s = yaw_sample.data.velocity;
             robot_set->yaw_target_rate_deg_s = yaw_loop.rate;
@@ -1435,7 +1434,7 @@ namespace Gimbal
                 reason = robot_set->yaw_sweep.tick(BubinYaw::Sweep::Clock::now(), {
                     safe && robot_set->bubin_chassis_ok && !robot_set->bubin_fault,
                     s2 == S2_UP, s2 == S2_MIDDLE, yaw_world_deg,
-                    fb.data.position * kBubinRad2Deg - yaw_zero_deg,
+                    bubin_yaw_rel_deg(fb.data.position),
                     fb.data.velocity * kBubinRad2Deg, yaw_rate_sensor.filtered * kBubinRad2Deg,
                     fb.data.torque, yaw_world_target_deg, wheel_peak, wheel_mean, std::sqrt(current_sq),
 #ifdef GKD_ENABLE_CSV
@@ -1524,9 +1523,10 @@ namespace Gimbal
             if (!armed) {
                 return;
             }
-            if (!robot_set->yaw_sweep.enabled && !robot_set->wheel_bench.enabled)
-                bubin_yaw_tick(yaw_dt, rc);
+            const bool bench = robot_set->yaw_sweep.enabled || robot_set->wheel_bench.enabled;
+            if (!bench) bubin_yaw_tick(yaw_dt, rc);
             bubin_pitch_tick(dt, tune);
+            if (bench && armed) bubin_yaw_tick(dt, rc, &tune);
             if (!armed) {
                 return;
             }
@@ -1568,7 +1568,7 @@ namespace Gimbal
                                  nfb.data.position * kBubinRad2Deg, nfb.data.torque,
                                  mode, static_cast<int>(neck_state),
                                  hfb.data.position * kBubinRad2Deg, hfb.data.torque,
-                                 yfb.data.position * kBubinRad2Deg - yaw_zero_deg, yfb.data.torque,
+                                 bubin_yaw_rel_deg(yfb.data.position), yfb.data.torque,
                                  pv ? pitch : 0.0f);
         }
         if (robot_set->yaw_sweep.local) {

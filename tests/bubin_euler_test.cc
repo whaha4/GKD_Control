@@ -42,7 +42,7 @@ int main() {
     auto receive = [&](unsigned expected) {
         for (int i = 0; count < expected && i < 500; ++i) std::this_thread::sleep_for(1ms);
         assert(count == expected);
-        g.sample = g.imu.snapshot(.2f);
+        g.update_data();
     };
     send_frame(4, 1, 0, 0, 0);
     send_frame(2, 1, 2, 3);

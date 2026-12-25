@@ -21,6 +21,7 @@ int main() {
     IO::io<CAN>.insert(bus);
     G g(Config::gimbal_config);
     g.robot_set = std::make_shared<Robot::Robot_set>();
+    g.yaw_rela = &g.robot_set->gimbalT_1_yaw_reletive;
     auto &r = *g.robot_set;
     auto &shoot = g.shoot;
     shoot.robot_set = g.robot_set;

@@ -208,6 +208,7 @@ static void follow_position() {
     IO::io<CAN>.insert(mock);
     G g{Config::gimbal_config};
     g.robot_set = std::make_shared<Robot::Robot_set>();
+    g.yaw_rela = &g.robot_set->gimbalT_1_yaw_reletive;
     auto &rs = *g.robot_set;
     auto &m = rs.yaw_cascade;
     rs.bubin_chassis_ok = true;
@@ -346,6 +347,8 @@ static void follow_position() {
         g.yaw_target_deg = g.yaw_cmd_deg = .75f;
         g.bubin_homing_step(.005f);
         g.bubin_pitch_tick(.005f, rs.bubin_tune);
+        assert(g.armed && g.yaw_cmd_deg == .75f);
+        g.bubin_yaw_tick(.005f, rc, &rs.bubin_tune);
         assert(std::abs(g.yaw_target_deg - .15f) < .00001f);
         assert(std::abs(g.yaw_cmd_deg - .15f) < .00001f);
         assert(g.yaw_loop.tff == -5.f && rs.bubin_tune.yaw_rel_limit_nm == 1.2f);
@@ -353,6 +356,22 @@ static void follow_position() {
         rs.yaw_sweep.enabled = rs.wheel_bench.enabled = false;
         g.yaw_target_deg = g.yaw_cmd_deg = 0.f;
     }
+    // A full bench tick advances Yaw once, using the Pitch period.
+    rs.wheel_bench.enabled = true;
+    Types::ReceivePacket_DmImu imu{};
+    imu.frame_type = 0x02;
+    g.imu.unpack_dm(imu);
+    imu.frame_type = 0x03;
+    g.imu.unpack_dm(imu);
+    rc.s2 = S2_MIDDLE;
+    rc.rx_ms = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+    g.yaw_target_deg = g.yaw_cmd_deg = .75f;
+    g.bubin_tick(.005f, .001f);
+    assert(g.armed && std::abs(g.yaw_cmd_deg - .15f) < .00001f);
+    assert(rs.bubin_tune.yaw_rel_limit_nm == 1.2f);
+    expect_yaw_frame(1.5f, -5.f);
+    rs.wheel_bench.enabled = false;
+    g.yaw_target_deg = g.yaw_cmd_deg = 0.f;
     g.yaw_motor.data_.position=yaw_zero_deg*rad;
     g.bubin_homing_step(.005f);
     assert(g.homing && g.yaw_settled_s < 0);
@@ -367,6 +386,18 @@ static void follow_position() {
     g.bubin_yaw_tick(.001f,rc);
     assert(m.active && !m.error && !m.integral && !m.torque);
     expect_yaw_frame(0.f, 0.f);
+
+    // The fast loop, shared publication and lock must all use the selected slot.
+    g.yaw_rela = &rs.gimbalT_2_yaw_reletive;
+    rs.gimbalT_1_yaw_reletive = .25f;
+    g.yaw_motor.data_.position = (yaw_zero_deg + 370.f) * rad;
+    g.bubin_yaw_tick(.001f, rc);
+    assert(std::abs(rs.gimbalT_2_yaw_reletive - 370.f * rad) < 1e-5f);
+    g.yaw_motor.data_.position = (yaw_zero_deg - 370.f) * rad;
+    g.bubin_publish_shared();
+    assert(std::abs(rs.gimbalT_2_yaw_reletive + 370.f * rad) < 1e-5f);
+    g.bubin_lock("yaw slot reset");
+    assert(rs.gimbalT_2_yaw_reletive == 0.f && rs.gimbalT_1_yaw_reletive == .25f);
 }
 
 int main() {

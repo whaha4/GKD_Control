@@ -70,6 +70,7 @@ struct Rig {
     }
     explicit Rig(Load load, std::FILE *file) : L(load),trace(file) {
         g.robot_set = std::make_shared<Robot::Robot_set>();
+        g.yaw_rela = &g.robot_set->gimbalT_1_yaw_reletive;
         g.armed = true;
         g.sample.has_euler = g.sample.has_gyro = true;
         g.neck_cmd_deg = g.neck_target_deg = n;

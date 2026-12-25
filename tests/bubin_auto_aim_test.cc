@@ -38,6 +38,7 @@ int main() {
     input.mouse_r = 1;
     for (const auto &name : Config::SocketInitList) IO::io<SOCKET>.insert(name);
     g.init(robot);
+    assert(g.yaw_rela == &r.gimbalT_1_yaw_reletive);
     assert(g.yaw_set == &r.gimbalT_1_yaw_set && g.pitch_set == &r.gimbalT_1_pitch_set);
     addr.sin_port = htons(11451);
     socklen_t size = sizeof(addr);

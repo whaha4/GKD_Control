@@ -42,6 +42,8 @@ namespace Gimbal
         GimbalConfig config;
         fp32* yaw_set = nullptr;
         fp32* pitch_set = nullptr;
+        fp32* yaw_rela = nullptr;
+        fp32 yaw_gyro = 0.f;
         std::chrono::steady_clock::time_point receive_auto_aim{};
 
 #ifdef CONFIG_BUBIN
@@ -136,7 +138,8 @@ namespace Gimbal
         double yaw_settled_s = -1;
 
         void bubin_tick(float dt, float yaw_dt);
-        void bubin_yaw_tick(float dt, const Robot::Robot_set::Bubin_rc_snapshot &rc);
+        void bubin_yaw_tick(float dt, const Robot::Robot_set::Bubin_rc_snapshot &rc,
+                            const Robot::Robot_set::Bubin_tune *bench_tune = nullptr);
         bool bubin_try_arm();
         Robot::Robot_set::Bubin_rc_snapshot bubin_read_rc() const;
         void bubin_apply_controls(float ch0, float ch1, int s1, int s2, float dt,
@@ -154,20 +157,18 @@ namespace Gimbal
         void bubin_finish_bias();
         void bubin_update_world_yaw(float dt);
         void bubin_update_pitch_rate(float dt);
-        float bubin_yaw_rel_deg() const;
+        float bubin_yaw_rel_deg(float position_rad) const;
         float bubin_neck_deg() const;
         bool bubin_imu_pitch_deg(float &pitch_deg) const;
 #else
         uint32_t init_stop_times = 0;
 
-        fp32 yaw_gyro = 0.f;
         fp32 pitch_gyro = 0.f;
         fp32 yaw_relative = 0.f;
         fp32 fake_yaw_abs;
 
         fp32* another_yaw_set;
         fp32* another_pitch_set;
-        fp32* yaw_rela;
 
         Device::IMU imu_yaw;
         Device::IMU imu_pitch;

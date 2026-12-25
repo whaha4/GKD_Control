@@ -30,6 +30,7 @@ struct Rig {
     // Nominal mounting offset for the simulated joint only.
     explicit Rig(float start) : neck(start), head(Config::Bubin::head_zero_deg + (start + 67.3f)) {
         g.robot_set = std::make_shared<Robot::Robot_set>();
+        g.yaw_rela = &g.robot_set->gimbalT_1_yaw_reletive;
         g.armed = true;
         g.sample.has_euler = g.sample.has_gyro = true;
         g.neck_cmd_deg = neck;
