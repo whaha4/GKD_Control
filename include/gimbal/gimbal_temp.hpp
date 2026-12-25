@@ -128,6 +128,9 @@ namespace Gimbal
 
         float pitch_request_deg_s = 0.f;
         bool pitch_slow = false;
+        bool auto_aim_active = false;
+        float auto_aim_yaw_deg = 0.f;
+        float auto_aim_pitch_deg = 0.f;
         BubinPitch::Target pitch_target;
         float pitch_target_delta_pending = 0.f; // 来自 yaw 联动命令的头部 pitch 相对变化（°）
 
@@ -144,6 +147,7 @@ namespace Gimbal
         Robot::Robot_set::Bubin_rc_snapshot bubin_read_rc() const;
         void bubin_apply_controls(float ch0, float ch1, int s1, int s2, float dt,
                                   const Robot::Robot_set::Bubin_tune &tune);
+        void bubin_update_auto_aim(bool is_mode_b_ready);
         void bubin_homing_step(float dt);
         void bubin_pitch_tick(float dt, const Robot::Robot_set::Bubin_tune &tune);
         void bubin_lock(const char *reason, float trip_yaw_deg_s = NAN, float trip_limit = 0);

@@ -136,6 +136,32 @@ int main() {
     frame(S1_UP, S2_UP);
     step(1, -1);
     assert(shoot.trigger_deadline_set);
+    // 自瞄接管时拨弹听视觉 fire；视觉失效退回 S1 直接拨弹。
+    frame(S1_UP, S2_UP);
+    assert(r.bubin_shoot.trigger && r.bubin_friction_ready);
+    r.bubin_auto_aim_active = true;
+    r.cv_fire = false;
+    step(1, -1);
+    stopped();
+    r.cv_fire = true;
+    step(1, -1);
+    assert(shoot.trigger_deadline_set);
+    {
+        can_frame fb{};
+        fb.len = 8;
+        fb.can_id = 0x16;
+        fb.data[0] = 0x16;
+        fb.data[3] = 0x80;
+        fb.data[4] = 8;
+        shoot.dm_trigger.unpack(fb);
+    }
+    step(1, -1);
+    step(1, -1);
+    assert(shoot.trigger_ready && r.bubin_trigger_target == trigger_sign * trigger_speed_rad_s);
+    r.bubin_auto_aim_active = false;
+    r.cv_fire = false;
+    step(1, -1);
+    assert(r.bubin_trigger_target == trigger_sign * trigger_speed_rad_s && shoot.trigger_ready);
     r.bubin_rc.rx_ms -= rc_timeout_ms;
     step(1, -1);
     stopped();

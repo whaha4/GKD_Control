@@ -353,7 +353,9 @@ namespace Shoot
                     !robot_set->bubin_fault && robot_set->bubin_rc.fresh(ms, rc_timeout_ms);
             spin = armed && !robot_set->bubin_homing && robot_set->bubin_shoot_allowed &&
                    robot_set->bubin_shoot.friction;
-            fire = spin && robot_set->bubin_shoot.trigger;
+            // 自瞄有效时拨弹听视觉 fire；视觉无包/超时退回原来的 S1 直接拨弹。
+            const bool auto_aim = robot_set->bubin_auto_aim_active && robot_set->auto_aim_status;
+            fire = spin && (auto_aim ? robot_set->cv_fire : robot_set->bubin_shoot.trigger);
             if (trigger_epoch != robot_set->bubin_trigger_epoch) {
                 trigger_epoch = robot_set->bubin_trigger_epoch;
                 shot_friction_ready = false;

@@ -123,6 +123,8 @@ struct Cascade : CascadePid {
     struct Input {
         float angle, gyro_rad_s, stick, dt;
         bool up, middle, neutral, still;
+        bool auto_aim = false;
+        float auto_target = 0.f;
     };
     void reset() { *this = {}; }
     void hold() { stop = active; ready = false; }
@@ -209,6 +211,17 @@ struct Cascade : CascadePid {
     // their reference even when the chassis rotates underneath the gimbal.
     float update_target(Time now, const Input &x, float vmax, float kp) {
         using namespace std::chrono;
+        if (x.auto_aim) {
+            // 自瞄直接写世界角目标，忽略摇杆和其他接管条件。
+            stop = false;
+            inhibit = false;
+            was_up = x.up;
+            stick_rate = 0;
+            osc_ff = 0;
+            goal = wrap(x.auto_target);
+            tracking_goal = true;
+            return 0.f;
+        }
         const bool takeover = (phase == turning || phase == oscillating) &&
             (!x.middle || !x.neutral || x.stick != 0);
         if (stop || takeover || (x.up && !was_up)) {

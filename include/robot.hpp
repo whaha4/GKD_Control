@@ -84,6 +84,7 @@ namespace Robot
         bool bubin_homing = false;
         bool bubin_drive = false;         // 底盘允许输出
         bool bubin_shoot_allowed = false; // 整车允许接收发射机构指令
+        bool bubin_auto_aim_active = false; // 自瞄正在接管云台目标
         BubinSafety::ShootSwitches bubin_shoot{};
         uint64_t bubin_trigger_epoch = 0; // 两次控制周期之间松开又拨上，也要重新检查转速
         bool bubin_friction_ready = false; // 两侧摩擦轮当前均已达速

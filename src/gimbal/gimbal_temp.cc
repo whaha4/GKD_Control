@@ -584,8 +584,12 @@ namespace Gimbal
         fire_filter_active = false;
         static_lp_valid = false;
         yaw_world_valid = false;
+        auto_aim_active = false;
+        auto_aim_yaw_deg = 0.f;
+        auto_aim_pitch_deg = 0.f;
         if (robot_set) {
             std::lock_guard lock(robot_set->bubin_mtx);
+            robot_set->bubin_auto_aim_active = false;
             robot_set->rearm_blocked = true;
             // A later shutdown must not overwrite the cause of a latched sweep trip.
             if (robot_set->yaw_sweep.phase != BubinYaw::Sweep::aborted) {
@@ -743,13 +747,40 @@ namespace Gimbal
         }
     }
 
+    void GimbalT::bubin_update_auto_aim(bool is_mode_b_ready) {
+        using namespace Config::Bubin;
+        bool active = false;
+        float yaw_deg = 0.f;
+        float pitch_deg = 0.f;
+        {
+            std::lock_guard lock(robot_set->bubin_mtx);
+            if (armed && !homing && is_mode_b_ready && robot_set->bubin_normal_controls() &&
+                !robot_set->bubin_fault && robot_set->auto_aim_status &&
+                robot_set->bubin_rc.fresh(RefereeRuntime::now_ms(), rc_timeout_ms) &&
+                std::chrono::steady_clock::now() - receive_auto_aim <= kAutoAimTimeout &&
+                std::isfinite(robot_set->gimbalT_1_yaw_set) &&
+                std::isfinite(robot_set->gimbalT_1_pitch_set)) {
+                active = true;
+                yaw_deg = robot_set->gimbalT_1_yaw_set * kBubinRad2Deg;
+                pitch_deg = std::clamp(robot_set->gimbalT_1_pitch_set * kBubinRad2Deg,
+                                       imu_pitch_min_deg, imu_pitch_max_deg);
+            }
+            robot_set->bubin_auto_aim_active = active;
+        }
+        auto_aim_active = active;
+        auto_aim_yaw_deg = yaw_deg;
+        auto_aim_pitch_deg = pitch_deg;
+    }
+
     void GimbalT::bubin_apply_controls(float ch0, float ch1, int s1, int s2, float dt,
                                        const Robot::Robot_set::Bubin_tune &tune) {
         using namespace Config::Bubin;
         if (!armed) {
+            bubin_update_auto_aim(false);
             return;
         }
         if (homing) {
+            bubin_update_auto_aim(false);
             bubin_homing_step(dt);
             return;
         }
@@ -788,9 +819,11 @@ namespace Gimbal
         }
 
         const bool is_mode_b_ready = (mode == 'B' && neck_state == NeckState::Hold);
-        pitch_slow = s1 == S1_UP || fire_quiet_s > 0.f;
+        bubin_update_auto_aim(is_mode_b_ready);
+        // 自瞄接管时柄头不降速，摇杆输入由视觉目标替代。
+        pitch_slow = !auto_aim_active && (s1 == S1_UP || fire_quiet_s > 0.f);
         // 手柄正方向抬头，仅输出到电机时转换方向。
-        pitch_request_deg_s = is_mode_b_ready && !hold_switch
+        pitch_request_deg_s = is_mode_b_ready && !hold_switch && !auto_aim_active
             ? bubin_axis(ch1) * (pitch_slow ? std::min(head_filtered_speed_deg_s, tune.head_jog_speed_deg_s)
                                              : tune.head_jog_speed_deg_s) : 0.f;
 
@@ -888,8 +921,10 @@ namespace Gimbal
                 for (float speed : robot_set->bubin_chassis_meas)
                     still = still && std::abs(speed) < .035f;
                 c.step(tune, BubinYaw::Cascade::Clock::now(), {
-                    yaw_world_deg, yaw_rate_sensor.filtered, tune.yaw_ch0_sign * bubin_axis(rc.ch0), dt,
-                    robot_set->cascade_test && rc.s2 == S2_UP, rc.s2 == S2_MIDDLE, neutral, still});
+                    yaw_world_deg, yaw_rate_sensor.filtered,
+                    auto_aim_active ? 0.f : tune.yaw_ch0_sign * bubin_axis(rc.ch0), dt,
+                    robot_set->cascade_test && rc.s2 == S2_UP, rc.s2 == S2_MIDDLE, neutral, still,
+                    auto_aim_active, auto_aim_yaw_deg});
                 yaw_world_target_deg = c.goal;
                 if (c.phase == c.cancelled || c.phase == c.manual) pitch_target_delta_pending = 0;
                 pitch_target_delta_pending += c.head_pitch_delta;
@@ -1219,10 +1254,15 @@ namespace Gimbal
         const float kd_max = head_motor.ranges_.kd_max;
         const auto kd_raw = Hardware::DMProtocol::to_uint(tune.head_motor_kd, 0.f, kd_max, 12);
         const float head_kd = Hardware::DMProtocol::to_float(kd_raw, 0.f, kd_max, 12);
+        if (auto_aim_active) pitch_target_delta_pending = 0.f;
         const float request = head_kd > 0.f ? pitch_request_deg_s : 0.f;
         const float step = head_kd > 0.f ? pitch_target_delta_pending : 0.f;
         pitch_target_delta_pending = 0.f;
         pitch_target.update(manual, pitch_now, request, step, dt);
+        if (auto_aim_active) {
+            pitch_target.deg = auto_aim_pitch_deg;
+            pitch_target.rate = 0.f;
+        }
         const float error = pitch_sign * (pitch_target.deg - pitch_now);
         auto &i = pitch_target.integral_deg_s;
         const bool hold = pitch_target.rate == 0.f && step == 0.f && head_kd > 0.f &&
@@ -1377,7 +1417,9 @@ namespace Gimbal
             fault = robot_set->bubin_fault;
             // 保留故障直到 bubin_lock 同时撤销驾驶授权，避免提前恢复输出。
             if (fault) fault_reason = robot_set->bubin_fault_reason;
+            robot_set->bubin_auto_aim_active = false;
         }
+        auto_aim_active = false;
         if (fault) {
             bubin_lock(fault_reason.empty() ? "保护停机" : fault_reason.c_str());
             return;
@@ -1861,6 +1903,7 @@ namespace Gimbal
                     Clock::now() - receive_auto_aim > kAutoAimTimeout) {
                     robot_set->is_aiming = false;
                     robot_set->cv_fire = false;
+                    robot_set->bubin_auto_aim_active = false;
                 }
             }
             const bool send_pose = sample.has_euler && std::isfinite(sample.yaw) &&

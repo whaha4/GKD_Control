@@ -17,6 +17,8 @@ int main() {
     static_assert(sizeof(Robot::SendAutoAimInfo) == 14);
     static_assert(offsetof(Robot::Auto_aim_control, fire) == 9);
     static_assert(offsetof(Robot::SendAutoAimInfo, red) == 13);
+    constexpr float rad = M_PIf / 180.f;
+    constexpr float kBubinRad2Deg = 57.29577951308232f;
     const int client = socket(AF_INET, SOCK_DGRAM, 0);
     assert(client >= 0);
     sockaddr_in addr{};
@@ -27,6 +29,7 @@ int main() {
     timeval timeout{1, 0};
     assert(setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
 
+    using G = Gimbal::GimbalT;
     Gimbal::GimbalT g(Config::gimbal_config);
     auto robot = std::make_shared<Robot::Robot_set>();
     auto &r = *robot;
@@ -35,7 +38,6 @@ int main() {
     Types::ReceivePacket_RC_CTRL input{};
     input.s1 = S1_MIDDLE;
     input.s2 = S2_MIDDLE;
-    input.mouse_r = 1;
     for (const auto &name : Config::SocketInitList) IO::io<SOCKET>.insert(name);
     g.init(robot);
     assert(g.yaw_rela == &r.gimbalT_1_yaw_reletive);
@@ -58,15 +60,33 @@ int main() {
     Robot::Auto_aim_control cmd{0x6a, .75f, -.125f, true};
     send_frame(cmd);
     wait_for_rx(std::chrono::steady_clock::time_point{});
-    assert(!r.is_aiming && !r.cv_fire);
+    assert(!r.is_aiming && !r.cv_fire && !r.auto_aim_status);
+
+    // 自瞄开关：鼠标右键不再生效，需要 S2 上位起摩擦轮后 S1 回中再上位。
+    r.bubin_shoot_allowed = true; // 正常驾驶时由云台线程发布。
+    input.mouse_r = 1;
     rc.unpack(input);
+    assert(!r.auto_aim_status);
+    input.mouse_r = 0;
+    rc.unpack(input); // 第二帧连续有效，S2 在中位只记录离开过上位。
+    assert(!r.bubin_shoot.friction && !r.auto_aim_status);
+    input.s2 = S2_UP;
+    input.s1 = S1_MIDDLE;
+    rc.unpack(input);
+    assert(r.bubin_shoot.friction && !r.bubin_shoot.trigger && !r.auto_aim_status);
+    input.s1 = S1_UP;
+    rc.unpack(input);
+    assert(r.bubin_shoot.friction && r.bubin_shoot.trigger && r.auto_aim_status);
+
     const auto first = g.receive_auto_aim;
     send_frame(cmd);
     wait_for_rx(first);
     assert(r.is_aiming && r.cv_fire && r.gimbalT_1_yaw_set == cmd.yaw_set &&
            r.gimbalT_1_pitch_set == cmd.pitch_set);
-    assert(!r.bubin_shoot.trigger && !r.bubin_shoot.friction && !r.bubin_drive && !r.bubin_armed);
-    assert(g.yaw_world_target_deg == 0 && g.pitch_target.deg == 0);
+    // 未使能时只记录视觉字段，不接管控制。
+    g.bubin_apply_controls(0, 0, S1_UP, S2_UP, 0.005f, r.bubin_tune);
+    assert(!g.auto_aim_active && !r.bubin_auto_aim_active);
+
     const auto good = g.receive_auto_aim;
     send_frame(cmd, 6);
     send_frame({0x37, 0, 0, false});
@@ -76,24 +96,120 @@ int main() {
         std::lock_guard lock(r.bubin_mtx);
         assert(g.receive_auto_aim == good && r.cv_fire);
     }
-    input.mouse_r = 0;
+
+    // 使能并进入 B 模式 / 颈部 Hold，验证 Yaw 和 Pitch 目标接管。
+    const auto feedback = [](Hardware::DMMotor &m, float angle_deg) {
+        can_frame f{};
+        f.can_id = m.can_info.master_id_;
+        f.len = 8;
+        f.data[0] = 0x10 | m.can_info.can_id_;
+        m.unpack(f);
+        m.data_ = {angle_deg * rad, 0.f, 0.f};
+    };
+    const auto refresh_feedback = [&] {
+        feedback(g.neck_motor, Config::Bubin::neck_max_deg);
+        feedback(g.head_motor, Config::Bubin::head_zero_deg);
+        feedback(g.yaw_motor, Config::Bubin::yaw_zero_deg);
+    };
+    refresh_feedback();
+    g.armed = true;
+    g.bubin_state = G::BubinState::Drive;
+    g.mode = 'B';
+    g.neck_state = G::NeckState::Hold;
+    g.homing = false;
+    g.yaw_world_valid = true;
+    g.yaw_world_deg = 0.f;
+    g.sample.has_gyro = true;
+    g.sample.has_euler = true;
+    g.sample.pitch = 0.f;
+    g.pitch_rate_deg_s = 0.f;
+
+    g.bubin_apply_controls(0, 0, S1_UP, S2_UP, 0.005f, r.bubin_tune);
+    assert(g.auto_aim_active && r.bubin_auto_aim_active);
+    assert(!g.pitch_slow); // 自瞄接管时 S1 上位不把头部限到 60°/s
+    g.bubin_yaw_tick(0.001f, g.bubin_read_rc());
+    const float expect_yaw = Gimbal::BubinYaw::wrap(cmd.yaw_set * kBubinRad2Deg);
+    assert(std::abs(g.yaw_world_target_deg - expect_yaw) < 0.01f);
+    assert(r.yaw_cascade.goal == g.yaw_world_target_deg);
+    refresh_feedback();
+    g.bubin_pitch_tick(0.005f, r.bubin_tune);
+    assert(std::abs(g.pitch_target.deg - cmd.pitch_set * kBubinRad2Deg) < 0.001f);
+
+    // 自瞄接管时摇杆无效。
+    input.ch0 = 660;
+    rc.unpack(input);
+    g.bubin_apply_controls(660, 660, S1_UP, S2_UP, 0.005f, r.bubin_tune);
+    assert(g.pitch_request_deg_s == 0.f && g.auto_aim_active);
+    g.bubin_yaw_tick(0.001f, g.bubin_read_rc());
+    assert(std::abs(g.yaw_world_target_deg - expect_yaw) < 0.001f);
+    input.ch0 = 0;
+    rc.unpack(input);
+
+    // Pitch 目标夹到 ±15° 世界角。
+    cmd.pitch_set = 0.5f;
+    const auto before_clamp = g.receive_auto_aim;
+    send_frame(cmd);
+    wait_for_rx(before_clamp);
+    g.bubin_apply_controls(0, 0, S1_UP, S2_UP, 0.005f, r.bubin_tune);
+    assert(std::abs(g.auto_aim_pitch_deg - Config::Bubin::imu_pitch_max_deg) < 1e-4f);
+    refresh_feedback();
+    g.bubin_pitch_tick(0.005f, r.bubin_tune);
+    assert(g.pitch_target.deg == Config::Bubin::imu_pitch_max_deg);
+
+    // 台架模式不接管。
+    r.cascade_test = true;
+    g.bubin_apply_controls(0, 0, S1_UP, S2_UP, 0.005f, r.bubin_tune);
+    assert(!g.auto_aim_active && !r.bubin_auto_aim_active);
+    r.cascade_test = false;
+
+    // S1 回中退出自瞄，保持最后目标，手动逻辑恢复。
+    const float held_yaw = g.yaw_world_target_deg;
+    const float held_pitch = g.pitch_target.deg;
+    input.s1 = S1_MIDDLE;
     rc.unpack(input);
     assert(!r.auto_aim_status && !r.cv_fire && !r.is_aiming);
-    input.s1 = S1_DOWN;
-    input.s2 = S2_UP;
+    g.bubin_apply_controls(0, 0, S1_MIDDLE, S2_UP, 0.005f, r.bubin_tune);
+    assert(!g.auto_aim_active && !r.bubin_auto_aim_active);
+    g.bubin_yaw_tick(0.001f, g.bubin_read_rc());
+    assert(std::abs(g.yaw_world_target_deg - held_yaw) < 1e-3f);
+    refresh_feedback();
+    g.bubin_pitch_tick(0.005f, r.bubin_tune);
+    assert(std::abs(g.pitch_target.deg - held_pitch) < 1e-3f);
+
+    // 视觉超时退出自瞄；S1 仍上位时手动降速规则保留。
+    input.s1 = S1_UP;
     rc.unpack(input);
-    assert(!r.auto_aim_status);
-    input.mouse_r = 1;
-    rc.unpack(input);
-    assert(r.auto_aim_status && !r.bubin_shoot.friction);
+    assert(r.auto_aim_status);
+    const auto before_timeout = g.receive_auto_aim;
     send_frame(cmd);
-    wait_for_rx(good);
+    wait_for_rx(before_timeout);
     {
         std::lock_guard lock(r.bubin_mtx);
-        assert(r.is_aiming && r.cv_fire);
         g.receive_auto_aim -= 301ms;
+        assert(r.is_aiming && r.cv_fire);
     }
+    g.bubin_apply_controls(0, 0, S1_UP, S2_UP, 0.005f, r.bubin_tune);
+    assert(!g.auto_aim_active && !r.bubin_auto_aim_active);
+    assert(g.pitch_slow);
+
+    // 恢复为未使能状态，再验证回传姿态和超时清理。
+    g.armed = false;
+    g.bubin_state = G::BubinState::Locked;
+    g.mode = 'A';
+    g.neck_state = G::NeckState::Free;
+    g.homing = false;
+    g.auto_aim_active = false;
+    {
+        std::lock_guard lock(r.bubin_mtx);
+        r.bubin_auto_aim_active = false;
+        r.bubin_shoot_allowed = false;
+    }
+    input.ch0 = 0;
+    input.s1 = S1_MIDDLE;
+    input.s2 = S2_MIDDLE;
     rc.unpack(input);
+    assert(!r.auto_aim_status && !r.cv_fire && !r.is_aiming);
+
     Types::ReceivePacket_DmImu pkt{};
     pkt.frame_type = 0x02;
     pkt.gyro[2] = 1.f;
@@ -118,17 +234,15 @@ int main() {
                     reinterpret_cast<sockaddr*>(&addr), &size) == sizeof(reply));
     assert(ntohs(addr.sin_port) == 11451 && addr.sin_addr.s_addr == htonl(INADDR_LOOPBACK));
     assert(reply.header == 0x6a && reply.red == Config::Bubin::auto_aim_red);
-    constexpr float rad = M_PIf / 180.f;
     assert(std::abs(reply.yaw - yaw * rad) < 1e-6f && std::abs(reply.pitch - pitch * rad) < 1e-6f);
     assert(reply.yaw == -72.f * rad && reply.pitch == 7.5f * rad && reply.roll == -15.f * rad);
     {
         std::lock_guard lock(r.bubin_mtx);
-        assert(r.auto_aim_status && !r.is_aiming && !r.cv_fire);
+        assert(!r.auto_aim_status && !r.is_aiming && !r.cv_fire);
         assert(!r.bubin_armed && !r.bubin_drive);
     }
     close(client);
-    std::printf("PASS Bubin UDP 11451/11453, 14-byte frames, IMU, red=%d, RC, timeout, isolation\n",
-                int(reply.red));
+    std::printf("PASS Bubin auto aim S2+S1 switch, B/Hold target, clamp, exit, timeout, UDP 11451/11453\n");
     std::fflush(stdout);
     std::_Exit(0); // The IO registry owns a process-lifetime receive thread.
 }

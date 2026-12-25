@@ -46,7 +46,7 @@ namespace Device
         const fp32 key_vy = ((pkg.key & KEY_W) != 0) - ((pkg.key & KEY_S) != 0);
         const bool spin_pressed = (pkg.key & KEY_R) != 0;
         const bool toggle_spin = spin_pressed && !spin_key_pressed_last;
-        const bool mouse_aim = pkg.mouse_r != 0;
+        const bool mouse_aim [[maybe_unused]] = pkg.mouse_r != 0;
         constexpr fp32 key_speed = 1.2f;
 #endif
 #ifdef CONFIG_BUBIN
@@ -80,7 +80,8 @@ namespace Device
             rc.ch4 = pkg.ch4;
             rc.s1 = pkg.s1;
             rc.s2 = pkg.s2;
-            robot_set->auto_aim_status = valid && mouse_aim && (normal || pkg.s2 != S2_UP);
+            // 自瞄开关：S2 上位（摩擦轮已起转）且 S1 回中后再上位，正常驾驶时生效。
+            robot_set->auto_aim_status = valid && normal && robot_set->bubin_shoot.trigger;
             if (!robot_set->auto_aim_status || !continuous) {
                 robot_set->is_aiming = false;
                 robot_set->cv_fire = false;
