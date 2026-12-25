@@ -916,7 +916,9 @@ namespace Gimbal
                     c.saturated = std::abs(pd) >= limit;
                 } else {
                     const float velocity = c.relative_rate.valid ? c.relative_rate.filtered : fb.data.velocity;
-                    c.control(tune, yaw_cmd_deg - rel, velocity, dt,
+                    auto relative_tune = tune;
+                    if (c.relative_rate.valid) relative_tune.yaw_rate_kp = yaw_mode_a_rate_kp;
+                    c.control(relative_tune, yaw_cmd_deg - rel, velocity, dt,
                               std::min(yaw_rel_speed_deg_s, tune.yaw_rate_limit), limit);
                 }
             }
@@ -1655,6 +1657,7 @@ namespace Gimbal
             tune = robot_set->bubin_tune;
             sweep = robot_set->yaw_sweep;
             cascade = robot_set->yaw_cascade;
+            if (cascade.relative_rate.valid) tune.yaw_rate_kp = Config::Bubin::yaw_mode_a_rate_kp;
             sweep.override_gains(tune);
         }
         const auto nfb = neck_motor.feedback();

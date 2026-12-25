@@ -126,6 +126,7 @@ namespace Config
         inline constexpr float yaw_angle_ki = .2f; // (deg/s) / (deg·s)
         inline constexpr float yaw_angle_kd = .2f; // (deg/s) / (deg/s)
         inline constexpr float yaw_rate_kp = 1.5f;  // Nm / (rad/s)
+        inline constexpr float yaw_mode_a_rate_kp = 1.0f;  // 仅普通 A 模式，归位期间沿用 yaw_rate_kp
         inline constexpr float yaw_rate_ki = .6f;   // Nm / rad
         inline constexpr float yaw_rate_kd = .008f; // Nm / (rad/s²)
         inline constexpr float yaw_rate_limit = 420.f; // B 模式世界角速度指令上限，deg/s
@@ -142,7 +143,7 @@ namespace Config
         inline constexpr float yaw_home_tolerance_deg = 1.00f; // 仅判断 ID7 归零完成，不移动机械零点
         inline constexpr float yaw_rel_kp = 12.0f;
         inline constexpr float yaw_rel_damp = 0.0f;
-        inline constexpr float yaw_rel_limit_nm = 5.0f;
+        inline constexpr float yaw_rel_limit_nm = 1.2f;
         inline constexpr float yaw_motor_kd = 1.5f;
 
         // ---- 安全 ----

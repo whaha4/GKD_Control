@@ -372,7 +372,7 @@ namespace IO
                 add(c.rate_error);
                 addi(c.saturated);
                 add(t.yaw_angle_kp);
-                add(t.yaw_rate_kp);
+                add(c.relative_rate.valid ? Config::Bubin::yaw_mode_a_rate_kp : t.yaw_rate_kp);
                 add(t.yaw_rate_ki);
                 add(t.yaw_rate_limit);
                 add(t.yaw_tau_limit);

@@ -201,7 +201,7 @@ DM_MODULES = {
             "yaw_accel_deg_s2": ("起速斜坡 °/s²", 5000, 10, 5000),
             "yaw_rel_kp": ("相对角 Kp", 12, 0, 100),
             "yaw_rel_damp": ("相对角附加阻尼", 0, 0, 5),
-            "yaw_rel_limit_nm": ("相对限幅 N·m", 5.0, 0, 10),
+            "yaw_rel_limit_nm": ("相对限幅 N·m", 1.2, 0, 10),
             "yaw_max_torque_nm": ("共用限矩 N·m", 10, 0, 10),
             "yaw_ch0_sign": ("ch0 方向 ±1", -1, -1, 1),
             "follow_kp": ("跟随 Kp", 1.2, 0, 100),
