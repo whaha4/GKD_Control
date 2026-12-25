@@ -157,7 +157,7 @@ namespace Robot
             float yaw_accel_deg_s2 = 5000.0f;
             float yaw_rel_kp = 12.0f;
             float yaw_rel_damp = 0.0f;
-            float yaw_rel_limit_nm = 1.2f;
+            float yaw_rel_limit_nm = 5.0f;
             float yaw_damp_nm_s_per_rad = 0.7f;
             float yaw_rate_ff = 0.6f;
             float yaw_ch0_sign = -1.0f;

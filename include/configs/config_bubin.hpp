@@ -142,7 +142,7 @@ namespace Config
         inline constexpr float yaw_home_tolerance_deg = 1.00f; // 仅判断 ID7 归零完成，不移动机械零点
         inline constexpr float yaw_rel_kp = 12.0f;
         inline constexpr float yaw_rel_damp = 0.0f;
-        inline constexpr float yaw_rel_limit_nm = 1.2f;
+        inline constexpr float yaw_rel_limit_nm = 5.0f;
         inline constexpr float yaw_motor_kd = 1.5f;
 
         // ---- 安全 ----

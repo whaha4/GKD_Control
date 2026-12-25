@@ -301,7 +301,7 @@ static void follow_position() {
     g.yaw_motor.data_.position=(yaw_zero_deg+12)*rad;
     g.yaw_motor.data_.velocity=0;
     g.bubin_yaw_tick(.001f,rc);
-    assert(!m.active && std::abs(m.error+.03f)<.001f && m.output_limit==1.2f);
+    assert(!m.active && std::abs(m.error+.03f)<.001f && m.output_limit==5.0f);
     assert(std::abs(m.rate - (yaw_angle_kp + yaw_angle_ki*.001f)*m.error)<.0001f);
     g.yaw_motor.send_frame(mock,steady_clock::now());
     auto expected=DMProtocol::encode_mit(0,0,0,0,m.torque,7,g.yaw_motor.ranges_);
@@ -371,7 +371,7 @@ static void follow_position() {
         g.bubin_yaw_tick(.005f, rc, &rs.bubin_tune);
         assert(std::abs(g.yaw_target_deg - .15f) < .00001f);
         assert(std::abs(g.yaw_cmd_deg - .15f) < .00001f);
-        assert(g.yaw_loop.tff == -5.f && rs.bubin_tune.yaw_rel_limit_nm == 1.2f);
+        assert(g.yaw_loop.tff == -5.f && rs.bubin_tune.yaw_rel_limit_nm == 5.0f);
         expect_yaw_frame(1.5f, -5.f);
         rs.yaw_sweep.enabled = rs.wheel_bench.enabled = false;
         g.yaw_target_deg = g.yaw_cmd_deg = 0.f;
@@ -388,7 +388,7 @@ static void follow_position() {
     g.yaw_target_deg = g.yaw_cmd_deg = .75f;
     g.bubin_tick(.005f, .001f);
     assert(g.armed && std::abs(g.yaw_cmd_deg - .15f) < .00001f);
-    assert(rs.bubin_tune.yaw_rel_limit_nm == 1.2f);
+    assert(rs.bubin_tune.yaw_rel_limit_nm == 5.0f);
     expect_yaw_frame(1.5f, -5.f);
     rs.wheel_bench.enabled = false;
     g.yaw_target_deg = g.yaw_cmd_deg = 0.f;
@@ -518,7 +518,7 @@ int main() {
     assert(reply.starts_with("ERR") && gains.yaw_rate_limit==2000);
     IO::handle_command("SET yaw_rate_limit 360",rs,reply,now);
     static_assert(yaw_tau_limit == 10 && yaw_max_torque_nm == 10);
-    assert(gains.yaw_tau_limit == 10 && gains.yaw_max_torque_nm == 10 && gains.yaw_rel_limit_nm == 1.2f);
+    assert(gains.yaw_tau_limit == 10 && gains.yaw_max_torque_nm == 10 && gains.yaw_rel_limit_nm == 5.0f);
     for (const std::string key : {"yaw_tau_limit","yaw_max_torque_nm","yaw_rel_limit_nm"}) {
         IO::handle_command("SET "+key+" 10",rs,reply,now);
         assert(reply.starts_with("OK SET"));
@@ -531,7 +531,7 @@ int main() {
     IO::handle_command("SET yaw_tau_limit 0.1",rs,reply,now);
     assert(reply.starts_with("OK SET") && gains.yaw_tau_limit==.1f);
     IO::handle_command("SET yaw_tau_limit 10",rs,reply,now);
-    IO::handle_command("SET yaw_rel_limit_nm 1.2",rs,reply,now);
+    IO::handle_command("SET yaw_rel_limit_nm 5",rs,reply,now);
     IO::handle_command("SET yaw_accel_deg_s2 5000",rs,reply,now);
     assert(reply.starts_with("OK SET") && gains.yaw_accel_deg_s2==5000);
     IO::handle_command("SET yaw_accel_deg_s2 5000.01",rs,reply,now);
