@@ -433,7 +433,10 @@ class Scope:
             note = "单圈相对角比例跟随，和 ch0 转向叠加后限制在 ±0.5 m/s"
         elif key in ("follow_max_out", "follow_max_iout"):
             note = "实际自转请求还受底盘轮速上限约束"
-        self.log(f"{title} 可设 {low:g} 至 {high:g}  ·  {note}")
+        bounds = "可输入有限 float 数值" if high is None else f"可设 {low:g} 至 {high:g}"
+        if high is None and low == 0:
+            bounds = "可输入非负有限 float 数值"
+        self.log(f"{title} {bounds}  ·  {note}")
 
     def set_module(self, key):
         if key not in MODULE_LABELS or (self.module == key and getattr(self, "module_ready", False)):
@@ -1092,8 +1095,9 @@ class Scope:
                         continue
                     value = number(self.dm_entries[name].get(), low, high, text)
                     current = self.wire.all_params.get(name)
-                    if current is None or abs(value - current) > 1e-9:
-                        changes.append(f"SET {name} {value:.9g}")
+                    if current is None or abs(value - current) > (0 if high is None else 1e-9):
+                        encoded = str(value).removesuffix(".0") if high is None else f"{value:.9g}"
+                        changes.append(f"SET {name} {encoded}")
                         requested[name] = value
             except (KeyError, ValueError) as e:
                 self.log(str(e), True)
@@ -1123,7 +1127,7 @@ class Scope:
                 if requested.get("yaw_rate_limit", 0) > 420:
                     detail += "\n世界速度指令超过 420°/s，底盘可能跟不上。相对角会累积，有绕线风险。"
                 if requested.keys() & (PID_KEYS | {"follow_kp", "follow_ki", "follow_kd"}):
-                    detail += "\n增益输入上限不代表稳定范围，请小步调节。"
+                    detail += "\n请小步调节增益，过高或负增益可能引起振荡。"
                 if self.rows and self.rows[-1].get("yc_phase") == 6:
                     detail += "\n正在周期往复，在线大幅提高增益可能引起振荡或超速。"
             if not messagebox.askokcancel("确认写入实车",
@@ -1150,7 +1154,11 @@ class Scope:
             self.params.update(values)
             self.log("仿真参数已更新，输入速度后开始测试")
         elif self.sock:
-            changes = [f"SET chassis_{k} {v:.9g}" for k, v in values.items() if v != self.params[k]]
+            changes = []
+            for k, v in values.items():
+                if v != self.params[k]:
+                    encoded = str(v).removesuffix(".0") if PARAMS[k][3] is None else f"{v:.9g}"
+                    changes.append(f"SET chassis_{k} {encoded}")
             if changes and not messagebox.askokcancel("确认写入实车", "以下更改立即影响四个车轮，重启后复原。\n\n" +
                                                       "\n".join(changes)):
                 return

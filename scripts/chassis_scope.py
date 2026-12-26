@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from math import cos, isfinite, pi, sin, sqrt
 from statistics import fmean
 
+FLOAT32_MAX = float.fromhex("0x1.fffffep+127")
 WHEELS = ("左前  ID 4", "右前  ID 1", "右后  ID 2", "左后  ID 3")
 # label, axis unit, trace colour
 TRACES = {
@@ -18,8 +19,8 @@ TRACES = {
     "temp": ("电机温度", "°C", "#ffda71"),
 }
 PARAMS = {
-    "kp": ("比例 Kp", 15000, 0, 50000),
-    "ki": ("积分 Ki", 10, 0, 500),
+    "kp": ("比例 Kp", 15000, 0, None),
+    "ki": ("积分 Ki", 10, 0, None),
     "max_out": ("输出限幅", 14000, 0, 16384),
     "max_iout": ("积分限幅", 2000, 0, 16384),
     "accel_mps2": ("加速度 m/s²", 2.5, 0, 50),
@@ -184,30 +185,30 @@ DM_MODULES = {
             ("力矩", "yaw_torque", "N·m"),
         ],
         "params": {
-            "yaw_pos_kp": ("世界角 Kp", 20, 0, 500),
-            "yaw_angle_kp": ("位置环 Kp", 4.5, .1, 72),
-            "yaw_angle_ki": ("位置环 Ki", .2, 0, 120),
-            "yaw_angle_kd": ("位置环 Kd", .2, 0, 36),
-            "yaw_rate_kp": ("速度环 Kp", 1.5, .05, 10),
-            "yaw_rate_ki": ("速度环 Ki", .6, 0, 50),
-            "yaw_rate_kd": ("速度环 Kd", .008, 0, 2.5),
+            "yaw_pos_kp": ("世界角 Kp", 20, -FLOAT32_MAX, None),
+            "yaw_angle_kp": ("位置环 Kp", 4.5, -FLOAT32_MAX, None),
+            "yaw_angle_ki": ("位置环 Ki", .2, -FLOAT32_MAX, None),
+            "yaw_angle_kd": ("位置环 Kd", .2, -FLOAT32_MAX, None),
+            "yaw_rate_kp": ("速度环 Kp", 1.5, -FLOAT32_MAX, None),
+            "yaw_rate_ki": ("速度环 Ki", .6, -FLOAT32_MAX, None),
+            "yaw_rate_kd": ("速度环 Kd", .008, -FLOAT32_MAX, None),
             "yaw_rate_limit": ("世界限速 °/s", 420, 5, 2000),
             "yaw_tau_limit": ("串级限矩 N·m", 10, .1, 10),
-            "yaw_ki": ("世界角 Ki", 0, 0, 500),
+            "yaw_ki": ("世界角 Ki", 0, -FLOAT32_MAX, None),
             "yaw_damp_nm_s_per_rad": ("世界角阻尼", 0.7, 0, 10),
             "yaw_rate_ff": ("速度前馈比例", 0.6, 0, 1),
             "follow_rate_ff": ("跟随前馈比例", 1.0, 0, 3),
             "yaw_speed_deg_s": ("最大速度 °/s", 200, 0, 2000),
             "yaw_accel_deg_s2": ("起速斜坡 °/s²", 5000, 10, 5000),
-            "yaw_rel_kp": ("相对角 Kp", 12, 0, 100),
+            "yaw_rel_kp": ("相对角 Kp", 12, -FLOAT32_MAX, None),
             "yaw_rel_damp": ("相对角附加阻尼", 0, 0, 5),
             "yaw_rel_limit_nm": ("相对限幅 N·m", 1.2, 0, 10),
             "yaw_max_torque_nm": ("共用限矩 N·m", 10, 0, 10),
             "yaw_ch0_sign": ("ch0 方向 ±1", -1, -1, 1),
-            "follow_kp": ("跟随 Kp", 2, 0, 100),
+            "follow_kp": ("跟随 Kp", 2, 0, None),
             "follow_deadband_deg": ("跟随死区 °", 0.5, 0, 180),
-            "follow_ki": ("跟随 Ki / 2 ms", 0, 0, 100),
-            "follow_kd": ("跟随 Kd / 2 ms", 10, 0, 500),
+            "follow_ki": ("跟随 Ki / 2 ms", 0, 0, None),
+            "follow_kd": ("跟随 Kd / 2 ms", 10, 0, None),
             "follow_max_out": ("follow 输出限幅", 6, 0, 20),
             "follow_max_iout": ("跟随积分限幅 m/s", .2, 0, 10),
         },
@@ -240,9 +241,6 @@ DM_MODULES = {
 }
 
 
-FLOAT32_MAX = float.fromhex("0x1.fffffep+127")
-
-
 def yaw_osc_demand(amplitude, period, limits):
     """Peak speed and acceleration of the requested sine, before the rate ramp."""
     omega = 2 * pi / period
@@ -271,6 +269,8 @@ def number(value, low, high, label):
     except (TypeError, ValueError, OverflowError):
         pass
     if high is None:
+        if low == -FLOAT32_MAX:
+            raise ValueError(f"{label} 应为车端 float 能表示的有限数值")
         raise ValueError(f"{label} 应为不小于 {low:g} 且车端能表示的有限数值")
     raise ValueError(f"{label} 应在 {low:g} 至 {high:g} 之间")
 

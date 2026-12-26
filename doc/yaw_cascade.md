@@ -45,14 +45,15 @@ ID7 转速与 IMU 角速度各自保存滤波历史。归位过程和遥测仍�
 
 | GUI 参数 | 配置名 | 默认值 | 输入范围 |
 | --- | --- | --- | --- |
-| 位置环 Kp | `yaw_angle_kp` | 4.5 /s | 0.1–72 |
-| 位置环 Ki | `yaw_angle_ki` | 0.2 /s² | 0–120 |
-| 位置环 Kd | `yaw_angle_kd` | 0.2 | 0–36 |
-| 速度环 Kp | `yaw_rate_kp` | 1.5 N·m/(rad/s) | 0.05–10 |
-| 速度环 Ki | `yaw_rate_ki` | 0.6 N·m/rad | 0–50 |
-| 速度环 Kd | `yaw_rate_kd` | 0.008 N·m/(rad/s²) | 0–2.5 |
-| 跟随 Kp | follow_kp | 1.2 | 0–100 |
-| 跟随 Kd | follow_kd | 25 | 0–500，按标称 2 ms 换算 |
+| 位置环 Kp | `yaw_angle_kp` | 4.5 /s | 有限 float |
+| 位置环 Ki | `yaw_angle_ki` | 0.2 /s² | 有限 float |
+| 位置环 Kd | `yaw_angle_kd` | 0.2 | 有限 float |
+| 速度环 Kp | `yaw_rate_kp` | 1.5 N·m/(rad/s) | 有限 float |
+| 速度环 Ki | `yaw_rate_ki` | 0.6 N·m/rad | 有限 float |
+| 速度环 Kd | `yaw_rate_kd` | 0.008 N·m/(rad/s²) | 有限 float |
+| 跟随 Kp | follow_kp | 2 | 非负有限 float |
+| 跟随 Ki | follow_ki | 0 | 非负有限 float |
+| 跟随 Kd | follow_kd | 10 | 非负有限 float，按标称 2 ms 换算 |
 | 跟随死区 | follow_deadband_deg | 0.5° | 0–180° |
 | 世界限速 | `yaw_rate_limit` | 420°/s | 5–2000 |
 | 速度指令加速度上限 | `yaw_accel_deg_s2` | 5000°/s² | 10–5000 |

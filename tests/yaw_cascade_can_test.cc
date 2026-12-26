@@ -131,6 +131,24 @@ static void chassis_test() {
     assert(std::abs(target[1] - .495f) < 1e-6f);
 }
 
+static void chassis_gain_test() {
+    Robot::Robot_set rs{};
+    const auto &t = rs.infantry_tunnel_tune;
+    std::string reply;
+    auto set = [&](const char *cmd) {
+        IO::handle_command(cmd, rs, reply, std::chrono::steady_clock::now());
+        return reply.starts_with("OK SET");
+    };
+    assert(set("SET chassis_kp 100000") && t.chassis_kp == 100000.f);
+    assert(set("SET chassis_ki 10000") && t.chassis_ki == 10000.f);
+    assert(set("SET follow_kp 10000") && t.follow_kp == 10000.f);
+    assert(set("SET follow_ki 10000") && t.follow_ki == 10000.f);
+    assert(set("SET follow_kd 10000") && t.follow_kd == 10000.f);
+    assert(!set("SET chassis_kp -1") && !set("SET follow_ki -1"));
+    assert(!set("SET chassis_ki 1e39") && !set("SET follow_kd inf"));
+    assert(!set("SET chassis_max_out 16385") && !set("SET chassis_max_iout 16385"));
+}
+
 static void schedule_test() {
     using namespace std::chrono;
     using namespace Config::InfantryTunnel;
@@ -498,6 +516,7 @@ int main() {
     using Clock = Trial::Clock;
     CAN bus("mock");
     IO::io<CAN>.insert(bus);
+    chassis_gain_test();
     chassis_test();
     schedule_test();
     command_damping(bus);
@@ -609,18 +628,20 @@ int main() {
     IO::handle_command("SET yaw_accel_deg_s2 5000.01",rs,reply,now);
     assert(reply.starts_with("ERR") && gains.yaw_accel_deg_s2==5000);
     IO::handle_command("SET yaw_accel_deg_s2 350",rs,reply,now);
-    IO::handle_command("SET yaw_rate_kp 12",rs,reply,now);
-    assert(reply.starts_with("ERR") && rs.infantry_tunnel_tune.yaw_rate_kp == 1.5f);
-    IO::handle_command("SET yaw_angle_ki 1.5",rs,reply,now);
-    assert(reply.starts_with("OK SET") && rs.infantry_tunnel_tune.yaw_angle_ki == 1.5f);
-    IO::handle_command("SET yaw_angle_ki 121",rs,reply,now);
-    assert(reply.starts_with("ERR") && rs.infantry_tunnel_tune.yaw_angle_ki == 1.5f);
-    IO::handle_command("SET yaw_angle_kd 2",rs,reply,now);
-    assert(reply.starts_with("OK SET") && rs.infantry_tunnel_tune.yaw_angle_kd == 2);
-    IO::handle_command("SET yaw_rate_kd 1",rs,reply,now);
-    assert(reply.starts_with("OK SET") && rs.infantry_tunnel_tune.yaw_rate_kd == 1);
-    IO::handle_command("SET yaw_rate_kd 2.51",rs,reply,now);
-    assert(reply.starts_with("ERR") && rs.infantry_tunnel_tune.yaw_rate_kd == 1);
+    for (const std::string key : {"yaw_angle_kp", "yaw_angle_ki", "yaw_angle_kd",
+                                  "yaw_rate_kp", "yaw_rate_ki", "yaw_rate_kd",
+                                  "yaw_pos_kp", "yaw_ki", "yaw_rel_kp"}) {
+        for (const std::string value : {"0", "-10000", "10000"}) {
+            IO::handle_command("SET " + key + " " + value, rs, reply, now);
+            assert(reply.starts_with("OK SET"));
+            IO::handle_command("GET", rs, reply, now);
+            assert(reply.find(key + "=" + value + ",") != std::string::npos);
+        }
+        for (const auto *bad : {"nan", "inf", "-inf", "1e39", "-1e39"}) {
+            IO::handle_command("SET " + key + " " + bad, rs, reply, now);
+            assert(reply.starts_with("ERR"));
+        }
+    }
     now = Clock::now();
     rs.yaw_cascade.active = rs.yaw_cascade.ready = true;
     IO::handle_command("YGO REL 1 0",rs,reply,now);

@@ -9,13 +9,23 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from chassis_scope import (DEFAULTS, DM_MODULES, REQUIRED, TRACES, Protocol, Response,
+from chassis_scope import (DEFAULTS, DM_MODULES, PARAMS, REQUIRED, TRACES, Protocol, Response,
                            number, yaw_cap, yaw_osc_demand)
 from chassis_scope_gui import Scope, set_text, tk
 from chassis_plot import speed_scale, clipped_paths
 
 
 class AnalysisTest(unittest.TestCase):
+    def test_chassis_gain_ranges(self):
+        follow = DM_MODULES["yaw"]["params"]
+        for key in ("kp", "ki", "follow_kp", "follow_ki", "follow_kd"):
+            title, _, low, high = (PARAMS if key in PARAMS else follow)[key]
+            for value in (0, 100000, 1e20):
+                self.assertEqual(number(value, low, high, title), value)
+            for invalid in (-1, "nan", "inf", "1e39"):
+                with self.assertRaises(ValueError):
+                    number(invalid, low, high, title)
+
     def test_s2_preheat_is_not_calibration_hold(self):
         live = dict(yc_continuous=1, yc_active=1, s1=3, s2=1, yc_phase=0)
         self.assertTrue(Scope.static_ready(dict(live, s2_friction_mode=0)))
@@ -40,6 +50,14 @@ class AnalysisTest(unittest.TestCase):
                     number(invalid, low, high, title)
         self.assertEqual(params['yaw_rate_limit'][1:], (420,5,2000))
         self.assertEqual(params['yaw_rate_kp'][1], 1.5)
+        for key in ("yaw_angle_kp", "yaw_angle_ki", "yaw_angle_kd",
+                    "yaw_rate_kp", "yaw_rate_ki", "yaw_rate_kd", "yaw_pos_kp", "yaw_ki", "yaw_rel_kp"):
+            title, _, low, high = params[key]
+            for value in (10000, -10000, 0, 1e-11, 1e20):
+                self.assertEqual(number(value, low, high, title), value)
+            for invalid in ("nan", "inf", "-inf", "1e39", "-1e39"):
+                with self.assertRaises(ValueError):
+                    number(invalid, low, high, title)
         self.assertEqual(params['yaw_accel_deg_s2'][1], 5000)
         self.assertEqual(params['yaw_accel_deg_s2'][3], 5000)
         for k, maximum in (("yaw_accel_deg_s2",5000),("yaw_rate_limit",2000),("yaw_speed_deg_s",2000)):
@@ -534,14 +552,18 @@ class GuiTest(unittest.TestCase):
                 readback(dict(a.wire.all_params, yaw_angle_ki=2, yaw_angle_kd=.5, yaw_rate_kd=.25))
                 self.assertIn("核对 3 项", a.status["text"])
             with patch("chassis_scope_gui.messagebox.askokcancel", return_value=True) as confirm:
-                set_text(a.dm_entries["yaw_angle_ki"], 121)
-                set_text(a.dm_entries["yaw_angle_kd"], 36.1)
-                set_text(a.dm_entries["yaw_rate_kd"], 2.51)
+                gains = dict(yaw_angle_kp=10000, yaw_angle_ki=121, yaw_angle_kd=36.1,
+                             yaw_rate_kp=10000, yaw_rate_ki=-1, yaw_rate_kd=2.51)
+                for key, value in gains.items():
+                    a.yaw_range_hint(key)
+                    set_text(a.dm_entries[key], value)
                 a.apply()
-                confirm.assert_not_called()
-                set_text(a.dm_entries["yaw_angle_ki"], 0)
-                set_text(a.dm_entries["yaw_angle_kd"], 0)
-                set_text(a.dm_entries["yaw_rate_kd"], 0)
+                confirm.assert_called_once()
+                expected = "".join(f"SET {k} {v}\n" for k, v in gains.items()) + "GET\n"
+                self.assertEqual(peer.recv(512), expected.encode())
+                readback(dict(a.wire.all_params, **gains))
+                self.assertIn("核对 6 项", a.status["text"])
+                self.assertEqual(a.dm_entries["yaw_rate_kp"].get(), "10000")
             a.wire.all_params["yaw_rate_limit"] = 360
             a.fill_dm_params()
             self.assertEqual(speed.get(), "360")
@@ -722,6 +744,14 @@ class GuiTest(unittest.TestCase):
             self.assertEqual(peer.recv(1024), b"SET chassis_accel_mps2 6\nSET chassis_max_wheel_mps 1.2\nGET\n")
             params.update(chassis_max_wheel_mps=1.2, chassis_accel_mps2=6)
             readback()
+            set_text(a.entries["kp"], 100000)
+            set_text(a.entries["ki"], 10000)
+            a.apply()
+            self.assertEqual(peer.recv(1024), b"SET chassis_kp 100000\nSET chassis_ki 10000\nGET\n")
+            params.update(chassis_kp=100000, chassis_ki=10000)
+            readback()
+            self.assertEqual(a.params["kp"], 100000)
+            self.assertEqual(a.params["ki"], 10000)
             a.cascade_connected = True
             a.set_module("yaw")
             set_text(a.dm_entries["follow_deadband_deg"], .6)
@@ -729,6 +759,17 @@ class GuiTest(unittest.TestCase):
             a.apply()
             self.assertEqual(peer.recv(1024), b"SET follow_kp 0.9\nSET follow_deadband_deg 0.6\nGET\n")
             params.update(follow_kp=.9, follow_deadband_deg=.6)
+            readback()
+            self.assertFalse(a.yaw_write)
+            del params["follow_deadband_deg"]
+            params.update(follow_ki=0)
+            readback()
+            for k in ("follow_kp", "follow_ki", "follow_kd"):
+                a.yaw_range_hint(k)
+                set_text(a.dm_entries[k], 10000)
+            a.apply()
+            self.assertEqual(peer.recv(1024), b"SET follow_kp 10000\nSET follow_ki 10000\nSET follow_kd 10000\nGET\n")
+            params.update(follow_kp=10000, follow_ki=10000, follow_kd=10000)
             readback()
             self.assertFalse(a.yaw_write)
 

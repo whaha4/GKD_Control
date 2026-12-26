@@ -12,7 +12,7 @@
 namespace Gimbal::InfantryTunnelYaw {
 inline float advance_heading(float &goal, float heading, float rate, float dt, float vmax, float kp) {
     const float lead = wrap(goal - heading);
-    const float span = std::min(vmax / kp, 179.99f);
+    const float span = kp == 0.f ? 179.99f : std::min(vmax / std::abs(kp), 179.99f);
     const float advance = std::clamp(rate * dt, std::min(0.f, -span - lead),
                                     std::max(0.f, span - lead));
     goal = wrap(goal + advance);

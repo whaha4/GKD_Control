@@ -14,6 +14,11 @@ struct Tune {
 };
 
 int main() {
+    for (float kp : {0.f, -5.f, 10000.f}) {
+        float goal = 0.f;
+        const float delta = advance_heading(goal, 0.f, 10.f, .001f, 420.f, kp);
+        assert(std::abs(delta - .01f) < 1e-6f && std::isfinite(goal));
+    }
     C c;
     Tune p;
     C::Time t{1s};
