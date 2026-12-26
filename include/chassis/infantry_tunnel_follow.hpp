@@ -6,7 +6,7 @@
 namespace Chassis {
 // B mode only. Relative angle and measured rotor speed are in rad and rad/s.
 // Keep the operator's legacy D units, normalized to the old 2 ms loop.
-struct BubinFollow {
+struct InfantryTunnelFollow {
     float speed = 0, ff_mps = 0;
 
     void reset() { *this = {}; }

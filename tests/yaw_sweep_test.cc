@@ -1,9 +1,9 @@
 #include <cassert>
 #include <iostream>
 #include "gimbal/yaw_sweep.hpp"
-#include "gimbal/bubin_yaw.hpp"
+#include "gimbal/infantry_tunnel_yaw.hpp"
 
-using Gimbal::BubinYaw::Sweep;
+using Gimbal::InfantryTunnelYaw::Sweep;
 using namespace std::chrono_literals;
 struct Tune {
     float follow_kp = 1.6f, follow_kd = 10, follow_rate_ff = 1.0f, yaw_accel_deg_s2 = 350;
@@ -96,7 +96,7 @@ int main() {
         assert(bool(stuck.tick(t, input)) == (i == 1200));
     }
     // Deterministic toy plant with MIT velocity damping. Not a hardware estimate.
-    Gimbal::BubinYaw::Controller controller;
+    Gimbal::InfantryTunnelYaw::Controller controller;
     controller.reset(true);
     float position = 0, velocity = 0, minimum = 1e6;
     int count = 0;
@@ -116,7 +116,7 @@ int main() {
         if (!s.active()) break;
         assert(t.yaw_max_torque_nm == 1.5f && std::abs(s.rate) <= 11.26f);
         assert(std::abs(std::remainder(s.target - 179, 360.f)) <= 3.001f);
-        const auto rad = Gimbal::BubinYaw::rad;
+        const auto rad = Gimbal::InfantryTunnelYaw::rad;
         controller.rate = s.rate;
         float torque = controller.step(t, true, s.target, input.world, velocity * rad, .005f);
         input.torque = torque - 1.5f * velocity * rad;

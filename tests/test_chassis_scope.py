@@ -732,10 +732,10 @@ class GuiTest(unittest.TestCase):
             readback()
             self.assertFalse(a.yaw_write)
 
-    def test_bubin_drive(self):
+    def test_infantry_tunnel_drive(self):
         a = self.app
-        self.assertEqual(float(a.entries["max_wheel_mps"].get()), 1.2)
-        self.assertEqual(float(a.entries["accel_mps2"].get()), 4)
+        self.assertEqual(float(a.entries["max_wheel_mps"].get()), .7)
+        self.assertEqual(float(a.entries["accel_mps2"].get()), 2.5)
         set_text(a.speed, "0.71")
         a.start()
         self.assertFalse(a.running)
@@ -743,7 +743,7 @@ class GuiTest(unittest.TestCase):
         set_text(a.duration, "2")
         a.start()
         self.assertTrue(a.running)
-        self.assertAlmostEqual(a.sim.sample(a.wheel)[f"chassis_tgt{a.wheel}"], .04)
+        self.assertAlmostEqual(a.sim.sample(a.wheel)[f"chassis_tgt{a.wheel}"], .025)
         for _ in range(66):
             d = a.sim.sample(a.wheel)
         self.assertEqual(d[f"chassis_tgt{a.wheel}"], .7)
@@ -753,13 +753,13 @@ class GuiTest(unittest.TestCase):
         a.yaw_tabs.select(2)
         for _ in range(25):
             self.root.update()
-            if a.dm_entries["follow_deadband_deg"].winfo_ismapped():
+            if a.dm_entries["follow_ki"].winfo_ismapped():
                 break
             time.sleep(.01)
-        for key, expected in (("follow_kp", 1.2), ("follow_kd", 25), ("follow_deadband_deg", .5)):
+        for key, expected in (("follow_kp", 2), ("follow_kd", 10), ("follow_ki", 0)):
             self.assertTrue(a.dm_entries[key].winfo_ismapped(), key)
             self.assertEqual(float(a.dm_entries[key].get()), expected)
-        for key in ("follow_ki", "follow_rate_ff", "follow_max_out", "follow_max_iout"):
+        for key in ("follow_deadband_deg",):
             self.assertFalse(a.dm_entries[key].winfo_ismapped(), key)
 
     def test_demo(self):

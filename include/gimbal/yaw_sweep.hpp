@@ -8,8 +8,8 @@
 #include <sstream>
 #include <string>
 
-namespace Gimbal::BubinYaw {
-// All accesses except the immutable startup flag are under Robot_set::bubin_mtx.
+namespace Gimbal::InfantryTunnelYaw {
+// All accesses except the immutable startup flag are under Robot_set::infantry_tunnel_mtx.
 // The network can request a fixed experiment, never supply its trajectory or gains.
 struct Sweep {
     using Clock = std::chrono::steady_clock;
@@ -60,7 +60,7 @@ struct Sweep {
         t.yaw_max_torque_nm = std::min(1.5f, t.yaw_max_torque_nm);
     }
 
-    void stop(const char *reason = "ID7 上位机请求停止") {
+    void stop(const char *reason = "ID7 stop requested") {
         ready = false;
         if (active() && !cancel) cancel = reason;
     }
@@ -86,17 +86,17 @@ struct Sweep {
     std::string command(const std::string &line, Time now, double elapsed) {
         if (line == "YSTOP" || line.starts_with("YSTOP ")) {
             // Unknown stop tags still stop. Never store client-provided text.
-            if (line == "YSTOP BUTTON") stop("ID7 点击终止整定");
-            else if (line == "YSTOP ESC") stop("ID7 按 Esc 终止");
-            else if (line == "YSTOP REPORT") stop("ID7 关闭精调排名窗口");
-            else if (line == "YSTOP CLOSE") stop("ID7 关闭调试助手");
-            else if (line == "YSTOP DISCONNECT") stop("ID7 上位机主动断开");
-            else if (line == "YSTOP RX") stop("ID7 上位机 150 ms 无新遥测");
-            else if (line == "YSTOP UI") stop("ID7 上位机界面 250 ms 未响应");
-            else if (line == "YSTOP LIMIT") stop("ID7 上位机整定总时间超限");
-            else if (line == "YSTOP DATA") stop("ID7 上位机遥测解析失败");
-            else if (line == "YSTOP QUEUE") stop("ID7 上位机遥测队列已满");
-            else if (line == "YSTOP REJECT") stop("ID7 车端拒绝指令");
+            if (line == "YSTOP BUTTON") stop("ID7 stop button pressed");
+            else if (line == "YSTOP ESC") stop("ID7 Esc pressed");
+            else if (line == "YSTOP REPORT") stop("ID7 ranking window closed");
+            else if (line == "YSTOP CLOSE") stop("ID7 GUI closed");
+            else if (line == "YSTOP DISCONNECT") stop("ID7 host disconnected");
+            else if (line == "YSTOP RX") stop("ID7 telemetry timeout (150 ms)");
+            else if (line == "YSTOP UI") stop("ID7 GUI timeout (250 ms)");
+            else if (line == "YSTOP LIMIT") stop("ID7 host tuning timeout");
+            else if (line == "YSTOP DATA") stop("ID7 invalid telemetry");
+            else if (line == "YSTOP QUEUE") stop("ID7 telemetry queue full");
+            else if (line == "YSTOP REJECT") stop("ID7 command rejected");
             else stop();
             return "OK YSTOP\n";
         }
@@ -107,7 +107,7 @@ struct Sweep {
         double stamp;
         if (!(in >> op >> stamp) || in >> extra || !std::isfinite(stamp) ||
             stamp < 0 || stamp > elapsed + .001 || elapsed - stamp > .15) {
-            if (op == "YKEEP") stop("ID7 心跳携带的遥测时间戳过期或无效");
+            if (op == "YKEEP") stop("ID7 stale or invalid timestamp");
             return "ERR stale yaw telemetry\n";
         }
         if (op == (fine ? "YFINE" : follow ? "YFSTART" : "YSTART")) {
@@ -139,8 +139,8 @@ struct Sweep {
             std::abs(std::remainder(x.command - x.world, 360.f)) < .5f;
         ready = !local && phase != aborted && !active() && still && x.up;
         if (local && (phase == idle || active())) {
-            if (!fine || !follow) return "ID7 本地精调配置异常";
-            if (!x.log_ok) return "ID7 本地精调日志写入异常";
+            if (!fine || !follow) return "ID7 invalid tuning configuration";
+            if (!x.log_ok) return "ID7 log write failed";
             const Time frame{std::chrono::milliseconds(x.rc_rx_ms)};
             const bool gap = frame < last_rc || frame - last_rc >= std::chrono::milliseconds(100);
             last_rc = frame;
@@ -161,29 +161,29 @@ struct Sweep {
                 }
                 return nullptr;
             }
-            if (gap || !supervised(now)) return "ID7 本地精调遥控帧超时或无效";
+            if (gap || !supervised(now)) return "ID7 RC timeout or invalid frame";
             if (phase == waiting) {
                 if (now < last || now - last > std::chrono::milliseconds(30))
-                    return "ID7 确认期间控制周期超过 30 ms";
+                    return "ID7 confirmation cycle exceeded 30 ms";
                 last = now;
             }
         }
         if (!active()) return nullptr;
         if (cancel) return cancel;
-        if (!local && now >= heartbeat) return "ID7 上位机心跳超过 250 ms";
-        if (!x.safe) return "ID7 遥控、模式、温度或反馈联锁";
+        if (!local && now >= heartbeat) return "ID7 heartbeat timeout (250 ms)";
+        if (!x.safe) return "ID7 safety interlock";
         if (!sane) {
-            if (!(x.wheel_peak < (follow ? .25f : .04f))) return "ID7 轮速超限";
-            if (!(std::abs(x.relative) < 8)) return "ID7 相对角达到 8 度";
-            if (!(std::abs(x.torque) < 2.5f)) return "ID7 力矩达到 2.5 Nm";
-            return "ID7 速度达到 55 度每秒或反馈无效";
+            if (!(x.wheel_peak < (follow ? .25f : .04f))) return "ID7 wheel overspeed";
+            if (!(std::abs(x.relative) < 8)) return "ID7 relative yaw reached 8 deg";
+            if (!(std::abs(x.torque) < 2.5f)) return "ID7 torque reached 2.5 Nm";
+            return "ID7 speed limit or invalid feedback";
         }
         if (phase == waiting) {
-            if (now - requested >= std::chrono::seconds(10)) return "ID7 等待确认超时";
-            if (!x.up && !x.middle) return "ID7 等待确认时 S2 位置异常";
-            if (!still) return "ID7 等待确认时姿态或速度变化";
+            if (now - requested >= std::chrono::seconds(10)) return "ID7 confirmation timeout";
+            if (!x.up && !x.middle) return "ID7 invalid S2 position";
+            if (!still) return "ID7 motion during confirmation";
             if (local) {
-                if (x.up && confirm_since != Time{}) return "ID7 本地遥控确认已取消";
+                if (x.up && confirm_since != Time{}) return "ID7 confirmation cancelled";
                 if (x.middle && !x.up) {
                     if (confirm_since == Time{}) confirm_since = last_rc;
                     if (last_rc - confirm_since < std::chrono::milliseconds(300)) return nullptr;
@@ -196,14 +196,14 @@ struct Sweep {
         }
         const double dt = std::chrono::duration<double>(now - last).count();
         last = now;
-        if (!x.middle) return "ID7 S2 已拨离中位";
-        if (dt < 0 || dt > .030) return "ID7 控制周期超过 30 ms";
+        if (!x.middle) return "ID7 S2 not centered";
+        if (dt < 0 || dt > .030) return "ID7 cycle exceeded 30 ms";
         if (now - requested > std::chrono::seconds(fine ? 165 : 70))
-            return "ID7 整定总时间超限";
+            return "ID7 tuning timeout";
         const float displacement = std::remainder(x.world - origin, 360.f);
         if (fine) {
             if (!follow || std::abs(displacement) >= (search.checked ? 48.f : 6.f))
-                return "ID7 精调行程超限或非联动模式";
+                return "ID7 travel limit or follow disabled";
             bool advance = false;
             const char *reason = search.step(x, static_cast<float>(dt),
                 std::chrono::duration<float>(now - start).count(), origin, target, rate,
@@ -217,17 +217,17 @@ struct Sweep {
             return reason;
         }
         if (std::abs(displacement) >= 6 || std::abs(std::remainder(target - x.world, 360.f)) >= 4)
-            return "ID7 整定偏差超限";
+            return "ID7 tuning error limit";
 
         // Four 1.5 s legs: 0 -> +3 -> 0 -> -3 -> 0 degrees. Each begins with
         // a 0.4 s smoothstep, followed by a 1.1 s hold. Score on the NUC clock.
         double elapsed = std::chrono::duration<double>(now - start).count();
         if (elapsed >= 6) {
             if (follow && (!wheels_moved || follow_tail > 1.5f || x.wheel_peak > .04f))
-                return "ID7 底盘未跟随或未回稳，停止搜索";
+                return "ID7 chassis failed to follow or settle";
             if (!positive || !negative || residual > .8f || std::abs(displacement) > .6f ||
                 std::abs(x.velocity) > 5 || std::abs(x.gyro) > 5 || seconds < 5.9)
-                return "ID7 响应不足或未回稳，停止搜索";
+                return "ID7 insufficient response or settling";
             last_score = static_cast<float>(std::sqrt(loss / seconds)) + .6f * overshoot +
                          residual + .25f * follow_tail;
             if (best_score < 0 || last_score < best_score) {

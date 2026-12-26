@@ -1,8 +1,9 @@
 // Link without src/io/can.cc and src/io/scope_server.cc. No real CAN or network.
 #include "io.hpp"
+#include "referee_runtime.hpp"
 #include "chassis/chassis.hpp"
 #include "device/rc_controller.hpp"
-#include "chassis/bubin_follow.hpp"
+#include "chassis/infantry_tunnel_follow.hpp"
 #include "user_lib.hpp"
 #include "gimbal/gimbal_temp.hpp"
 #include "robot_type_config.hpp"
@@ -19,27 +20,26 @@ bool Can_interface::task() { return false; }
 }
 
 static void chassis_test() {
-    using namespace Config::Bubin;
+    using namespace Config::InfantryTunnel;
     auto robot = std::make_shared<Robot::Robot_set>();
     auto &rs = *robot;
     Device::Rc_Controller receiver(Config::rc_controller_serial);
     receiver.init(robot);
     const auto &cfg = Config::chassis_config;
-    auto &t = rs.bubin_tune;
+    auto &t = rs.infantry_tunnel_tune;
     Types::ReceivePacket_RC_CTRL rc{};
     rc.s1 = S1_MIDDLE;
     rc.s2 = S2_MIDDLE;
     const float dt = cfg.ControlTime * .001f;
-    assert(t.chassis_max_wheel_mps == max_wheel_mps && max_wheel_mps == 1.20f);
-    assert(t.chassis_accel_mps2 == accel_mps2 && accel_mps2 == 4.f);
-    assert(t.follow_deadband_deg == cfg.follow_deadband_deg && t.follow_kp == 1.2f && t.follow_kd == 25.f);
-    float follow = 0;
-    assert(IO::build_par_line(t).find("follow_turn_limit_mps=0.7") != std::string::npos);
-    Chassis::BubinFollow pd;
-    auto mix = [&](float deg, bool world = false, float rotor = 0.f) {
+    assert(t.chassis_max_wheel_mps == 2.5f);
+    assert(t.chassis_accel_mps2 == 0.f);
+    assert(t.follow_kp == 2.f && t.follow_ki == 0.f && t.follow_kd == 10.f);
+    float heading = 0.f;
+    Pid::PidRad pid(cfg.chassis_follow_gimbal_pid_config, heading);
+    auto mix = [&](float deg) {
         receiver.unpack(rc);
-        return Chassis::bubin_mix(cfg, t, {deg * M_PIf / 180.f, rotor, world}, dt, pd, follow,
-                                  rs.vx_set, rs.vy_set, rs.wz_set);
+        return Chassis::infantry_tunnel_mix(deg * M_PIf / 180.f, rs.vx_set, rs.vy_set,
+                                            rs.wz_set / yaw_rate_per_mps);
     };
     rc.key = KEY_W | KEY_D | KEY_R;
     receiver.unpack(rc);
@@ -56,15 +56,16 @@ static void chassis_test() {
 
     std::array<float, 4> target{};
     auto tick = [&](float deg) {
-        Chassis::bubin_wheel_targets(mix(deg), t.chassis_max_wheel_mps, t.chassis_accel_mps2, dt, target);
+        Chassis::infantry_tunnel_wheel_targets(mix(deg), t.chassis_max_wheel_mps, t.chassis_accel_mps2, dt, target);
     };
-    for (int raw : {-660, -330, -35, -1, 0, 1, 20, 35, 330, 660}) {
+    for (int raw : {-660, -330, -36, -35, -3, -1, 0, 1, 20, 35, 36, 330, 660}) {
+        const float speed = std::abs(raw) <= 35 ? 0.f : CHASSIS_SPEED_SCALE * (raw / 660.f);
         const float fraction = std::copysign(std::max(0, std::abs(raw) - 35) / 625.f, float(raw));
         rc.ch3 = raw;
-        assert(std::abs(mix(0)[1] - CHASSIS_SPEED_SCALE * fraction) < 1e-6f);
+        assert(std::abs(mix(0)[1] - speed) < 1e-6f);
         rc.ch3 = 0;
         rc.ch2 = raw;
-        assert(std::abs(mix(0)[1] + CHASSIS_SPEED_SCALE * fraction) < 1e-6f);
+        assert(std::abs(mix(0)[1] + speed) < 1e-6f);
         rc.ch2 = 0;
         rc.ch0 = raw;
         assert(std::abs(mix(0)[1] + fraction * M_PIf / 7.2f) < 1e-6f);
@@ -72,47 +73,44 @@ static void chassis_test() {
     }
     rc.ch3 = 660;
     tick(0);
-    assert(std::abs(target[1] - .008f) < 1e-6f);
-    for (int i = 1; i < 151; ++i) tick(0);
-    assert((target == std::array<float,4>{-1.2f,1.2f,1.2f,-1.2f}));
-    rc.ch2 = 660;
-    t.chassis_accel_mps2 = 0;
+    assert((target == std::array<float,4>{-2.5f,2.5f,2.5f,-2.5f}));
+    rc.ch3 = -660;
     tick(0);
-    assert((target == std::array<float,4>{-1.2f,0,1.2f,0}));
-    rc.ch2 = rc.ch3 = 0;
-    rc.ch0 = 660;
-    // A turns directly even when ID7 is offset. B never adds CH0 twice.
-    for (float v : mix(90)) assert(std::abs(v + M_PIf / 7.2f) < 1e-6f);
-    assert(follow == 0);
-    for (float v : mix(0, true)) assert(v == 0);
-    for (float v : mix(15, true)) assert(std::abs(v - M_PIf / 10.f) < 1e-5f);
-    rc.ch0 = 0;
-    mix(.49f, true);
-    assert(follow == 0);
-    for (float dir : {-1.f, 1.f}) {
-        for (float deg : {179.f, 181.f, 360.f}) {
-            mix(dir * deg, true);
-            assert(follow == dir * .70f);
-        }
-    }
-    mix(15, true, 1.f);
-    assert(std::abs(follow - (M_PIf / 10.f + .05f / 11.f)) < 1e-5f);
-    for (float v : mix(360)) assert(v == 0);
-    assert(follow == 0 && pd.speed == 0);
-    // A full turn leaves translation unchanged. Mixed requests scale together.
+    assert((target == std::array<float,4>{2.5f,-2.5f,-2.5f,2.5f}));
     rc.ch3 = 660;
-    auto mixed = mix(360, true);
-    Chassis::bubin_wheel_targets(mixed, max_wheel_mps, 0, dt, target);
-    assert(std::abs(target[1] - 1.2f) < 1e-5f);
-    const float scale = max_wheel_mps / (CHASSIS_SPEED_SCALE + turn_mps);
-    assert(std::abs(target[0] + (CHASSIS_SPEED_SCALE - turn_mps) * scale) < 1e-5f);
+    tick(90);
+    const std::array<float,4> left{2.5f,2.5f,-2.5f,-2.5f};
+    for (int index = 0; index < 4; ++index) assert(std::abs(target[index] - left[index]) < 1e-5f);
+    rc.ch2 = 660;
+    tick(0);
+    assert((target == std::array<float,4>{-2.5f,0,2.5f,0}));
     rc.ch3 = 0;
+    tick(0);
+    assert((target == std::array<float,4>{-2.5f,-2.5f,2.5f,2.5f}));
+    rc.ch2 = 0;
+    tick(0);
+    assert((target == std::array<float,4>{}));
+    float measured = .4f;
+    Pid::PidPosition wheel(cfg.wheel_speed_pid_config, measured);
+    Chassis::infantry_tunnel_wheel_control(wheel, 0.f, true);
+    assert(wheel.out < -6000.f);
+    Chassis::infantry_tunnel_wheel_control(wheel, 0.f, false);
+    assert(wheel.out == 0.f && wheel.Iout == 0.f);
+    auto follow = [&](float deg, bool world = true) {
+        heading = deg * M_PIf / 180.f;
+        return Chassis::infantry_tunnel_follow(pid, t, world, cfg.follow_dir);
+    };
+    assert(std::abs(follow(1) - 12.f * M_PIf / 180.f) < 1e-5f);
+    assert(std::abs(follow(1) - 2.f * M_PIf / 180.f) < 1e-5f);
+    assert(follow(179) == 6.f && follow(181) == -6.f);
+    assert(follow(90, false) == 0.f);
+    assert(std::abs(follow(360)) < 1e-5f);
     std::string reply;
     auto set = [&](const char *cmd) {
         IO::handle_command(cmd, rs, reply, std::chrono::steady_clock::now());
         return reply.starts_with("OK SET");
     };
-    assert(set("SET chassis_max_wheel_mps 1.20") && !set("SET chassis_max_wheel_mps 1.21"));
+    assert(set("SET chassis_max_wheel_mps 2.50") && !set("SET chassis_max_wheel_mps 2.51"));
     rs.wheel_bench.enabled = rs.wheel_bench.ready = true;
     const auto now = std::chrono::steady_clock::now();
     IO::handle_command("WHEEL 0 1 0.71 500", rs, reply, now);
@@ -120,12 +118,10 @@ static void chassis_test() {
     IO::handle_command("WHEEL 0 1 0.70 500", rs, reply, now);
     assert(reply.starts_with("OK WHEEL") && rs.wheel_bench.wheel == 1);
     rs.wheel_bench = {};
-    assert(set("SET chassis_max_wheel_mps 0.5") && set("SET follow_deadband_deg 2"));
+    assert(set("SET chassis_max_wheel_mps 0.5") && !set("SET follow_deadband_deg 2"));
     assert(set("SET follow_kp 0.6"));
-    mix(1, true);
-    assert(follow == 0);
-    mix(30, true);
-    assert(std::abs(follow - .6f * M_PIf / 6.f) < 1e-5f);
+    follow(30);
+    assert(std::abs(follow(30) - .6f * M_PIf / 6.f) < 1e-5f);
     rc.ch3 = 660;
     tick(0);
     assert(target[1] == .5f);
@@ -137,8 +133,8 @@ static void chassis_test() {
 
 static void schedule_test() {
     using namespace std::chrono;
-    using namespace Config::Bubin;
-    using Schedule = Gimbal::BubinYaw::ControlSchedule;
+    using namespace Config::InfantryTunnel;
+    using Schedule = Gimbal::InfantryTunnelYaw::ControlSchedule;
     const Schedule::Time start{1s};
     Schedule schedule(start, yaw_period, pitch_period);
     int pitch = 0, yaw = 0;
@@ -197,21 +193,94 @@ static void command_damping(CAN &bus) {
 
 // Exercise the actual B-mode path between the Scope command and outgoing frame.
 // This binary only links the fake CAN methods above. No robot threads or ports.
+static void startup_without_rc(bool park) {
+    using namespace Config::InfantryTunnel;
+    using GimbalType = Gimbal::GimbalT;
+    GimbalType gimbal{Config::gimbal_config};
+    gimbal.robot_set = std::make_shared<Robot::Robot_set>();
+    auto &robot = *gimbal.robot_set;
+    gimbal.yaw_rela = &robot.gimbalT_1_yaw_reletive;
+    robot.infantry_tunnel_chassis_ok = true;
+    const auto feedback = [](Hardware::DMMotor &motor, float degrees) {
+        can_frame frame{};
+        frame.can_id = motor.can_info.master_id_;
+        frame.len = 8;
+        frame.data[0] = 0x10 | motor.can_info.can_id_;
+        motor.unpack(frame);
+        motor.data_ = {degrees * Gimbal::InfantryTunnelYaw::rad, 0.f, 0.f};
+    };
+    const auto tick = [&] {
+        Types::ReceivePacket_DmImu packet{};
+        packet.frame_type = 0x02;
+        gimbal.imu.unpack_dm(packet);
+        packet.frame_type = 0x03;
+        gimbal.imu.unpack_dm(packet);
+        feedback(gimbal.neck_motor, -67.3f);
+        feedback(gimbal.head_motor, head_zero_deg);
+        feedback(gimbal.yaw_motor, yaw_zero_deg);
+        gimbal.now_s += .005;
+        gimbal.infantry_tunnel_tick(.005f, .001f);
+    };
+    for (int index = 0; index < 120 && !gimbal.armed; ++index) tick();
+    assert(gimbal.armed && gimbal.homing && gimbal.gyro_bias_ready);
+    assert(!robot.infantry_tunnel_drive && !robot.infantry_tunnel_shoot_allowed);
+    gimbal.neck_state = GimbalType::NeckState::Hold;
+    gimbal.mode = 'B';
+    gimbal.contact_angle_deg = gimbal.neck_cmd_deg = -67.3f;
+    for (int index = 0; index < 30; ++index) tick();
+    assert(gimbal.armed && !gimbal.homing && !gimbal.rearm.blocked);
+    assert(!robot.infantry_tunnel_drive && !robot.infantry_tunnel_shoot_allowed);
+    if (park) {
+        InfantryTunnelSafety::stop_requested.store(true);
+        tick();
+        InfantryTunnelSafety::stop_requested.store(false);
+        assert(gimbal.armed && gimbal.homing && gimbal.park_deadline_s >= 0.);
+        assert(!robot.infantry_tunnel_drive && !robot.infantry_tunnel_shoot_allowed);
+        return;
+    }
+    auto &remote = robot.infantry_tunnel_rc;
+    remote.s1 = S1_MIDDLE;
+    remote.s2 = S2_DOWN;
+    remote.ch0 = remote.ch1 = 660;
+    remote.stamp(RefereeRuntime::now_ms(), true, true, rc_deadband, rc_timeout_ms);
+    tick();
+    assert(gimbal.mode == 'B' && gimbal.pitch_target.deg == 0.f);
+    assert(!robot.infantry_tunnel_drive && !robot.infantry_tunnel_shoot_allowed);
+    remote.ch0 = remote.ch1 = 0;
+    remote.s2 = S2_MIDDLE;
+    remote.stamp(RefereeRuntime::now_ms(), true, true, rc_deadband, rc_timeout_ms);
+    tick();
+    assert(!robot.infantry_tunnel_drive);
+    gimbal.neutral_hold.first_ms -= neutral_hold_ms;
+    remote.stamp(RefereeRuntime::now_ms(), true, true, rc_deadband, rc_timeout_ms);
+    tick();
+    assert(robot.infantry_tunnel_drive && !gimbal.homing);
+    remote.valid = false;
+    tick();
+    assert(!gimbal.armed && gimbal.rearm.blocked && !robot.infantry_tunnel_drive);
+    for (int index = 0; index < 120; ++index) tick();
+    assert(!gimbal.armed && gimbal.rearm.blocked);
+}
+
 static void follow_position() {
     using namespace std::chrono;
-    using namespace Config::Bubin;
+    using namespace Config::InfantryTunnel;
     using namespace Hardware;
     using G = Gimbal::GimbalT;
-    using Trial = Gimbal::BubinYaw::Cascade;
-    constexpr float rad = Gimbal::BubinYaw::rad;
-    CAN mock("can0");
+    using Trial = Gimbal::InfantryTunnelYaw::Cascade;
+    constexpr float rad = Gimbal::InfantryTunnelYaw::rad;
+    CAN mock(Config::InfantryTunnel::chassis_can);
     IO::io<CAN>.insert(mock);
+    CAN gimbal_bus(Config::InfantryTunnel::gimbal_can);
+    IO::io<CAN>.insert(gimbal_bus);
+    startup_without_rc(true);
+    startup_without_rc(false);
     G g{Config::gimbal_config};
     g.robot_set = std::make_shared<Robot::Robot_set>();
     g.yaw_rela = &g.robot_set->gimbalT_1_yaw_reletive;
     auto &rs = *g.robot_set;
     auto &m = rs.yaw_cascade;
-    rs.bubin_chassis_ok = true;
+    rs.infantry_tunnel_chassis_ok = true;
     g.armed = g.sample.has_euler = g.sample.has_gyro = true;
     g.yaw_world_valid = true;
     g.mode = 'B';
@@ -233,23 +302,23 @@ static void follow_position() {
         feedback(g.neck_motor, g.contact_angle_deg);
         feedback(g.head_motor, head_zero_deg); // 顶位水平，避免引入俯仰位置误差
         feedback(g.yaw_motor, encoder);
-        auto &rc = rs.bubin_rc;
+        auto &rc = rs.infantry_tunnel_rc;
         rc.s1 = S1_MIDDLE;
         rc.s2 = s2;
-        g.bubin_state = G::BubinState::Drive;
+        g.infantry_tunnel_state = G::InfantryTunnelState::Drive;
         rc.valid = true;
         rc.rx_ms = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
         g.now_s += .005;
-        g.bubin_apply_controls(0, 0, rc.s1, s2, .005f, rs.bubin_tune);
-        g.bubin_yaw_tick(.001f,rc);
-        g.bubin_pitch_tick(.005f, rs.bubin_tune);
+        g.infantry_tunnel_apply_controls(0, 0, rc.s1, s2, .005f, rs.infantry_tunnel_tune);
+        g.infantry_tunnel_yaw_tick(.001f,rc);
+        g.infantry_tunnel_pitch_tick(.005f, rs.infantry_tunnel_tune);
         assert(g.armed && m.active);
-        g.bubin_publish_shared();
-        g.bubin_publish_telemetry();
-        assert(rs.bubin_rc_ok && rs.bubin_rc_s1 == rc.s1 && rs.bubin_rc_s2 == rc.s2);
-        g.bubin_write_csv();
-        assert(!rs.bubin_shoot.trigger);
-        assert(rs.bubin_drive && rs.bubin_shoot_allowed);
+        g.infantry_tunnel_publish_shared();
+        g.infantry_tunnel_publish_telemetry();
+        assert(rs.infantry_tunnel_rc_ok && rs.infantry_tunnel_rc_s1 == rc.s1 && rs.infantry_tunnel_rc_s2 == rc.s2);
+        g.infantry_tunnel_write_csv();
+        assert(!rs.infantry_tunnel_shoot.trigger);
+        assert(rs.infantry_tunnel_drive && rs.infantry_tunnel_shoot_allowed);
         assert(rs.yaw_tff_nm == m.torque && rs.yaw_rate_ff_nm == 0);
         g.yaw_motor.send_frame(mock,steady_clock::now());
         assert(std::abs(m.rate-expected_rate)<.001f);
@@ -266,19 +335,19 @@ static void follow_position() {
     tick(S2_MIDDLE, yaw_zero_deg, 5.f);
     assert(m.angle_integral == 0);
     assert(m.torque>0);
-    assert(rs.yaw_error_deg == 2 && rs.bubin_yaw_world_target_deg == -179);
+    assert(rs.yaw_error_deg == 2 && rs.infantry_tunnel_yaw_world_target_deg == -179);
     // Chassis motion changes the encoder while the IMU still reports 0.5° error.
     g.yaw_world_deg = -179.5f;
     tick(S2_MIDDLE, yaw_zero_deg - .3f, .5f * yaw_angle_kp + .5f * yaw_angle_ki * .001f);
     tick(S2_UP, yaw_zero_deg - .3f, 0);
     assert(m.phase == Trial::cancelled && rs.yaw_error_deg == 0);
     // Five independent 1 ms updates, each with a new torque command.
-    auto &rc = rs.bubin_rc;
+    auto &rc = rs.infantry_tunnel_rc;
     rc.s2 = S2_UP; // 上位时摇杆仍可控制 Yaw，且不接受新的 TCP 测试目标。
     rc.ch0 = 660;
     const float start = m.goal;
     for (int i=1;i<=5;++i) {
-        g.bubin_yaw_tick(.001f, rc);
+        g.infantry_tunnel_yaw_tick(.001f, rc);
         assert(m.phase == Trial::manual && std::abs(m.error + .42f*i) < .001f);
         assert(std::abs(m.rate + 5.f*i) < .001f);
         const auto count = frames.size();
@@ -291,16 +360,16 @@ static void follow_position() {
     g.yaw_motor.data_.velocity = 551.f*rad;
     g.yaw_motor.data_.torque = 9.6f;
     g.yaw_motor.motor_measure_.tmos = 85;
-    g.bubin_yaw_tick(.001f,rc);
-    g.bubin_pitch_tick(.005f, rs.bubin_tune);
+    g.infantry_tunnel_yaw_tick(.001f,rc);
+    g.infantry_tunnel_pitch_tick(.005f, rs.infantry_tunnel_tune);
     assert(g.armed && !rs.rearm_blocked && m.phase==Trial::holding);
     assert(std::abs(m.rate + 20.f) < .001f);
-    assert(std::abs(Gimbal::BubinYaw::wrap(m.goal-start)+2.1f)<.001f);
-    g.bubin_write_csv();
+    assert(std::abs(Gimbal::InfantryTunnelYaw::wrap(m.goal-start)+2.1f)<.001f);
+    g.infantry_tunnel_write_csv();
     g.mode='A';
     g.yaw_motor.data_.position=(yaw_zero_deg+12)*rad;
     g.yaw_motor.data_.velocity=0;
-    g.bubin_yaw_tick(.001f,rc);
+    g.infantry_tunnel_yaw_tick(.001f,rc);
     assert(!m.active && std::abs(m.error+.03f)<.001f && m.output_limit==1.2f);
     assert(std::abs(m.rate - (yaw_angle_kp + yaw_angle_ki*.001f)*m.error)<.0001f);
     g.yaw_motor.send_frame(mock,steady_clock::now());
@@ -308,25 +377,25 @@ static void follow_position() {
     assert(!std::memcmp(frames.back().data,expected.data,8));
     // A filters ID7 speed with the actual dt. Chassis feedback stays raw.
     g.yaw_motor.data_.velocity = 13.f*rad;
-    g.bubin_yaw_tick(.001f, rc);
+    g.infantry_tunnel_yaw_tick(.001f, rc);
     assert(std::abs(m.rate - m.rate_error - 1.f) < .0001f);
     assert(std::abs(m.torque - (1.f * m.rate_error * rad + m.rate_d_nm + m.integral)) < 1e-6f);
-    assert(rs.bubin_tune.yaw_rate_kp == 1.5f);
+    assert(rs.infantry_tunnel_tune.yaw_rate_kp == 1.5f);
     assert(rs.follow_rotor_rad_s == 13.f*rad);
-    g.bubin_yaw_tick(.002f, rc);
+    g.infantry_tunnel_yaw_tick(.002f, rc);
     assert(std::abs(m.rate - m.rate_error - (1.f + 12.f/7.f)) < .0001f);
     // B uses its own IMU history. Re-entering A starts at the current ID7 speed.
     g.mode = 'B';
-    g.bubin_yaw_tick(.001f, rc);
+    g.infantry_tunnel_yaw_tick(.001f, rc);
     assert(m.active && !m.relative_rate.valid && m.rate_error == 0.f);
     g.mode = 'A';
     g.yaw_motor.data_.velocity = -3.f*rad;
-    g.bubin_yaw_tick(.001f, rc);
+    g.infantry_tunnel_yaw_tick(.001f, rc);
     assert(std::abs(m.rate - m.rate_error + 3.f) < .0001f);
     g.homing = true;
     g.homing_step = G::HomingStep::Raise;
     g.yaw_motor.data_.velocity = 2.f*rad;
-    g.bubin_yaw_tick(.001f, rc);
+    g.infantry_tunnel_yaw_tick(.001f, rc);
     assert(!m.relative_rate.valid && std::abs(m.rate - m.rate_error - 2.f) < .0001f);
     assert(std::abs(m.torque - (1.5f * m.rate_error * rad + m.rate_d_nm + m.integral)) < 1e-6f);
     g.yaw_motor.data_.velocity = 0;
@@ -341,7 +410,7 @@ static void follow_position() {
         assert(!std::memcmp(frames.back().data,frame.data,8));
     };
     for (int j=1;j<=5;++j) {
-        g.bubin_yaw_tick(.001f,rc);
+        g.infantry_tunnel_yaw_tick(.001f,rc);
         assert(std::abs(g.yaw_cmd_deg-(12-.12f*j))<.0001f);
         assert(!m.active && !m.rate_deriv_valid && !m.integral && !m.rate);
         assert(std::abs(g.yaw_loop.tff + .12f*j*rad*12.f)<.00001f);
@@ -350,17 +419,17 @@ static void follow_position() {
     // A short final step must land on zero, even after a late or early tick.
     for (float dir : {-1.f, 1.f}) {
         g.yaw_target_deg = g.yaw_cmd_deg = dir * .300f;
-        g.bubin_yaw_tick(.0005f, rc);
+        g.infantry_tunnel_yaw_tick(.0005f, rc);
         assert(std::abs(g.yaw_cmd_deg - dir * .240f) < .00001f);
-        g.bubin_yaw_tick(.0015f, rc);
+        g.infantry_tunnel_yaw_tick(.0015f, rc);
         assert(std::abs(g.yaw_cmd_deg - dir * .060f) < .00001f);
-        g.bubin_yaw_tick(.001f, rc);
+        g.infantry_tunnel_yaw_tick(.001f, rc);
         assert(g.yaw_cmd_deg == 0 && g.yaw_target_deg == 0);
     }
     for (float dir : {-1.f, 1.f}) {
         g.yaw_motor.data_.position=(yaw_zero_deg+dir*25.f)*rad;
         g.yaw_motor.data_.velocity=-dir*60.f*rad;
-        g.bubin_yaw_tick(.001f,rc);
+        g.infantry_tunnel_yaw_tick(.001f,rc);
         assert(m.saturated && m.output_limit == 5.f && g.yaw_loop.tff == -dir*5.f);
         expect_yaw_frame(1.5f, -dir*5.f);
     }
@@ -368,13 +437,13 @@ static void follow_position() {
         rs.yaw_sweep.enabled = sweep;
         rs.wheel_bench.enabled = !sweep;
         g.yaw_target_deg = g.yaw_cmd_deg = .75f;
-        g.bubin_homing_step(.005f);
-        g.bubin_pitch_tick(.005f, rs.bubin_tune);
+        g.infantry_tunnel_homing_step(.005f);
+        g.infantry_tunnel_pitch_tick(.005f, rs.infantry_tunnel_tune);
         assert(g.armed && g.yaw_cmd_deg == .75f);
-        g.bubin_yaw_tick(.005f, rc, &rs.bubin_tune);
+        g.infantry_tunnel_yaw_tick(.005f, rc, &rs.infantry_tunnel_tune);
         assert(std::abs(g.yaw_target_deg - .15f) < .00001f);
         assert(std::abs(g.yaw_cmd_deg - .15f) < .00001f);
-        assert(g.yaw_loop.tff == -5.f && rs.bubin_tune.yaw_rel_limit_nm == 1.2f);
+        assert(g.yaw_loop.tff == -5.f && rs.infantry_tunnel_tune.yaw_rel_limit_nm == 1.2f);
         expect_yaw_frame(1.5f, -5.f);
         rs.yaw_sweep.enabled = rs.wheel_bench.enabled = false;
         g.yaw_target_deg = g.yaw_cmd_deg = 0.f;
@@ -389,24 +458,24 @@ static void follow_position() {
     rc.s2 = S2_MIDDLE;
     rc.rx_ms = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
     g.yaw_target_deg = g.yaw_cmd_deg = .75f;
-    g.bubin_tick(.005f, .001f);
+    g.infantry_tunnel_tick(.005f, .001f);
     assert(g.armed && std::abs(g.yaw_cmd_deg - .15f) < .00001f);
-    assert(rs.bubin_tune.yaw_rel_limit_nm == 1.2f);
+    assert(rs.infantry_tunnel_tune.yaw_rel_limit_nm == 1.2f);
     expect_yaw_frame(1.5f, -5.f);
     rs.wheel_bench.enabled = false;
     g.yaw_target_deg = g.yaw_cmd_deg = 0.f;
     g.yaw_motor.data_.position=yaw_zero_deg*rad;
-    g.bubin_homing_step(.005f);
+    g.infantry_tunnel_homing_step(.005f);
     assert(g.homing && g.yaw_settled_s < 0);
     g.yaw_motor.data_.velocity=0;
-    g.bubin_homing_step(.005f);
+    g.infantry_tunnel_homing_step(.005f);
     g.now_s+=.095;
-    g.bubin_homing_step(.005f);
+    g.infantry_tunnel_homing_step(.005f);
     assert(g.homing);
     g.now_s+=.010;
-    g.bubin_homing_step(.005f);
+    g.infantry_tunnel_homing_step(.005f);
     assert(!g.homing);
-    g.bubin_yaw_tick(.001f,rc);
+    g.infantry_tunnel_yaw_tick(.001f,rc);
     assert(m.active && !m.error && !m.integral && !m.torque);
     expect_yaw_frame(0.f, 0.f);
 
@@ -414,18 +483,18 @@ static void follow_position() {
     g.yaw_rela = &rs.gimbalT_2_yaw_reletive;
     rs.gimbalT_1_yaw_reletive = .25f;
     g.yaw_motor.data_.position = (yaw_zero_deg + 370.f) * rad;
-    g.bubin_yaw_tick(.001f, rc);
+    g.infantry_tunnel_yaw_tick(.001f, rc);
     assert(std::abs(rs.gimbalT_2_yaw_reletive - 370.f * rad) < 1e-5f);
     g.yaw_motor.data_.position = (yaw_zero_deg - 370.f) * rad;
-    g.bubin_publish_shared();
+    g.infantry_tunnel_publish_shared();
     assert(std::abs(rs.gimbalT_2_yaw_reletive + 370.f * rad) < 1e-5f);
-    g.bubin_lock("yaw slot reset");
+    g.infantry_tunnel_lock("yaw slot reset");
     assert(rs.gimbalT_2_yaw_reletive == 0.f && rs.gimbalT_1_yaw_reletive == .25f);
 }
 
 int main() {
     using namespace Hardware;
-    using Trial = Gimbal::BubinYaw::Cascade;
+    using Trial = Gimbal::InfantryTunnelYaw::Cascade;
     using Clock = Trial::Clock;
     CAN bus("mock");
     IO::io<CAN>.insert(bus);
@@ -469,14 +538,14 @@ int main() {
     IO::handle_command("YGO REL 1 0",rs,reply,now);
     assert(reply.starts_with("ERR"));
     rs.wheel_bench.enabled = false;
-    static_assert(Config::Bubin::yaw_rate_limit == 420.f);
-    static_assert(Config::Bubin::yaw_period == std::chrono::milliseconds(1));
-    static_assert(Config::Bubin::pitch_period == std::chrono::milliseconds(5));
-    static_assert(Config::Bubin::yaw_accel_deg_s2 == 5000);
-    static_assert(Config::Bubin::yaw_bench_accel_deg_s2 == 350);
-    assert(rs.bubin_tune.yaw_accel_deg_s2 == Config::Bubin::yaw_accel_deg_s2);
-    const auto &gains=rs.bubin_tune;
-    using namespace Config::Bubin;
+    static_assert(Config::InfantryTunnel::yaw_rate_limit == 420.f);
+    static_assert(Config::InfantryTunnel::yaw_period == std::chrono::milliseconds(1));
+    static_assert(Config::InfantryTunnel::pitch_period == std::chrono::milliseconds(5));
+    static_assert(Config::InfantryTunnel::yaw_accel_deg_s2 == 5000);
+    static_assert(Config::InfantryTunnel::yaw_bench_accel_deg_s2 == 350);
+    assert(rs.infantry_tunnel_tune.yaw_accel_deg_s2 == Config::InfantryTunnel::yaw_accel_deg_s2);
+    const auto &gains=rs.infantry_tunnel_tune;
+    using namespace Config::InfantryTunnel;
     assert(gains.neck_max_torque_nm == 10.f);
     IO::handle_command("SET neck_max_torque_nm 10",rs,reply,now);
     assert(reply.starts_with("OK SET") && gains.neck_max_torque_nm == 10.f);
@@ -509,12 +578,12 @@ int main() {
     assert(reply.starts_with("ERR") && gains.head_pos_ki == 30.f);
     assert(gains.yaw_angle_kp==yaw_angle_kp && gains.yaw_angle_ki==yaw_angle_ki && gains.yaw_angle_kd==yaw_angle_kd);
     assert(gains.yaw_rate_kp==yaw_rate_kp && gains.yaw_rate_ki==yaw_rate_ki && gains.yaw_rate_kd==yaw_rate_kd);
-    assert(gains.follow_kp==follow_kp && gains.follow_ki==follow_ki && gains.follow_kd==follow_kd);
-    assert(rs.bubin_tune.yaw_rate_limit==420);
+    assert(gains.follow_kp==2.f && gains.follow_ki==0.f && gains.follow_kd==10.f);
+    assert(rs.infantry_tunnel_tune.yaw_rate_limit==420);
     IO::handle_command("SET yaw_rate_limit 90",rs,reply,now);
-    assert(rs.bubin_tune.yaw_rate_limit==90);
+    assert(rs.infantry_tunnel_tune.yaw_rate_limit==90);
     IO::handle_command("SET yaw_rate_limit 360",rs,reply,now);
-    assert(reply.starts_with("OK SET") && rs.bubin_tune.yaw_rate_limit==360);
+    assert(reply.starts_with("OK SET") && rs.infantry_tunnel_tune.yaw_rate_limit==360);
     IO::handle_command("SET yaw_rate_limit 2000",rs,reply,now);
     assert(reply.starts_with("OK SET") && gains.yaw_rate_limit==2000);
     IO::handle_command("SET yaw_rate_limit 2000.01",rs,reply,now);
@@ -541,17 +610,17 @@ int main() {
     assert(reply.starts_with("ERR") && gains.yaw_accel_deg_s2==5000);
     IO::handle_command("SET yaw_accel_deg_s2 350",rs,reply,now);
     IO::handle_command("SET yaw_rate_kp 12",rs,reply,now);
-    assert(reply.starts_with("ERR") && rs.bubin_tune.yaw_rate_kp == 1.5f);
+    assert(reply.starts_with("ERR") && rs.infantry_tunnel_tune.yaw_rate_kp == 1.5f);
     IO::handle_command("SET yaw_angle_ki 1.5",rs,reply,now);
-    assert(reply.starts_with("OK SET") && rs.bubin_tune.yaw_angle_ki == 1.5f);
+    assert(reply.starts_with("OK SET") && rs.infantry_tunnel_tune.yaw_angle_ki == 1.5f);
     IO::handle_command("SET yaw_angle_ki 121",rs,reply,now);
-    assert(reply.starts_with("ERR") && rs.bubin_tune.yaw_angle_ki == 1.5f);
+    assert(reply.starts_with("ERR") && rs.infantry_tunnel_tune.yaw_angle_ki == 1.5f);
     IO::handle_command("SET yaw_angle_kd 2",rs,reply,now);
-    assert(reply.starts_with("OK SET") && rs.bubin_tune.yaw_angle_kd == 2);
+    assert(reply.starts_with("OK SET") && rs.infantry_tunnel_tune.yaw_angle_kd == 2);
     IO::handle_command("SET yaw_rate_kd 1",rs,reply,now);
-    assert(reply.starts_with("OK SET") && rs.bubin_tune.yaw_rate_kd == 1);
+    assert(reply.starts_with("OK SET") && rs.infantry_tunnel_tune.yaw_rate_kd == 1);
     IO::handle_command("SET yaw_rate_kd 2.51",rs,reply,now);
-    assert(reply.starts_with("ERR") && rs.bubin_tune.yaw_rate_kd == 1);
+    assert(reply.starts_with("ERR") && rs.infantry_tunnel_tune.yaw_rate_kd == 1);
     now = Clock::now();
     rs.yaw_cascade.active = rs.yaw_cascade.ready = true;
     IO::handle_command("YGO REL 1 0",rs,reply,now);

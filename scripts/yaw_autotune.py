@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """NUC-local, supervised auto-tuning for the normal ID7 cascade.
 
-The running bubin process stays in the normal cascade mode.  This helper only
+The running infantry_tunnel process stays in the normal cascade mode.  This helper only
 uses the existing scope protocol, so it does not create another control loop.
 It first compares stationary speed-loop candidates, then compares the position
 and follow loop during a small 3 degree / 4 second oscillation.  Ctrl+C sends

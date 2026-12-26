@@ -10,24 +10,30 @@
 
 namespace IO
 {
-    void Server_socket_interface::task() {
+    void Server_socket_interface::task(bool accept_control) {
         if (sockfd < 0) return;
+#ifdef CONFIG_INFANTRY_TUNNEL
+        for (int remaining = 4; remaining > 0; --remaining) {
+            constexpr int flags = MSG_DONTWAIT;
+#else
         while (true) {
+            constexpr int flags = MSG_WAITALL;
+#endif
             memset(buffer, 0, sizeof(buffer));
             sockaddr_in cli_addr;
             socklen_t cli_addr_len = sizeof(cli_addr);
             auto n =
-                recvfrom(sockfd, buffer, 256, MSG_WAITALL, (sockaddr *)&cli_addr, &cli_addr_len);
+                recvfrom(sockfd, buffer, sizeof(buffer), flags, (sockaddr *)&cli_addr, &cli_addr_len);
             if (n < 0) {
+                if (errno == EAGAIN || errno == EWOULDBLOCK) return;
                 if (errno == EINTR) continue;
                 std::perror("UDP recvfrom");
                 return;
             }
             if (n > 0) {
                 uint8_t header = buffer[0];
-#ifdef CONFIG_BUBIN
-                // 固定视觉端点，不能让早到的 UDP 包抢先注册回传地址。
-                if (!auto_aim_ready.load() || !clients.contains(header) ||
+#ifdef CONFIG_INFANTRY_TUNNEL
+                if (!accept_control || !clients.contains(header) ||
                     n != sizeof(Robot::Auto_aim_control) ||
                     static_cast<unsigned char>(buffer[offsetof(Robot::Auto_aim_control, fire)]) > 1)
                     continue;
@@ -58,7 +64,6 @@ namespace IO
     Server_socket_interface::Server_socket_interface(std::string name)
         : port_num(11451),
           name(name) {
-        // NOTE: read this https://www.linuxhowtos.org/C_C++/socket.htm
         sockfd = socket(AF_INET, SOCK_DGRAM, 0);
         if (sockfd < 0) {
             std::perror("UDP socket");
@@ -66,7 +71,7 @@ namespace IO
         }
 
         serv_addr.sin_family = AF_INET;
-#ifdef CONFIG_BUBIN
+#ifdef CONFIG_INFANTRY_TUNNEL
         serv_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 #else
         serv_addr.sin_addr.s_addr = INADDR_ANY;
@@ -86,10 +91,6 @@ namespace IO
         client.sin_addr.s_addr = inet_addr(ip.c_str());
         client.sin_port = htons(port);
         clients.insert(std::pair<uint8_t, sockaddr_in>(header, client));
-#ifdef CONFIG_BUBIN
-        // init 先注册回调再添加固定客户端，沿用原来的接收线程就绪标志。
-        auto_aim_ready.store(true);
-#endif
     }
 
     Server_socket_interface::~Server_socket_interface() {

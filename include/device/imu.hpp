@@ -4,7 +4,7 @@
 #include "memory"
 #include "robot.hpp"
 #include "types.hpp"
-#ifdef CONFIG_BUBIN
+#ifdef CONFIG_INFANTRY_TUNNEL
 #include <chrono>
 #include <mutex>
 #endif
@@ -25,7 +25,7 @@ namespace Device
 
         void enable();
         void unpack(const Types::ReceivePacket_IMU& pkg);
-#ifdef CONFIG_BUBIN
+#ifdef CONFIG_INFANTRY_TUNNEL
         void unpack_dm(const Types::ReceivePacket_DmImu& pkg);
         struct Sample {
             float gyro[3] = {};  // 机体系 rad/s

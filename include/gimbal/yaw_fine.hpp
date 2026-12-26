@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace Gimbal::BubinYaw {
+namespace Gimbal::InfantryTunnelYaw {
 // Fixed, supervised follow experiment. No trajectories or gains come from TCP.
 struct Fine {
     struct Gains {
@@ -113,21 +113,21 @@ struct Fine {
         const float delta = std::remainder(x.world - target, 360.f);
         const float error = std::abs(delta);
         if (!std::isfinite(x.wheel_mean) || !std::isfinite(x.current) || error >= 4)
-            return "精调反馈无效或世界角误差达到 4 度";
+            return "Invalid feedback or yaw error >= 4 deg";
         const float progress = dir * x.gyro;
         // FOLLOW_GIMBAL can still be catching up after the 3 degree probe.
         // Only wheel evidence gets extra time, never the trajectory or scoring.
         if (t < stop_at + (probe ? .25f : 0.f)) {
             if (t > .35f && dir * x.wheel_mean < -.025f)
-                return "精调底盘旋转方向异常";
+                return "Chassis direction mismatch";
             if (dir * x.wheel_mean > .01f) signed_wheel_time += dt;
         }
         if (t < stop_at) {
             if (progress > speed * .35f) moving_time += dt;
-            if (t > .35f && progress < -speed * .6f) return "精调云台旋转方向异常";
+            if (t > .35f && progress < -speed * .6f) return "Gimbal direction mismatch";
             if (t > ramp + .35f && std::abs(progress - speed) > .65f * speed)
                 excessive += dt;
-            if (excessive > .25f) return "精调匀速段速度偏差过大";
+            if (excessive > .25f) return "Excessive speed error";
             measured.overshoot = std::max(measured.overshoot, 100 * (progress / speed - 1));
             if (t > ramp + .35f) {
                 speed_sq += dt * (progress - speed) * (progress - speed);
@@ -143,7 +143,7 @@ struct Fine {
             } else quiet += dt;
             if (std::abs(x.gyro) > 6) {
                 const int s = x.gyro > 0 ? 1 : -1;
-                if (sign && sign != s && ++reversals >= 3) return "精调松杆后持续振荡";
+                if (sign && sign != s && ++reversals >= 3) return "Persistent oscillation";
                 sign = s;
             }
         }
@@ -151,14 +151,14 @@ struct Fine {
         effort_sq += dt * (x.torque*x.torque + x.current*x.current / 4000000.f);
         total_s += dt;
         if (t < duration) return nullptr;
-        if (moving_time < (probe ? .12f : 1.4f)) return "精调云台响应不足";
+        if (moving_time < (probe ? .12f : 1.4f)) return "Insufficient gimbal response";
         if (signed_wheel_time < (probe ? .025f : 1.f))
-            return leg ? "精调底盘反向跟随时间不足" : "精调底盘正向跟随时间不足";
-        if (quiet < .18f || std::abs(x.velocity) > 5) return "精调未连续回稳 180 ms";
+            return leg ? "Insufficient reverse follow time" : "Insufficient forward follow time";
+        if (quiet < .18f || std::abs(x.velocity) > 5) return "Not stable for 180 ms";
         reset_leg();
         if (++leg == 1) return nullptr;
         if (!probe) {
-            if (cruise_s < 3 || total_s < 7.1) return "精调有效采样不足";
+            if (cruise_s < 3 || total_s < 7.1) return "Insufficient samples";
             rank(++completed, score, best);
         }
         checked = true;
@@ -172,4 +172,4 @@ struct Fine {
         return nullptr;
     }
 };
-} // namespace Gimbal::BubinYaw
+} // namespace Gimbal::InfantryTunnelYaw

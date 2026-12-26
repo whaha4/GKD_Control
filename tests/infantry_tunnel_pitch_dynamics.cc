@@ -1,5 +1,5 @@
 // Offline 5 ms pitch-controller exercise. No thread, CAN, serial or motor registration.
-// Build and run with bash tests/run_bubin_pitch.sh dynamics [trace.csv].
+// Build and run with bash tests/run_infantry_tunnel_pitch.sh dynamics [trace.csv].
 //
 // This is a sensitivity check, not a physical calibration. The load curves,
 // actuator time constant and IMU delay are approximations. Nominal inertia and
@@ -18,13 +18,13 @@ using State = G::NeckState;
 constexpr double rad = 0.017453292519943295;
 constexpr double dt = .005;
 constexpr double top = -67.3;
-constexpr double head_at_top = Config::Bubin::head_zero_deg;
+constexpr double head_at_top = Config::InfantryTunnel::head_zero_deg;
 // 仅用于离线对比原机械行程，控制器不读取这些数值。
 // 20° 仅用于对比旧模型。控制器没有这个限制。
 constexpr double reference_limit = 20.;
 constexpr double reference_zero = 209.7;
 
-constexpr double low = Config::Bubin::neck_min_deg;
+constexpr double low = Config::InfantryTunnel::neck_min_deg;
 constexpr double kd = 1.5;
 
 struct Load {
@@ -82,17 +82,17 @@ struct Rig {
         tick_lo=tick_hi=pitch();
         feedback(g.neck_motor,n,nv,nt);
         feedback(g.head_motor,h,hv,ht);
-        feedback(g.yaw_motor,Config::Bubin::yaw_zero_deg,0,0);
+        feedback(g.yaw_motor,Config::InfantryTunnel::yaw_zero_deg,0,0);
         g.sample.pitch = (stuck_pitch_deg ? stuck_pitch_deg : raw)*rad;
         g.pitch_rate_deg_s = stuck_pitch_deg ? 0. : (nv-hv)/rad;
         g.now_s += dt;
-        g.bubin_apply_controls(0, stick, S1_MIDDLE, sw, dt, g.robot_set->bubin_tune);
-        g.bubin_pitch_tick(dt, g.robot_set->bubin_tune);
+        g.infantry_tunnel_apply_controls(0, stick, S1_MIDDLE, sw, dt, g.robot_set->infantry_tunnel_tune);
+        g.infantry_tunnel_pitch_tick(dt, g.robot_set->infantry_tunnel_tune);
         assert(!g.neck_motor.registered() && !g.head_motor.registered() && !g.yaw_motor.registered());
         if (!g.armed) return;
         const double nref=g.neck_mit_vel_rad_s, href=g.head_mit_vel_rad_s;
-        assert(nref == 0. && std::abs(g.neck_tff_log) <= Config::Bubin::neck_max_torque_nm);
-        assert(std::abs(g.neck_plan_deg_s) <= Config::Bubin::neck_speed_deg_s + .001f);
+        assert(nref == 0. && std::abs(g.neck_tff_log) <= Config::InfantryTunnel::neck_max_torque_nm);
+        assert(std::abs(g.neck_plan_deg_s) <= Config::InfantryTunnel::neck_speed_deg_s + .001f);
         if (trace) std::fprintf(trace,"%s,%s,%.3f,%d,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f\n",
             L.name,phase,g.now_s,int(g.neck_state),int(g.level_paused),n,g.neck_cmd_deg,nv/rad,
             g.neck_plan_deg_s,nref/rad,nt,g.neck_tff_log,h,hv/rad,href/rad,ht,g.head_tff_log,
@@ -161,12 +161,12 @@ struct Rig {
                 if(state!=State::Approach) approach_v=prev_v; // feedback used to enter this state
                 approach_s+=dt;
                 const double tff=std::abs(g.neck_tff_log);
-                if(tff>=Config::Bubin::neck_max_torque_nm-.01) approach_sat_s+=dt;
+                if(tff>=Config::InfantryTunnel::neck_max_torque_nm-.01) approach_sat_s+=dt;
                 if(g.contact_since_s>=0) confirm_peak=std::max(confirm_peak,tff);
             }
             if(g.level_paused && !prev && g.neck_state!=State::Hold) ++pauses;
             if(n<=low && prev_n>low) at_low=std::max(at_low,-nv/rad);
-            if(std::abs(g.neck_tff_log)>=Config::Bubin::neck_max_torque_nm-.01 && g.neck_state==State::Free) sat+=dt;
+            if(std::abs(g.neck_tff_log)>=Config::InfantryTunnel::neck_max_torque_nm-.01 && g.neck_state==State::Free) sat+=dt;
             min_n=std::min(n,min_n);
             min_v=std::min(nv/rad,min_v);
             max_v=std::max(nv/rad,max_v);
@@ -198,7 +198,7 @@ struct Rig {
         return reached && g.armed;
     }
     bool raise_to_stop(double angle) {
-        using namespace Config::Bubin;
+        using namespace Config::InfantryTunnel;
         stop=angle;
         double at80=-1, contact=-1;
         bool sampled=false;
@@ -245,17 +245,15 @@ struct Rig {
         g.neck_cmd_deg=g.contact_angle_deg=n;
         g.gravity_hold_nm=nt=nload();
         ht=hload();
-        g.preload_nm=Config::Bubin::preload_torque_nm;
+        g.preload_nm=Config::InfantryTunnel::preload_torque_nm;
         g.mode='B';
         g.neck_state=State::Hold;
     }
     enum class Move { Half, Full, Release, Reverse };
-    // Finite inputs exercise hold and reversal near the 15° target limits.
-    // legacy=true replays the original sustained commands against the former 20° envelope.
     bool manual_motion(int dir, Move move, bool legacy=false) {
-        using namespace Config::Bubin;
+        using namespace Config::InfantryTunnel;
         start_hold();
-        // 13 拍满杆约为 14.95°，来回使用相同的输入时长。旧测试持续推杆。
+        g.robot_set->cascade_test = legacy;
         const bool half=move==Move::Half;
         const bool interrupt=move==Move::Release || move==Move::Reverse;
         const double offset=reference_zero+top-head_at_top;
@@ -271,30 +269,31 @@ struct Rig {
         phase=legacy?"legacy_prep":"manual_prep";
         bool ok=true;
         for(int j=0;j<300 && ok;++j)
-            ok=sample(!half && j<(legacy?240:13) ? -dir*660.f : 0.f);
+            ok=sample(!half && (!legacy || j<240) ? -dir*660.f : 0.f);
         const double start=pitch();
         const char *name=half?"half":move==Move::Full?"full":move==Move::Release?"release":"reverse";
         char label[48];
         std::snprintf(label,sizeof(label),"manual_%s_%s",name,dir>0?"up":"down");
         phase=label;
         double peak=0.,plan=0.,back=0.,torque=0.,estimate=0.,gap=0.;
-        double at=0.,v_at=0.,extra=0.,settled=-1.,stop_s=-1.;
+        double at=0.,v_at=0.,extra=0.,settled=-1.,stop_s=-1.,release_target=0.;
         int run95=0,longest95=0,run230=0,longest230=0,change=-1,paused=0;
         for(int j=0;j<400 && ok;++j) {
             // Switch on the first sample crossing the midpoint while moving.
             if(interrupt && change<0 && dir*pitch()>=0 && dir*(nv-hv)>0.) {
                 change=j;
+                release_target=g.pitch_target.deg;
                 at=pitch();
                 v_at=dir*(nv-hv)/rad;
                 settled=-1.;
             }
             float stick=change<0 ? dir*660.f : move==Move::Release ? 0.f : -dir*660.f;
-            if (!legacy && ((change<0 && j>=(half?13:26)) || (change>=0 && j-change>=15))) stick=0.f;
+            if (!legacy && half) stick=dir*330.f;
             ok=sample(stick);
             const double v=dir*(nv-hv)/rad;
             peak=std::max(peak,v);
             back=std::max(back,-v);
-            plan=std::max(plan,double(dir*g.pitch_target.rate));
+            plan=std::max(plan,double(-dir*g.head_plan_deg_s));
             torque=std::max(torque,std::abs(ht));
             estimate=std::max(estimate,std::abs(double(g.head_tau_est_nm)));
             gap=std::max(gap,std::abs(pitch()-raw));
@@ -312,15 +311,20 @@ struct Rig {
             else if(settled<0.) settled=(j+1-std::max(0,change))*dt;
         }
         const bool delayed=L.raw_tau>.020;
-        ok=ok && (half ? std::abs(start)<1. : dir*start < -12.) && (!interrupt || change>=0);
+        const double up = 15., down = legacy ? -15. : -11.45916;
+        const double initial = half ? 0. : dir > 0 ? down : up;
+        const double final = move == Move::Release ? (legacy ? release_target : 0.) : move == Move::Reverse ? initial :
+            half && !legacy ? dir*8.59437 : dir > 0 ? up : down;
+        ok=ok && std::abs(start-initial)<3. && (!interrupt || change>=0) &&
+            std::abs(g.pitch_target.deg-final)<.001;
         if (!delayed) {
             // Require actual motion and settling, even if the reference reached full speed.
             ok=ok && settled>=0. && std::abs(pitch()-g.pitch_target.deg)<=.5;
             if (move==Move::Full)
                 ok=ok && plan>=229.99 && peak>=.9*head_jog_speed_deg_s &&
-                   peak<=1.15*head_jog_speed_deg_s && dir*pitch()>13.;
+                   peak<=1.15*head_jog_speed_deg_s && std::abs(pitch()-final)<.5;
             if (interrupt) ok=ok && stop_s>=0. && stop_s<=.10;
-            if (move==Move::Reverse) ok=ok && dir*pitch() < -13.;
+            if (interrupt) ok=ok && std::abs(pitch()-final)<.5;
         }
         if(legacy) std::printf("legacy ");
         std::printf("%s %s %s start=%.2f end=%.2f peak=%.1f back=%.1f plan=%.1f "
@@ -335,14 +339,14 @@ struct Rig {
     }
     // 额外阻力矩只做灵敏度检查，不用作实车重力标定。
     bool loaded_raise() {
-        using namespace Config::Bubin;
+        using namespace Config::InfantryTunnel;
         start_hold();
         L.raw_tau=.008;
         head_bias_nm=-.85;
         // 在 15° 目标限位内测量带载末段响应，同时检查目标没有越界。
         double at12=-1,at14=-1;
         for (int j=0; j<300 && g.armed; ++j) {
-            tick(S2_MIDDLE,j<16 ? 660.f : 0.f);
+            tick(S2_MIDDLE,660.f);
             if (tick_hi>reference_limit || tick_lo<-reference_limit) return false;
             if (at12<0 && pitch()>=12.) at12=g.now_s;
             if (g.pitch_target.deg>imu_pitch_max_deg) return false;
@@ -353,11 +357,10 @@ struct Rig {
                     L.name,at14<0 ? -1. : 1000*(at14-at12),pitch(),int(ok));
         return ok;
     }
-    // 同一世界角目标，对比松杆保持时的带载静差和卸载后的行程。
     bool hold_load(int dir, float ki, double& error, double bias=.40) {
-        using namespace Config::Bubin;
+        using namespace Config::InfantryTunnel;
         start_hold();
-        g.robot_set->bubin_tune.head_pos_ki=ki;
+        g.robot_set->infantry_tunnel_tune.head_pos_ki=ki;
         double peak=0.;
         for (int j=0; j<1800 && g.armed; ++j) {
             if (j==200) head_bias_nm=-dir*bias;
@@ -365,12 +368,12 @@ struct Rig {
                 error=std::abs(g.pitch_target.deg-pitch());
                 head_bias_nm=0.;
             }
-            tick(S2_MIDDLE, j<13 ? dir*660.f : 0.f);
+            tick(S2_MIDDLE, dir*660.f);
             peak=std::max({peak, std::abs(tick_lo), std::abs(tick_hi)});
         }
         std::printf("%s hold dir=%d Ki=%.1f bias=%.2f loaded_err=%.3f peak=%.3f end=%.3f\n",
                     L.name,dir,ki,bias,error,peak,pitch());
-        return g.armed && dir*g.pitch_target.deg>13.99f && peak<=reference_limit;
+        return g.armed && std::abs(g.pitch_target.deg-(dir>0 ? 15.f : -11.45916f))<.001f && peak<=reference_limit;
     }
     bool stuck_imu(float stuck_pitch_deg) {
         // Establish the B-mode target before freezing the IMU reading.
@@ -427,7 +430,7 @@ struct Rig {
     }
     // 测试超过 GUI 范围的输入是否仍被限制到共用规划参数。
     bool high_request() {
-        auto& t = g.robot_set->bubin_tune;
+        auto& t = g.robot_set->infantry_tunnel_tune;
         t.neck_speed_deg_s = 200.f;
         t.neck_accel_deg_s2 = 2500.f;
         for(int i=0; i<1200 && g.armed && g.neck_state!=State::Hold; ++i) tick(S2_MIDDLE);
@@ -482,12 +485,12 @@ int main(int argc,char **argv) {
         Rig cycle(l,file);
         if (cycle.neck_cycle()) ++cycle_ok; else ok=false;
         Rig r(l,file);
-        std::printf("default %.0f/%.0f\n", Config::Bubin::neck_speed_deg_s, Config::Bubin::neck_accel_deg_s2);
+        std::printf("default %.0f/%.0f\n", Config::InfantryTunnel::neck_speed_deg_s, Config::InfantryTunnel::neck_accel_deg_s2);
         if(!r.test())ok=false;
         std::puts("reduced acceleration 60/450");
         Rig previous(l,nullptr);
         previous.reduced_accel=true;
-        auto& t=previous.g.robot_set->bubin_tune;
+        auto& t=previous.g.robot_set->infantry_tunnel_tune;
         t.neck_speed_deg_s=60.f;
         t.neck_accel_deg_s2=450.f;
         if(!previous.test())ok=false;
@@ -498,7 +501,7 @@ int main(int argc,char **argv) {
             p.L.raw_tau=pi.L.raw_tau=.008;
             double before=0., after=0.;
             if (!p.hold_load(dir,0.f,before) ||
-                !pi.hold_load(dir,Config::Bubin::head_pos_ki,after) ||
+                !pi.hold_load(dir,Config::InfantryTunnel::head_pos_ki,after) ||
                 after>.25 || after>=before) ok=false;
             // 保留 25–60 ms 的长延迟，检查大偏载、高 Ki 突然卸载的最坏行程。
             Rig delayed(l,nullptr);

@@ -20,7 +20,7 @@
 #include <string>
 #include <vector>
 
-#include "configs/config_bubin.hpp"
+#include "configs/config_infantry_tunnel.hpp"
 #include "logger.hpp"
 
 namespace IO
@@ -36,63 +36,62 @@ namespace IO
         };
 
         constexpr float kYawMaxNm = Hardware::DMProtocol::kDM4310.tmax;
-        using YawCascade = Gimbal::BubinYaw::Cascade;
+        using YawCascade = Gimbal::InfantryTunnelYaw::Cascade;
         // Gain ranges are software input bounds, not stable operating points.
         // Physical current, torque feedback, wheel and speed trips are separate.
         constexpr TuneField kTuneFields[] = {
-            {"chassis_kp", offsetof(Robot::Robot_set::Bubin_tune, chassis_kp), 0.0f, 50000.0f},
-            {"chassis_ki", offsetof(Robot::Robot_set::Bubin_tune, chassis_ki), 0.0f, 500.0f},
-            {"chassis_max_out", offsetof(Robot::Robot_set::Bubin_tune, chassis_max_out), 0.0f, 16384.0f},
-            {"chassis_max_iout", offsetof(Robot::Robot_set::Bubin_tune, chassis_max_iout), 0.0f, 16384.0f},
-            {"chassis_accel_mps2", offsetof(Robot::Robot_set::Bubin_tune, chassis_accel_mps2), 0.0f, 50.0f},
-            {"chassis_max_wheel_mps", offsetof(Robot::Robot_set::Bubin_tune, chassis_max_wheel_mps), 0.05f, Config::Bubin::wheel_limit_mps},
-            {"follow_deadband_deg", offsetof(Robot::Robot_set::Bubin_tune, follow_deadband_deg), 0.f, 180.f},
-            {"follow_kp", offsetof(Robot::Robot_set::Bubin_tune, follow_kp), 0.0f, 100.f},
-            {"follow_ki", offsetof(Robot::Robot_set::Bubin_tune, follow_ki), 0.0f, 100.f},
-            {"yaw_rate_ff", offsetof(Robot::Robot_set::Bubin_tune, yaw_rate_ff), 0.0f, 1.0f},
-            {"follow_rate_ff", offsetof(Robot::Robot_set::Bubin_tune, follow_rate_ff), 0.0f, 3.f},
-            {"follow_kd", offsetof(Robot::Robot_set::Bubin_tune, follow_kd), 0.0f, 500.f},
-            {"follow_max_out", offsetof(Robot::Robot_set::Bubin_tune, follow_max_out), 0.0f, 20.0f},
-            {"follow_max_iout", offsetof(Robot::Robot_set::Bubin_tune, follow_max_iout), 0.0f, 10.0f},
-            {"head_pos_kp", offsetof(Robot::Robot_set::Bubin_tune, head_pos_kp), 0.0f, 30.0f},
-            {"head_jog_speed_deg_s", offsetof(Robot::Robot_set::Bubin_tune, head_jog_speed_deg_s), 0.0f, 230.0f},
-            {"neck_pos_kp", offsetof(Robot::Robot_set::Bubin_tune, neck_pos_kp), 0.0f, 300.0f},
-            {"neck_ki", offsetof(Robot::Robot_set::Bubin_tune, neck_ki), 0.0f, 500.0f},
-            {"neck_max_torque_nm", offsetof(Robot::Robot_set::Bubin_tune, neck_max_torque_nm), 0.0f, Config::Bubin::neck_max_torque_nm},
-            {"neck_speed_deg_s", offsetof(Robot::Robot_set::Bubin_tune, neck_speed_deg_s), 0.0f, Config::Bubin::neck_speed_deg_s},
-            {"neck_accel_deg_s2", offsetof(Robot::Robot_set::Bubin_tune, neck_accel_deg_s2), 0.0f, Config::Bubin::neck_accel_deg_s2},
-            {"neck_head_ff", offsetof(Robot::Robot_set::Bubin_tune, neck_head_ff), 0.5f, 1.5f},
-            {"neck_gravity_scale", offsetof(Robot::Robot_set::Bubin_tune, neck_gravity_scale), 0.0f, 1.2f},
-            {"head_gravity_scale", offsetof(Robot::Robot_set::Bubin_tune, head_gravity_scale), 0.0f, 1.2f},
-            {"neck_default_gravity_nm", offsetof(Robot::Robot_set::Bubin_tune, neck_default_gravity_nm), 0.0f, 15.0f},
-            {"yaw_pos_kp", offsetof(Robot::Robot_set::Bubin_tune, yaw_pos_kp), 0.0f, 500.f},
-            {"yaw_angle_kp", offsetof(Robot::Robot_set::Bubin_tune, yaw_angle_kp), .1f, 72.f},
-            {"yaw_angle_ki", offsetof(Robot::Robot_set::Bubin_tune, yaw_angle_ki), 0.f, 120.f},
-            {"yaw_angle_kd", offsetof(Robot::Robot_set::Bubin_tune, yaw_angle_kd), 0.f, 36.f},
-            {"yaw_rate_kp", offsetof(Robot::Robot_set::Bubin_tune, yaw_rate_kp), .05f, 10.f},
-            {"yaw_rate_ki", offsetof(Robot::Robot_set::Bubin_tune, yaw_rate_ki), 0.f, 50.f},
-            {"yaw_rate_kd", offsetof(Robot::Robot_set::Bubin_tune, yaw_rate_kd), 0.f, 2.5f},
-            {"yaw_rate_limit", offsetof(Robot::Robot_set::Bubin_tune, yaw_rate_limit), 5.f, YawCascade::max_world_rate},
-            {"yaw_tau_limit", offsetof(Robot::Robot_set::Bubin_tune, yaw_tau_limit), .1f, kYawMaxNm},
-            {"yaw_ki", offsetof(Robot::Robot_set::Bubin_tune, yaw_ki), 0.0f, 500.f},
-            {"yaw_max_torque_nm", offsetof(Robot::Robot_set::Bubin_tune, yaw_max_torque_nm), 0.0f, kYawMaxNm},
-            {"yaw_speed_deg_s", offsetof(Robot::Robot_set::Bubin_tune, yaw_speed_deg_s), 0.0f, YawCascade::max_world_rate},
-            {"yaw_damp_nm_s_per_rad", offsetof(Robot::Robot_set::Bubin_tune, yaw_damp_nm_s_per_rad), 0.0f, 10.f},
-            {"yaw_accel_deg_s2", offsetof(Robot::Robot_set::Bubin_tune, yaw_accel_deg_s2), 10.0f, YawCascade::max_accel},
-            {"yaw_rel_kp", offsetof(Robot::Robot_set::Bubin_tune, yaw_rel_kp), 0.0f, 100.f},
-            {"yaw_rel_damp", offsetof(Robot::Robot_set::Bubin_tune, yaw_rel_damp), 0.0f, 5.f},
-            {"yaw_rel_limit_nm", offsetof(Robot::Robot_set::Bubin_tune, yaw_rel_limit_nm), 0.0f, kYawMaxNm},
-            {"yaw_ch0_sign", offsetof(Robot::Robot_set::Bubin_tune, yaw_ch0_sign), -1.0f, 1.0f},
-            {"friction_speed_rad_s", offsetof(Robot::Robot_set::Bubin_tune, friction_speed_rad_s), 0.0f, 80.0f},
-            {"friction_ready_ratio", offsetof(Robot::Robot_set::Bubin_tune, friction_ready_ratio), 0.3f, 1.05f},
-            {"trigger_speed_rad_s", offsetof(Robot::Robot_set::Bubin_tune, trigger_speed_rad_s), 0.0f, 30.0f},
-            {"trigger_jam_speed_rad_s", offsetof(Robot::Robot_set::Bubin_tune, trigger_jam_speed_rad_s), 0.0f, 10.0f},
-            {"trigger_jam_torque_nm", offsetof(Robot::Robot_set::Bubin_tune, trigger_jam_torque_nm), 0.0f, 10.0f},
-            {"trigger_jam_detect_s", offsetof(Robot::Robot_set::Bubin_tune, trigger_jam_detect_s), 0.02f, 1.0f},
-            {"trigger_jam_back_speed_rad_s", offsetof(Robot::Robot_set::Bubin_tune, trigger_jam_back_speed_rad_s), 0.0f, 30.0f},
-            {"trigger_jam_back_time_s", offsetof(Robot::Robot_set::Bubin_tune, trigger_jam_back_time_s), 0.0f, 1.0f},
-            {"head_pos_ki", offsetof(Robot::Robot_set::Bubin_tune, head_pos_ki), 0.0f, 30.0f},
-            {"head_motor_kd", offsetof(Robot::Robot_set::Bubin_tune, head_motor_kd), 0.f, Hardware::DMProtocol::kDM4310.kd_max},
+            {"chassis_kp", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_kp), 0.0f, 50000.0f},
+            {"chassis_ki", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_ki), 0.0f, 500.0f},
+            {"chassis_max_out", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_max_out), 0.0f, 16384.0f},
+            {"chassis_max_iout", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_max_iout), 0.0f, 16384.0f},
+            {"chassis_accel_mps2", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_accel_mps2), 0.0f, 50.0f},
+            {"chassis_max_wheel_mps", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_max_wheel_mps), 0.05f, Chassis::max_wheel_speed},
+            {"follow_kp", offsetof(Robot::Robot_set::InfantryTunnel_tune, follow_kp), 0.0f, 100.f},
+            {"follow_ki", offsetof(Robot::Robot_set::InfantryTunnel_tune, follow_ki), 0.0f, 100.f},
+            {"yaw_rate_ff", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_rate_ff), 0.0f, 1.0f},
+            {"follow_rate_ff", offsetof(Robot::Robot_set::InfantryTunnel_tune, follow_rate_ff), 0.0f, 3.f},
+            {"follow_kd", offsetof(Robot::Robot_set::InfantryTunnel_tune, follow_kd), 0.0f, 500.f},
+            {"follow_max_out", offsetof(Robot::Robot_set::InfantryTunnel_tune, follow_max_out), 0.0f, 20.0f},
+            {"follow_max_iout", offsetof(Robot::Robot_set::InfantryTunnel_tune, follow_max_iout), 0.0f, 10.0f},
+            {"head_pos_kp", offsetof(Robot::Robot_set::InfantryTunnel_tune, head_pos_kp), 0.0f, 30.0f},
+            {"head_jog_speed_deg_s", offsetof(Robot::Robot_set::InfantryTunnel_tune, head_jog_speed_deg_s), 0.0f, 230.0f},
+            {"neck_pos_kp", offsetof(Robot::Robot_set::InfantryTunnel_tune, neck_pos_kp), 0.0f, 300.0f},
+            {"neck_ki", offsetof(Robot::Robot_set::InfantryTunnel_tune, neck_ki), 0.0f, 500.0f},
+            {"neck_max_torque_nm", offsetof(Robot::Robot_set::InfantryTunnel_tune, neck_max_torque_nm), 0.0f, Config::InfantryTunnel::neck_max_torque_nm},
+            {"neck_speed_deg_s", offsetof(Robot::Robot_set::InfantryTunnel_tune, neck_speed_deg_s), 0.0f, Config::InfantryTunnel::neck_speed_deg_s},
+            {"neck_accel_deg_s2", offsetof(Robot::Robot_set::InfantryTunnel_tune, neck_accel_deg_s2), 0.0f, Config::InfantryTunnel::neck_accel_deg_s2},
+            {"neck_head_ff", offsetof(Robot::Robot_set::InfantryTunnel_tune, neck_head_ff), 0.5f, 1.5f},
+            {"neck_gravity_scale", offsetof(Robot::Robot_set::InfantryTunnel_tune, neck_gravity_scale), 0.0f, 1.2f},
+            {"head_gravity_scale", offsetof(Robot::Robot_set::InfantryTunnel_tune, head_gravity_scale), 0.0f, 1.2f},
+            {"neck_default_gravity_nm", offsetof(Robot::Robot_set::InfantryTunnel_tune, neck_default_gravity_nm), 0.0f, 15.0f},
+            {"yaw_pos_kp", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_pos_kp), 0.0f, 500.f},
+            {"yaw_angle_kp", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_angle_kp), .1f, 72.f},
+            {"yaw_angle_ki", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_angle_ki), 0.f, 120.f},
+            {"yaw_angle_kd", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_angle_kd), 0.f, 36.f},
+            {"yaw_rate_kp", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_rate_kp), .05f, 10.f},
+            {"yaw_rate_ki", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_rate_ki), 0.f, 50.f},
+            {"yaw_rate_kd", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_rate_kd), 0.f, 2.5f},
+            {"yaw_rate_limit", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_rate_limit), 5.f, YawCascade::max_world_rate},
+            {"yaw_tau_limit", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_tau_limit), .1f, kYawMaxNm},
+            {"yaw_ki", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_ki), 0.0f, 500.f},
+            {"yaw_max_torque_nm", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_max_torque_nm), 0.0f, kYawMaxNm},
+            {"yaw_speed_deg_s", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_speed_deg_s), 0.0f, YawCascade::max_world_rate},
+            {"yaw_damp_nm_s_per_rad", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_damp_nm_s_per_rad), 0.0f, 10.f},
+            {"yaw_accel_deg_s2", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_accel_deg_s2), 10.0f, YawCascade::max_accel},
+            {"yaw_rel_kp", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_rel_kp), 0.0f, 100.f},
+            {"yaw_rel_damp", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_rel_damp), 0.0f, 5.f},
+            {"yaw_rel_limit_nm", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_rel_limit_nm), 0.0f, kYawMaxNm},
+            {"yaw_ch0_sign", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_ch0_sign), -1.0f, 1.0f},
+            {"friction_speed_rad_s", offsetof(Robot::Robot_set::InfantryTunnel_tune, friction_speed_rad_s), 0.0f, 80.0f},
+            {"friction_ready_ratio", offsetof(Robot::Robot_set::InfantryTunnel_tune, friction_ready_ratio), 0.3f, 1.05f},
+            {"trigger_speed_rad_s", offsetof(Robot::Robot_set::InfantryTunnel_tune, trigger_speed_rad_s), 0.0f, 30.0f},
+            {"trigger_jam_speed_rad_s", offsetof(Robot::Robot_set::InfantryTunnel_tune, trigger_jam_speed_rad_s), 0.0f, 10.0f},
+            {"trigger_jam_torque_nm", offsetof(Robot::Robot_set::InfantryTunnel_tune, trigger_jam_torque_nm), 0.0f, 10.0f},
+            {"trigger_jam_detect_s", offsetof(Robot::Robot_set::InfantryTunnel_tune, trigger_jam_detect_s), 0.02f, 1.0f},
+            {"trigger_jam_back_speed_rad_s", offsetof(Robot::Robot_set::InfantryTunnel_tune, trigger_jam_back_speed_rad_s), 0.0f, 30.0f},
+            {"trigger_jam_back_time_s", offsetof(Robot::Robot_set::InfantryTunnel_tune, trigger_jam_back_time_s), 0.0f, 1.0f},
+            {"head_pos_ki", offsetof(Robot::Robot_set::InfantryTunnel_tune, head_pos_ki), 0.0f, 30.0f},
+            {"head_motor_kd", offsetof(Robot::Robot_set::InfantryTunnel_tune, head_motor_kd), 0.f, Hardware::DMProtocol::kDM4310.kd_max},
         };
 
         constexpr const char *kChannels[] = {
@@ -175,7 +174,7 @@ namespace IO
             return true;
         }
 
-        std::string build_par_line(const Robot::Robot_set::Bubin_tune &t) {
+        std::string build_par_line(const Robot::Robot_set::InfantryTunnel_tune &t) {
             const char *base = reinterpret_cast<const char *>(&t);
             std::string out = "PAR ";
             char buf[128];
@@ -186,9 +185,7 @@ namespace IO
                               kTuneFields[i].name, value);
                 out += buf;
             }
-            // Read-only capability for the multi-turn PD layout in Scope.
-            std::snprintf(buf, sizeof(buf), ",follow_turn_limit_mps=%.6g\n", Config::Bubin::turn_mps);
-            out += buf;
+            out += '\n';
             return out;
         }
 
@@ -214,82 +211,82 @@ namespace IO
             auto add = [&](float v) { values.at(n++) = v; };
             auto addi = [&](long v) { add(static_cast<float>(v)); };
             {
-                std::lock_guard lock(rs.bubin_mtx);
+                std::lock_guard lock(rs.infantry_tunnel_mtx);
                 if (last_lock != rs.lock_count) {
                     last_lock = event = rs.lock_count;
                     line = rs.last_lock_reason;
                 }
-                addi(rs.bubin_state);
-                addi(rs.bubin_armed ? 1 : 0);
-                addi(rs.bubin_homing ? 1 : 0);
-                addi(rs.bubin_drive ? 1 : 0);
-                addi(rs.bubin_shoot_allowed ? 1 : 0);
-                addi(rs.bubin_shoot.trigger ? 1 : 0);
-                addi(static_cast<long>(rs.bubin_mode));
-                addi(rs.bubin_neck_state);
-                addi(rs.bubin_homing_step);
-                addi(rs.bubin_fault ? 1 : 0);
-                for (int i = 0; i < 5; ++i) add(rs.bubin_rc_ch[i]);
-                addi(rs.bubin_rc_s1);
-                addi(rs.bubin_rc_s2);
-                addi(rs.bubin_rc_ok ? 1 : 0);
-                for (int i = 0; i < 4; ++i) add(rs.bubin_chassis_tgt[i]);
-                for (int i = 0; i < 4; ++i) add(rs.bubin_chassis_meas[i]);
-                for (int i = 0; i < 4; ++i) addi(rs.bubin_chassis_cur[i]);
-                add(rs.bubin_follow_rel_deg);
-                add(rs.bubin_follow_w_mps);
+                addi(rs.infantry_tunnel_state);
+                addi(rs.infantry_tunnel_armed ? 1 : 0);
+                addi(rs.infantry_tunnel_homing ? 1 : 0);
+                addi(rs.infantry_tunnel_drive ? 1 : 0);
+                addi(rs.infantry_tunnel_shoot_allowed ? 1 : 0);
+                addi(rs.infantry_tunnel_shoot.trigger ? 1 : 0);
+                addi(static_cast<long>(rs.infantry_tunnel_mode));
+                addi(rs.infantry_tunnel_neck_state);
+                addi(rs.infantry_tunnel_homing_step);
+                addi(rs.infantry_tunnel_fault ? 1 : 0);
+                for (int i = 0; i < 5; ++i) add(rs.infantry_tunnel_rc_ch[i]);
+                addi(rs.infantry_tunnel_rc_s1);
+                addi(rs.infantry_tunnel_rc_s2);
+                addi(rs.infantry_tunnel_rc_ok ? 1 : 0);
+                for (int i = 0; i < 4; ++i) add(rs.infantry_tunnel_chassis_tgt[i]);
+                for (int i = 0; i < 4; ++i) add(rs.infantry_tunnel_chassis_meas[i]);
+                for (int i = 0; i < 4; ++i) addi(rs.infantry_tunnel_chassis_cur[i]);
+                add(rs.infantry_tunnel_follow_rel_deg);
+                add(rs.infantry_tunnel_follow_w_mps);
                 for (int i = 0; i < 2; ++i) {
-                    add(rs.bubin_fric_meas[i]);
-                    addi(rs.bubin_fric_cur[i]);
-                    addi(rs.bubin_fric_temp[i]);
+                    add(rs.infantry_tunnel_fric_meas[i]);
+                    addi(rs.infantry_tunnel_fric_cur[i]);
+                    addi(rs.infantry_tunnel_fric_temp[i]);
                 }
-                add(rs.bubin_trigger_target);
-                add(rs.bubin_trigger_vel);
-                add(rs.bubin_trigger_torque);
-                addi(rs.bubin_trigger_status);
-                addi(rs.bubin_trigger_temp_mos);
-                addi(rs.bubin_trigger_temp_rot);
-                addi(rs.bubin_trigger_jam_state);
-                addi(rs.bubin_trigger_jam_retries);
-                add(rs.bubin_neck_actual_deg);
-                add(rs.bubin_neck_target_deg);
-                add(rs.bubin_neck_cmd_deg);
-                add(rs.bubin_neck_torque);
-                addi(rs.bubin_neck_status);
-                add(rs.bubin_head_actual_deg);
-                add(rs.bubin_head_target_deg);
-                add(rs.bubin_head_cmd_deg);
-                add(rs.bubin_head_torque);
-                addi(rs.bubin_head_status);
-                add(rs.bubin_yaw_actual_deg);
-                add(rs.bubin_yaw_rel_deg);
-                add(rs.bubin_yaw_target_deg);
-                add(rs.bubin_yaw_cmd_deg);
-                add(rs.bubin_yaw_torque);
-                addi(rs.bubin_yaw_status);
-                addi(rs.bubin_imu_ok ? 1 : 0);
-                add(rs.bubin_imu_pitch_deg);
-                add(rs.bubin_imu_roll_deg);
-                add(rs.bubin_imu_yaw_deg);
-                add(rs.bubin_gravity_hold_nm);
-                add(rs.bubin_preload_nm);
+                add(rs.infantry_tunnel_trigger_target);
+                add(rs.infantry_tunnel_trigger_vel);
+                add(rs.infantry_tunnel_trigger_torque);
+                addi(rs.infantry_tunnel_trigger_status);
+                addi(rs.infantry_tunnel_trigger_temp_mos);
+                addi(rs.infantry_tunnel_trigger_temp_rot);
+                addi(rs.infantry_tunnel_trigger_jam_state);
+                addi(rs.infantry_tunnel_trigger_jam_retries);
+                add(rs.infantry_tunnel_neck_actual_deg);
+                add(rs.infantry_tunnel_neck_target_deg);
+                add(rs.infantry_tunnel_neck_cmd_deg);
+                add(rs.infantry_tunnel_neck_torque);
+                addi(rs.infantry_tunnel_neck_status);
+                add(rs.infantry_tunnel_head_actual_deg);
+                add(rs.infantry_tunnel_head_target_deg);
+                add(rs.infantry_tunnel_head_cmd_deg);
+                add(rs.infantry_tunnel_head_torque);
+                addi(rs.infantry_tunnel_head_status);
+                add(rs.infantry_tunnel_yaw_actual_deg);
+                add(rs.infantry_tunnel_yaw_rel_deg);
+                add(rs.infantry_tunnel_yaw_target_deg);
+                add(rs.infantry_tunnel_yaw_cmd_deg);
+                add(rs.infantry_tunnel_yaw_torque);
+                addi(rs.infantry_tunnel_yaw_status);
+                addi(rs.infantry_tunnel_imu_ok ? 1 : 0);
+                add(rs.infantry_tunnel_imu_pitch_deg);
+                add(rs.infantry_tunnel_imu_roll_deg);
+                add(rs.infantry_tunnel_imu_yaw_deg);
+                add(rs.infantry_tunnel_gravity_hold_nm);
+                add(rs.infantry_tunnel_preload_nm);
                 add(0.f); // 兼容旧版 Hold 修正列
-                addi(rs.bubin_neck_frozen ? 1 : 0);
-                addi(rs.bubin_level_paused ? 1 : 0);
-                addi(rs.bubin_friction_ready ? 1 : 0);
+                addi(rs.infantry_tunnel_neck_frozen ? 1 : 0);
+                addi(rs.infantry_tunnel_level_paused ? 1 : 0);
+                addi(rs.infantry_tunnel_friction_ready ? 1 : 0);
                 addi(rs.wheel_bench.enabled);
                 addi(rs.wheel_bench.ready);
                 addi(rs.wheel_bench.wheel);
                 add(rs.wheel_bench.speed);
-                addi(rs.bubin_chassis_ok);
+                addi(rs.infantry_tunnel_chassis_ok);
                 for (auto v : rs.wheel_feedback) addi(v);
                 for (auto v : rs.wheel_rpm) addi(v);
                 for (auto v : rs.wheel_temp) addi(v);
                 for (auto v : rs.wheel_p) add(v);
                 for (auto v : rs.wheel_i) add(v);
-                add(rs.bubin_yaw_world_deg);
-                add(rs.bubin_yaw_world_target_deg);
-                addi(rs.bubin_yaw_world_control ? 1 : 0);
+                add(rs.infantry_tunnel_yaw_world_deg);
+                add(rs.infantry_tunnel_yaw_world_target_deg);
+                addi(rs.infantry_tunnel_yaw_world_control ? 1 : 0);
                 add(rs.yaw_velocity_deg_s);
                 add(rs.yaw_world_rate_deg_s);
                 add(rs.yaw_target_rate_deg_s);
@@ -299,7 +296,7 @@ namespace IO
                 addi(rs.rearm_blocked);
                 addi(rs.lock_count);
                 add(rs.lock_yaw_velocity_deg_s);
-                auto t = rs.bubin_tune;
+                auto t = rs.infantry_tunnel_tune;
                 const auto &sweep = rs.yaw_sweep;
                 sweep.override_gains(t);
                 add(t.yaw_pos_kp);
@@ -312,7 +309,7 @@ namespace IO
                 add(t.yaw_rel_limit_nm);
                 add(t.yaw_max_torque_nm);
                 add(t.yaw_ch0_sign);
-                add(rs.bubin_imu_pitch_rate_deg_s);
+                add(rs.infantry_tunnel_imu_pitch_rate_deg_s);
                 addi(sweep.enabled);
                 addi(sweep.ready);
                 addi(sweep.phase);
@@ -372,7 +369,7 @@ namespace IO
                 add(c.rate_error);
                 addi(c.saturated);
                 add(t.yaw_angle_kp);
-                add(c.relative_rate.valid ? Config::Bubin::yaw_mode_a_rate_kp : t.yaw_rate_kp);
+                add(c.relative_rate.valid ? Config::InfantryTunnel::yaw_mode_a_rate_kp : t.yaw_rate_kp);
                 add(t.yaw_rate_ki);
                 add(t.yaw_rate_limit);
                 add(t.yaw_tau_limit);
@@ -410,8 +407,8 @@ namespace IO
                 addi(1); // yc_simple
                 add(rs.pitch_target_deg);
                 addi(!rs.yaw_sweep.enabled && !rs.wheel_bench.enabled); // yc_continuous
-                addi(rs.bubin_normal_controls());
-                addi(rs.bubin_shoot.friction);
+                addi(rs.infantry_tunnel_normal_controls());
+                addi(rs.infantry_tunnel_shoot.friction);
             }
             if (event) {
                 for (char &c : line) if (c == '\n' || c == '\r') c = ' ';
@@ -436,27 +433,27 @@ namespace IO
             }
             if (std::strcmp(cmd, "YGO") == 0 || std::strcmp(cmd, "YHOLD") == 0 ||
                 std::strcmp(cmd, "YMOVE") == 0 || std::strcmp(cmd, "YOSC") == 0) {
-                std::lock_guard lock(rs.bubin_mtx);
-                if (rs.yaw_sweep.enabled || rs.wheel_bench.enabled || rs.bubin_fault) {
+                std::lock_guard lock(rs.infantry_tunnel_mtx);
+                if (rs.yaw_sweep.enabled || rs.wheel_bench.enabled || rs.infantry_tunnel_fault) {
                     reply = "ERR yaw cascade unavailable\n";
                 } else {
-                    const auto now = Gimbal::BubinYaw::Cascade::Clock::now();
+                    const auto now = Gimbal::InfantryTunnelYaw::Cascade::Clock::now();
                     reply = rs.yaw_cascade.command(line,now,std::chrono::duration<double>(now - t0).count());
                 }
                 return true;
             }
             if (std::strcmp(cmd, "WHEEL") == 0 || std::strcmp(cmd, "WKEEP") == 0 ||
                 std::strcmp(cmd, "WSTOP") == 0) {
-                std::lock_guard lock(rs.bubin_mtx);
+                std::lock_guard lock(rs.infantry_tunnel_mtx);
                 const auto now = Chassis::WheelBench::Clock::now();
                 reply = rs.wheel_bench.command(line, now, std::chrono::duration<double>(now - t0).count(),
-                    std::min(Config::Bubin::bench_wheel_mps, rs.bubin_tune.chassis_max_wheel_mps));
+                    std::min(Config::InfantryTunnel::bench_wheel_mps, rs.infantry_tunnel_tune.chassis_max_wheel_mps));
                 return true;
             }
             if (std::strcmp(cmd, "YFINE") == 0 || std::strcmp(cmd, "YSTART") == 0 || std::strcmp(cmd, "YFSTART") == 0 ||
                 std::strcmp(cmd, "YKEEP") == 0 ||
                 std::strcmp(cmd, "YSTOP") == 0) {
-                std::lock_guard lock(rs.bubin_mtx);
+                std::lock_guard lock(rs.infantry_tunnel_mtx);
                 const auto now = Chassis::WheelBench::Clock::now();
                 reply = rs.yaw_sweep.command(line, now, std::chrono::duration<double>(now - t0).count());
                 return true;
@@ -466,26 +463,26 @@ namespace IO
                 return true;
             }
             if (std::strcmp(cmd, "GET") == 0) {
-                Robot::Robot_set::Bubin_tune t{};
+                Robot::Robot_set::InfantryTunnel_tune t{};
                 {
-                    std::lock_guard lock(rs.bubin_mtx);
-                    t = rs.bubin_tune;
+                    std::lock_guard lock(rs.infantry_tunnel_mtx);
+                    t = rs.infantry_tunnel_tune;
                 }
                 reply = build_par_line(t);
                 return true;
             }
             if (std::strcmp(cmd, "ESTOP") == 0) {
-                std::lock_guard lock(rs.bubin_mtx);
+                std::lock_guard lock(rs.infantry_tunnel_mtx);
                 rs.wheel_bench.stop();
                 rs.wheel_bench.ready = false;
-                rs.yaw_sweep.stop("GUI 急停");
+                rs.yaw_sweep.stop("GUI emergency stop");
                 rs.yaw_cascade.hold();
-                if (!rs.bubin_fault) {
-                    rs.bubin_fault = true;
-                    rs.bubin_fault_reason = "GUI 急停";
+                if (!rs.infantry_tunnel_fault) {
+                    rs.infantry_tunnel_fault = true;
+                    rs.infantry_tunnel_fault_reason = "GUI emergency stop";
                 }
-                rs.bubin_shoot = {};
-                rs.bubin_shoot_allowed = false;
+                rs.infantry_tunnel_shoot = {};
+                rs.infantry_tunnel_shoot_allowed = false;
                 reply = "OK ESTOP\n";
                 return true;
             }
@@ -516,8 +513,8 @@ namespace IO
                         return true;
                     }
                     {
-                        std::lock_guard lock(rs.bubin_mtx);
-                        char *base = reinterpret_cast<char *>(&rs.bubin_tune);
+                        std::lock_guard lock(rs.infantry_tunnel_mtx);
+                        char *base = reinterpret_cast<char *>(&rs.infantry_tunnel_tune);
                         const float fv = static_cast<float>(value);
                         std::memcpy(base + f.offset, &fv, sizeof(float));
                     }
@@ -581,13 +578,13 @@ namespace IO
                 continue;
             }
             LOG_INFO("ScopeServer: client connected\n");
-            std::string init = "HELLO bubin-scope 1\n";
+            std::string init = "HELLO infantry_tunnel-scope 1\n";
             init += channels_line;
             {
-                Robot::Robot_set::Bubin_tune t{};
+                Robot::Robot_set::InfantryTunnel_tune t{};
                 {
-                    std::lock_guard lock(robot->bubin_mtx);
-                    t = robot->bubin_tune;
+                    std::lock_guard lock(robot->infantry_tunnel_mtx);
+                    t = robot->infantry_tunnel_tune;
                 }
                 init += build_par_line(t);
             }
@@ -649,9 +646,9 @@ namespace IO
                 }
             }
             {
-                std::lock_guard lock(robot->bubin_mtx);
+                std::lock_guard lock(robot->infantry_tunnel_mtx);
                 robot->wheel_bench.stop();
-                robot->yaw_sweep.stop("ID7 上位机 TCP 连接中断");
+                robot->yaw_sweep.stop("ID7 TCP disconnected");
                 robot->yaw_cascade.disconnect();
             }
             ::close(cfd);

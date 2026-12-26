@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace Gimbal::BubinYaw {
+namespace Gimbal::InfantryTunnelYaw {
     constexpr float rad = 0.017453292519943295f;
 
     inline float wrap(float deg) {
@@ -45,7 +45,7 @@ namespace Gimbal::BubinYaw {
             return wrap(target + rate * std::min(dt, 0.010f));
         }
 
-        // Parameters are read from one Robot_set::Bubin_tune snapshot per cycle.
+        // Parameters are read from one Robot_set::InfantryTunnel_tune snapshot per cycle.
         template<class Tune>
         float step(const Tune &p, bool use_world, float target_deg, float actual_deg,
                    float velocity_rad_s, float dt) {

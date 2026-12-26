@@ -1,8 +1,8 @@
 #include "gimbal/yaw_cascade.hpp"
-#include "chassis/bubin_follow.hpp"
+#include "chassis/infantry_tunnel_follow.hpp"
 #include <cassert>
 
-using namespace Gimbal::BubinYaw;
+using namespace Gimbal::InfantryTunnelYaw;
 using namespace std::chrono_literals;
 using C = Cascade;
 struct Tune {
@@ -191,7 +191,7 @@ int main() {
     // Replay the 00:18:19 crossing and its mirror image. Multi-turn error
     // remains signed through both half turns, even after releasing the stick.
     for (float sign : {-1.f, 1.f}) {
-        Chassis::BubinFollow follow;
+        Chassis::InfantryTunnelFollow follow;
         auto drive = [&](float degrees, float relative_speed, float target) {
             return sign * follow.step(p, sign * degrees * rad, sign * relative_speed * rad,
                                       sign * target, .002f, -1, false);
@@ -211,7 +211,7 @@ int main() {
         assert(std::abs(follow.speed+sign*30*rad/11)<1e-5f);
     }
     for (float sign : {-1.f, 1.f}) {
-        Chassis::BubinFollow follow;
+        Chassis::InfantryTunnelFollow follow;
         auto wheel = [&](float rel, float rotor=0) {
             return follow.step(p,rel,rotor,0,.002f,-1,false);
         };

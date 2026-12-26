@@ -1,5 +1,4 @@
 #pragma once
-#include <atomic>
 #include <memory>
 #include <thread>
 
@@ -15,14 +14,12 @@
 #include "shoot.hpp"
 #include "socket_interface.hpp"
 #include "logger.hpp"
-#ifdef CONFIG_BUBIN
+#ifdef CONFIG_INFANTRY_TUNNEL
 #include "io/scope_server.hpp"
 #endif
 
 namespace Robot
 {
-    extern std::atomic<bool> bubin_stop_requested;
-
     class Robot_ctrl
     {
        public:
@@ -41,14 +38,18 @@ namespace Robot
         std::shared_ptr<Robot_set> robot_set;
 
         Device::Rc_Controller rc_controller;
+#ifndef CONFIG_INFANTRY_TUNNEL
         Device::Dji_referee referee;
+#endif
         Chassis::Chassis chassis;
         Config::GimbalType gimbal;
         IFDEF(CONFIG_SENTRY, Gimbal::GimbalT gimbal_sentry);
 
         Device::Super_Cap super_cap;
-#ifdef CONFIG_BUBIN
-        IO::ScopeServer scope_server{Config::Bubin::scope_port};
+#ifdef CONFIG_INFANTRY_TUNNEL
+#ifdef __DEBUG__
+        IO::ScopeServer scope_server{Config::InfantryTunnel::scope_port};
+#endif
 #endif
     };
 

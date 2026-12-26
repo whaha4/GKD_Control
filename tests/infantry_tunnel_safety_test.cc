@@ -1,10 +1,10 @@
 // No CAN, serial, motor or robot threads. Run with assertions enabled.
-#include "bubin_safety.hpp"
+#include "infantry_tunnel_safety.hpp"
 #include <cassert>
 #include <cstdio>
 #include <string>
 
-using namespace BubinSafety;
+using namespace InfantryTunnelSafety;
 namespace {
 constexpr uint64_t timeout_ms = 100, hold_ms = 400;
 constexpr int deadband = 35;
@@ -26,8 +26,8 @@ struct Radio {
 };
 
 struct Robot {
-    bool bubin_drive = false, bubin_fault = false;
-    std::string bubin_fault_reason;
+    bool infantry_tunnel_drive = false, infantry_tunnel_fault = false;
+    std::string infantry_tunnel_fault_reason;
 };
 
 void check_neutral() {
@@ -69,21 +69,21 @@ void check_neutral() {
 void check_drive() {
     Radio r;
     Robot rs;
-    assert(!drive_allowed(rs, false, true) && !rs.bubin_fault);
+    assert(!drive_allowed(rs, false, true) && !rs.infantry_tunnel_fault);
     r.frame(100);
     assert(!r.rc.fresh(99, timeout_ms));
-    rs.bubin_drive = true;
+    rs.infantry_tunnel_drive = true;
     assert(drive_allowed(rs, r.rc.fresh(199, timeout_ms), true));
-    assert(!drive_allowed(rs, true, false) && !rs.bubin_fault);
+    assert(!drive_allowed(rs, true, false) && !rs.infantry_tunnel_fault);
     assert(!drive_allowed(rs, r.rc.fresh(200, timeout_ms), true));
-    assert(rs.bubin_fault && !rs.bubin_fault_reason.empty());
+    assert(rs.infantry_tunnel_fault && !rs.infantry_tunnel_fault_reason.empty());
     r.frame(201);
     assert(!drive_allowed(rs, r.rc.fresh(201, timeout_ms), true));
-    rs.bubin_fault_reason = "other fault";
-    assert(!drive_allowed(rs, false, true) && rs.bubin_fault_reason == "other fault");
-    rs.bubin_fault = false;
+    rs.infantry_tunnel_fault_reason = "other fault";
+    assert(!drive_allowed(rs, false, true) && rs.infantry_tunnel_fault_reason == "other fault");
+    rs.infantry_tunnel_fault = false;
     r.frame(202, false);
-    assert(!drive_allowed(rs, r.rc.fresh(202, timeout_ms), true) && rs.bubin_fault);
+    assert(!drive_allowed(rs, r.rc.fresh(202, timeout_ms), true) && rs.infantry_tunnel_fault);
 }
 
 void check_torque(float limit, float tmax) {

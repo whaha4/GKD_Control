@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace Gimbal::BubinPitch {
+namespace Gimbal::InfantryTunnelPitch {
 inline constexpr float neck_torque_ceiling_nm = 10.f;  // DM4340 软件指令上限
 inline constexpr float bottom_margin_deg = 0.80f; // 给惯性和静差预留的行程
 // 上升规划使用输出轴角度和速度。前视量和制动余量来自离线模型。
@@ -97,4 +97,4 @@ struct Target {
 
     void update(bool enabled, float measured, float velocity, float step, float dt);
 };
-}  // namespace Gimbal::BubinPitch
+}  // namespace Gimbal::InfantryTunnelPitch

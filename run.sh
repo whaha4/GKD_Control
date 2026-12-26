@@ -1,43 +1,65 @@
 #!/usr/bin/env bash
-cleaned=0
+set -eu
+cd -- "$(dirname -- "$0")"
+mode=${1:-debug}
+case "$mode" in
+    release|debug) ;;
+    *) echo 'Usage: ./run.sh [release|debug]' >&2; exit 2 ;;
+esac
+if [[ -n ${SSH_TTY:-} && -t 0 && -z ${STY:-} && ${0##*/} == run.sh ]]; then
+    command -v screen >/dev/null || { echo 'Install GNU Screen first' >&2; exit 1; }
+    session=gkd-infantry-tunnel
+    if screen -S "$session" -Q windows >/dev/null 2>&1; then
+        exec screen -d -r "$session"
+    fi
+    exec screen -S "$session" ./run.sh "$mode"
+fi
+binary="./build/linux/$(uname -m)/$mode/infantry_tunnel"
+if [[ ${0##*/} == gkd-infantry_tunnel-run ]]; then
+    binary=./infantry_tunnel
+fi
+[[ -x $binary ]] || { echo "Missing executable: $binary" >&2; exit 1; }
+command -v cansend >/dev/null || { echo 'Install can-utils first' >&2; exit 1; }
+umask 077
+exec 9>>/tmp/bubin_robot.lock
+flock -n 9 || { echo 'Controller already running' >&2; exit 2; }
 
 cleanup() {
-    if [ "$cleaned" -eq 0 ]; then 
-        cleaned=1
-        echo "Resetting motors... sending CAN frames for 1 second"
-        
-        # 记录当前时间，计算 1 秒后的时间点
-        local end_time=$(( SECONDS + 1 ))
-        
-        # 在 1 秒内循环发送
-        while [ $SECONDS -lt $end_time ]; do
-            cansend can1 201#00.00.00.00.00.00.00.00
-            cansend can1 202#00.00.00.00.00.00.00.00
-            cansend can1 203#00.00.00.00.00.00.00.00
-            cansend can1 204#00.00.00.00.00.00.00.00
-            
-            cansend can0 201#00.00.00.00.00.00.00.00
-            cansend can0 202#00.00.00.00.00.00.00.00
-            cansend can0 203#00.00.00.00.00.00.00.00
-            cansend can0 141#A1.00.00.00.00.00.00.00
-            cansend can0 141#07.00.00.00.00.00.00.00
-            cansend can0 206#00.00.00.00.00.00.00.00
-            
-            # 加上极短的休眠，防止 CPU 跑满和 SocketCAN 缓冲区溢出 (ENOBUFS)
-            # 0.02 秒意味着大约每秒发送 50 轮
-            sleep 0.02 
+    local result=$? failed=0
+    trap - EXIT
+    trap '' INT TERM HUP
+    for attempt in {1..5}; do
+        cansend CAN_CHASSIS 200#0000000000000000 || failed=1
+        cansend CAN_GIMBAL 200#0000000000000000 || failed=1
+        cansend CAN_CHASSIS 007#FFFFFFFFFFFFFFFD || failed=1
+        for motor in 002 005 206; do
+            cansend CAN_GIMBAL "${motor}#FFFFFFFFFFFFFFFD" || failed=1
         done
-        
-        echo "Motors reset finished."
+        sleep 0.02
+    done
+    if (( failed )); then
+        echo 'CAN shutdown incomplete; check motor power' >&2
+        if (( result == 0 )); then result=1; fi
     fi
+    exit "$result"
 }
 
-on_interrupt() {
-    cleanup
-    exit 130
-}
-
-trap on_interrupt INT TERM
 trap cleanup EXIT
-
-/home/gkd/.local/bin/xmake run
+request_stop() {
+    trap '' INT TERM HUP
+    if [[ -n ${child:-} ]]; then
+        kill -TERM "$child" 2>/dev/null || true
+        wait "$child" || true
+        unset child
+    fi
+    exit "$1"
+}
+trap 'request_stop 130' INT
+trap 'request_stop 143' TERM
+trap 'request_stop 129' HUP
+env --default-signal=INT "$binary" &
+child=$!
+result=0
+wait "$child" || result=$?
+unset child
+exit "$result"

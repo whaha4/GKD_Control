@@ -132,7 +132,7 @@ def main():
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise SystemExit("bubin 或另一标定进程正在运行，请先退出。")
+            raise SystemExit("infantry_tunnel 或另一标定进程正在运行，请先退出。")
         connect(bus)
         old = termios.tcgetattr(sys.stdin)
         try:

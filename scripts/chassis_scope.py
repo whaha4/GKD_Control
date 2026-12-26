@@ -1,4 +1,4 @@
-"""Data and analysis for the bubin chassis oscilloscope. Python 3.10+, no dependencies."""
+"""Data and analysis for the infantry_tunnel chassis oscilloscope. Python 3.10+, no dependencies."""
 from collections import deque
 from dataclasses import dataclass
 from math import cos, isfinite, pi, sin, sqrt
@@ -22,21 +22,21 @@ PARAMS = {
     "ki": ("积分 Ki", 10, 0, 500),
     "max_out": ("输出限幅", 14000, 0, 16384),
     "max_iout": ("积分限幅", 2000, 0, 16384),
-    "accel_mps2": ("加速度 m/s²", 4.0, 0, 50),
-    "max_wheel_mps": ("轮速上限 m/s", 1.2, 0.05, 1.2),
+    "accel_mps2": ("加速度 m/s²", 2.5, 0, 50),
+    "max_wheel_mps": ("轮速上限 m/s", 0.7, 0.05, 2.5),
 }
 DEFAULTS = {k: v[1] for k, v in PARAMS.items()}
 REQUIRED = {f"chassis_{name}{i}" for name in ("tgt", "meas", "cur") for i in range(4)}
 
 
-# ---- 达妙电机 / can1 其它模块的页面数据（供底盘调试助手扩展使用）----
+# ---- 达妙电机 / CAN_GIMBAL 其它模块的页面数据（供底盘调试助手扩展使用）----
 # traces: key -> (显示名, 单位, 颜色, ScopeServer 通道名)
 # params: 参数名 -> (显示名, 默认值, 最小, 最大)，None 表示只有车端 float 的表示范围限制
 # metrics: 底部 4 个读数 -> (标题, 通道名, 单位)
 DM_MODULES = {
     "neck": {
         "name": "颈部 DM4340",
-        "bus": "can1  ID 2  /  Master 0x12  ·  MIT 软件位置环",
+        "bus": "CAN_GIMBAL  ID 2  /  Master 0x12  ·  MIT 软件位置环",
         "traces": {
             "actual": ("实际位置", "°", "#26dccc", "neck_actual_deg"),
             "velocity": ("实际速度", "°/s", "#72d6fb", "neck_velocity_deg_s"),
@@ -71,7 +71,7 @@ DM_MODULES = {
     },
     "head": {
         "name": "头部 DM4310",
-        "bus": "can1  ID 5  /  Master 0x15  ·  MIT 速度控制",
+        "bus": "CAN_GIMBAL  ID 5  /  Master 0x15  ·  MIT 速度控制",
         "traces": {
             "target": ("世界 Pitch 目标角", "°", "#ffbc62", "pitch_target_deg"),
             "imu": ("IMU 欧拉角", "°", "#95aaff", "imu_pitch_deg"),
@@ -102,7 +102,7 @@ DM_MODULES = {
     },
     "trigger": {
         "name": "拨弹 DM4310",
-        "bus": "can1  ID 6  /  Master 0x16  ·  速度模式 (0x206)",
+        "bus": "CAN_GIMBAL  ID 6  /  Master 0x16  ·  速度模式 (0x206)",
         "traces": {
             "target": ("目标速度", "rad/s", "#ffbc62", "trigger_target"),
             "vel": ("实际速度", "rad/s", "#26dccc", "trigger_vel"),
@@ -133,7 +133,7 @@ DM_MODULES = {
     },
     "yaw": {
         "name": "云台 yaw DM4310",
-        "bus": "can0  ·  ID 7  ·  Master 0x17  ·  MIT",
+        "bus": "CAN_CHASSIS  ·  ID 7  ·  Master 0x17  ·  MIT",
         "traces": {
             "world": ("世界 yaw", "°", "#26dccc", "yaw_world_deg"),
             "world_tgt": ("世界目标", "°", "#ffbc62", "yaw_world_target_deg"),
@@ -204,17 +204,17 @@ DM_MODULES = {
             "yaw_rel_limit_nm": ("相对限幅 N·m", 1.2, 0, 10),
             "yaw_max_torque_nm": ("共用限矩 N·m", 10, 0, 10),
             "yaw_ch0_sign": ("ch0 方向 ±1", -1, -1, 1),
-            "follow_kp": ("跟随 Kp", 1.2, 0, 100),
+            "follow_kp": ("跟随 Kp", 2, 0, 100),
             "follow_deadband_deg": ("跟随死区 °", 0.5, 0, 180),
-            "follow_ki": ("跟随 Ki / 2 ms", .0004, 0, 100),
-            "follow_kd": ("跟随 Kd / 2 ms", 25, 0, 500),
+            "follow_ki": ("跟随 Ki / 2 ms", 0, 0, 100),
+            "follow_kd": ("跟随 Kd / 2 ms", 10, 0, 500),
             "follow_max_out": ("follow 输出限幅", 6, 0, 20),
-            "follow_max_iout": ("跟随积分限幅 m/s", .04, 0, 10),
+            "follow_max_iout": ("跟随积分限幅 m/s", .2, 0, 10),
         },
     },
     "friction": {
         "name": "摩擦轮 2×M3508",
-        "bus": "can1  ID 1 / 3  ·  软件速度环",
+        "bus": "CAN_GIMBAL  ID 1 / 3  ·  软件速度环",
         "traces": {
             "rotor0": ("左轮速度", "rad/s", "#26dccc", "friction_rotor0"),
             "cur0": ("左轮电流", "raw", "#95aaff", "friction_cur0"),

@@ -2,7 +2,7 @@
 #include <cassert>
 #include <iostream>
 using namespace std::chrono_literals;
-using Gimbal::BubinYaw::Sweep;
+using Gimbal::InfantryTunnelYaw::Sweep;
 
 struct Local {
     Sweep s;

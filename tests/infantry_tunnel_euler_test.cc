@@ -14,6 +14,7 @@
 #include "gimbal/gimbal_temp.hpp"
 #include "robot_type_config.hpp"
 #include "serial_interface.hpp"
+#include "io/dm_imu_frame.hpp"
 
 using namespace std::chrono_literals;
 
@@ -21,8 +22,7 @@ int main() {
     int master, slave;
     char path[128]{};
     assert(openpty(&master, &slave, path, nullptr, nullptr) == 0);
-    SERIAL serial(path, 115200, 200);
-    serial.name = "DM-IMU-L1-pty"; // Select the production DM parser on this PTY.
+    SERIAL serial(path, 115200, 200, SERIAL::Protocol::DmImu);
     Gimbal::GimbalT g(Config::gimbal_config);
     std::atomic<unsigned> count{};
     serial.register_callback<Types::ReceivePacket_DmImu>([&](const auto &pkt) {
@@ -35,7 +35,9 @@ int main() {
         uint8_t frame[23]{0x55, 0xaa, 1, type};
         const int n = type == 4 ? 20 : 16;
         std::memcpy(frame + 4, data, n - 4);
-        // The existing DM parser checks frame length and terminator only.
+        const uint16_t crc = IO::dm_imu_crc(std::span(frame).first(n));
+        frame[n] = crc & 0xff;
+        frame[n + 1] = crc >> 8;
         frame[n + 2] = 0x0a;
         assert(write(master, frame, n + 3) == n + 3);
     };
@@ -44,6 +46,9 @@ int main() {
         assert(count == expected);
         g.update_data();
     };
+    uint8_t damaged[19]{0x55, 0xaa, 1, 3};
+    damaged[18] = 0x0a;
+    assert(write(master, damaged, sizeof(damaged)) == sizeof(damaged));
     send_frame(4, 1, 0, 0, 0);
     send_frame(2, 1, 2, 3);
     receive(1);
@@ -53,14 +58,14 @@ int main() {
     constexpr float rad = M_PIf / 180.f;
     assert(g.sample.has_euler && g.sample.pitch == -20 * rad && g.sample.roll == 30 * rad);
     g.yaw_world_valid = true;
-    for (int i = 0; i < 1000; ++i) g.bubin_update_world_yaw(.001f);
+    for (int i = 0; i < 1000; ++i) g.infantry_tunnel_update_world_yaw(.001f);
     assert(std::abs(g.yaw_world_deg - 179.f) < .001f); // Nonzero gyro never advances the angle.
     const float wz = std::sin(20 * rad) + std::cos(20 * rad) * (1.f + 3 * std::cos(30 * rad));
     assert(std::abs(g.yaw_rate_sensor.raw - wz) < 1e-5f);
     send_frame(3, 0, 0, -179);
     receive(3);
-    g.bubin_update_world_yaw(.001f);
-    assert(std::abs(Gimbal::BubinYaw::wrap(g.yaw_world_deg - 179.f) - 2.f) < .001f);
+    g.infantry_tunnel_update_world_yaw(.001f);
+    assert(std::abs(Gimbal::InfantryTunnelYaw::wrap(g.yaw_world_deg - 179.f) - 2.f) < .001f);
     send_frame(3, 0, NAN, 0);
     receive(4);
     assert(!g.sample.has_euler);

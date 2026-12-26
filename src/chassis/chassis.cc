@@ -1,10 +1,11 @@
 #include "chassis/chassis.hpp"
-#include "chassis/bubin_follow.hpp"
+#include "chassis/infantry_tunnel_follow.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include "logger.hpp"
@@ -33,6 +34,7 @@ namespace Chassis
 #endif
     }
 
+#ifndef CONFIG_INFANTRY_TUNNEL
     void Chassis::setAllMotorsZero() {
         for (auto &motor : motors) {
             motor.set_zero();
@@ -48,15 +50,16 @@ namespace Chassis
         }
     }
 
+#endif
+
     void Chassis::init(const std::shared_ptr<Robot::Robot_set> &robot) {
         robot_set = robot;
-#ifdef CONFIG_BUBIN
+#ifdef CONFIG_INFANTRY_TUNNEL
         for (auto &motor : motors) {
-            motor.set_offline_time(Config::Bubin::chassis_feedback_timeout_ms);
+            motor.set_offline_time(Config::InfantryTunnel::chassis_feedback_timeout_ms);
             motor.enable();
             motor.set_zero();
         }
-        return;
 #else
         power_manager.init(robot);
         power_manager.setMode(1);
@@ -83,8 +86,8 @@ namespace Chassis
     }
 
     [[noreturn]] void Chassis::task() {
-#ifdef CONFIG_BUBIN
-        bubin_task();
+#ifdef CONFIG_INFANTRY_TUNNEL
+        infantry_tunnel_task();
 #else
         std::jthread power_daemon(&Power::Manager::powerDaemon, &power_manager);
         while (true) { 
@@ -160,36 +163,36 @@ namespace Chassis
 #endif
     }
 
-#ifdef CONFIG_BUBIN
-    std::array<fp32, 4> bubin_mix(const ChassisConfig &config,
-                                 const Robot::Robot_set::Bubin_tune &tune, BubinYawFeedback yaw, fp32 dt,
-                                 BubinFollow &follow, fp32 &w_follow,
-                                 fp32 vx_set, fp32 vy_set, fp32 wz_set) {
-        using namespace Config::Bubin;
-        const fp32 x0 = vx_set;
-        const fp32 y0 = config.lateral_sign * vy_set;
-        const fp32 heading = UserLib::rad_format(yaw.rel_rad);
-        const fp32 c = std::cos(heading), s = std::sin(heading);
-        const fp32 x = c * x0 - s * y0;
-        const fp32 y = s * x0 + c * y0;
-
-        // CH0 只走一条转向路径。B 模式由云台接收 CH0，底盘按多圈误差跟随。
-        w_follow = 0.f;
-        fp32 w = 0.f;
-        if (yaw.world) {
-            const fp32 pd = follow.step(tune, yaw.rel_rad, yaw.rotor_rad_s, 0.f,
-                                        dt, config.follow_dir, false);
-            if (std::abs(yaw.rel_rad) * (180.f / M_PIf) >= tune.follow_deadband_deg)
-                w_follow = std::clamp(pd, -turn_mps, turn_mps);
-            w = w_follow;
-        } else {
-            follow.reset();
-            w = std::clamp(wz_set / config.yaw_rate_per_mps, -turn_mps, turn_mps);
+#ifdef CONFIG_INFANTRY_TUNNEL
+    fp32 infantry_tunnel_follow(Pid::PidRad &pid, const Robot::Robot_set::InfantryTunnel_tune &tune,
+                                bool world, int8_t direction) {
+        if (!world) {
+            pid.err = pid.Iout = 0.f;
+            return 0.f;
         }
-        return {-x + y + w, x + y + w, x - y + w, -x - y + w};
+        pid.kp = tune.follow_kp;
+        pid.ki = tune.follow_ki;
+        pid.kd = tune.follow_kd;
+        pid.max_out = tune.follow_max_out;
+        pid.max_iout = tune.follow_max_iout;
+        pid.set(0.f);
+        return direction * pid.out;
     }
 
-    void bubin_wheel_targets(std::array<fp32, 4> request, fp32 limit, fp32 accel, fp32 dt,
+    std::array<fp32, 4> infantry_tunnel_mix(fp32 heading, fp32 forward, fp32 lateral, fp32 turn) {
+        const fp32 cosine = std::cos(heading), sine = std::sin(heading);
+        const fp32 longitudinal = cosine * forward + sine * lateral;
+        const fp32 transverse = -sine * forward + cosine * lateral;
+        return {-longitudinal - transverse + turn, longitudinal - transverse + turn,
+                 longitudinal + transverse + turn, -longitudinal + transverse + turn};
+    }
+
+    void infantry_tunnel_wheel_control(Pid::PidPosition &loop, fp32 target, bool enabled) {
+        if (enabled) loop.set(target);
+        else loop.clean();
+    }
+
+    void infantry_tunnel_wheel_targets(std::array<fp32, 4> request, fp32 limit, fp32 accel, fp32 dt,
                              std::array<fp32, 4> &target) {
         fp32 peak = limit;
         for (fp32 v : request) {
@@ -216,11 +219,14 @@ namespace Chassis
         }
     }
 
-    void Chassis::bubin_task() {
-        using namespace Config::Bubin;
+    void Chassis::infantry_tunnel_task() {
+        using namespace Config::InfantryTunnel;
         const fp32 dt = static_cast<fp32>(config.ControlTime) * 0.001f;
         int last_test = -1;
-        BubinFollow follow;
+        InfantryTunnelFollow sweep_follow;
+        std::optional<fp32> chassis_goal_deg;
+        fp32 rel_rad = 0.f;
+        Pid::PidRad follow(config.chassis_follow_gimbal_pid_config, rel_rad);
         auto previous = std::chrono::steady_clock::now();
         // Use the locked feedback snapshot for the same PidPosition loop as the old chassis.
         fp32 measured[4] = {};
@@ -231,8 +237,8 @@ namespace Chassis
         };
         while (true) {
             const auto tic = std::chrono::steady_clock::now();
-            Robot::Robot_set::Bubin_rc_snapshot rc{};
-            Robot::Robot_set::Bubin_tune tune{};
+            Robot::Robot_set::InfantryTunnel_rc_snapshot rc{};
+            Robot::Robot_set::InfantryTunnel_tune tune{};
             bool wheels_ok = true;
             Hardware::DJIMotor::Message feedback[4];
             for (int i = 0; i < 4; ++i) {
@@ -243,48 +249,54 @@ namespace Chassis
             }
             bool active;
             WheelBench bench;
-            fp32 rel_rad = 0.0f;
             bool yaw_world_follow = false;
+            bool normal_controls = false;
+            bool follow_gimbal = false;
+            fp32 world_deg = 0.f;
+            bool spin = false;
             fp32 rotor_rad_s = 0, target_deg_s = 0;
-            fp32 vx_set = 0, vy_set = 0, wz_set = 0;
             const float follow_dt = std::chrono::duration<float>(tic - previous).count();
             previous = tic;
             const bool yaw_test = robot_set->yaw_sweep.enabled;
             {
-                std::lock_guard lock(robot_set->bubin_mtx);
-                rc = robot_set->bubin_rc;
-                tune = robot_set->bubin_tune;
+                std::lock_guard lock(robot_set->infantry_tunnel_mtx);
+                rc = robot_set->infantry_tunnel_rc;
+                tune = robot_set->infantry_tunnel_tune;
                 rel_rad = robot_set->gimbalT_1_yaw_reletive;
-                yaw_world_follow = robot_set->bubin_yaw_world_control;
-                rotor_rad_s = robot_set->follow_rotor_rad_s;
-                target_deg_s = robot_set->yaw_target_rate_deg_s;
+                yaw_world_follow = robot_set->infantry_tunnel_yaw_world_control;
+                normal_controls = robot_set->infantry_tunnel_normal_controls();
+                follow_gimbal = normal_controls ? robot_set->infantry_tunnel_mode == 'B' : yaw_world_follow;
+                world_deg = robot_set->infantry_tunnel_yaw_world_deg;
+                spin = robot_set->spin_state;
                 vx_set = robot_set->vx_set;
                 vy_set = robot_set->vy_set;
                 wz_set = robot_set->wz_set;
-                robot_set->bubin_chassis_ok = wheels_ok;
+                robot_set->infantry_tunnel_chassis_ok = wheels_ok;
                 const auto now = WheelBench::Clock::now();
                 const auto ms = static_cast<uint64_t>(std::chrono::duration_cast<
                     std::chrono::milliseconds>(now.time_since_epoch()).count());
                 const bool rc_ok = rc.fresh(ms, rc_timeout_ms);
-                const bool drive_switch = robot_set->bubin_normal_controls() || rc.s2 != S2_UP;
-                active = BubinSafety::drive_allowed(*robot_set, rc_ok, drive_switch) &&
+                const bool drive_switch = normal_controls || rc.s2 != S2_UP;
+                active = InfantryTunnelSafety::drive_allowed(*robot_set, rc_ok, drive_switch) &&
                          wheels_ok && robot_set->mode != Types::ROBOT_MODE::ROBOT_NO_FORCE;
                 const bool neutral = rc_ok && rc.s1 != S1_UP && rc.s2 != S2_UP &&
                                      rc.centered(rc_deadband);
-                robot_set->wheel_bench.update(now, active && neutral && robot_set->bubin_armed &&
-                    !robot_set->bubin_homing && !robot_set->bubin_shoot.friction,
+                robot_set->wheel_bench.update(now, active && neutral && robot_set->infantry_tunnel_armed &&
+                    !robot_set->infantry_tunnel_homing && !robot_set->infantry_tunnel_shoot.friction,
                     std::min(bench_wheel_mps, tune.chassis_max_wheel_mps));
                 bench = robot_set->wheel_bench;
                 if (bench.enabled) active = bench.wheel >= 0;
                 if (yaw_test) {
+                    rotor_rad_s = robot_set->follow_rotor_rad_s;
+                    target_deg_s = robot_set->yaw_target_rate_deg_s;
                     if (robot_set->yaw_sweep.fine) robot_set->yaw_sweep.override_gains(tune);
                     active = active && robot_set->yaw_sweep.allow_follow(now) && !bench.enabled &&
                              yaw_world_follow && neutral && rc.s1 == S1_MIDDLE && rc.s2 == S2_MIDDLE &&
-                             robot_set->bubin_armed && !robot_set->bubin_homing;
+                             robot_set->infantry_tunnel_armed && !robot_set->infantry_tunnel_homing;
                     for (float speed : measured) {
                         if (!std::isfinite(speed) || std::abs(speed) >= .25f) {
                             robot_set->yaw_sweep.stop(std::isfinite(speed) ?
-                                "ID7 底盘实测轮速达到 0.25 m/s" : "ID7 底盘轮速反馈无效");
+                                "ID7 wheel speed reached 0.25 m/s" : "ID7 invalid wheel speed");
                             active = false;
                         }
                     }
@@ -295,74 +307,71 @@ namespace Chassis
                     robot_set->wheel_temp[i] = feedback[i].temperate;
                 }
             }
+            active = active && Config::InfantryTunnel::chassis_output_enabled;
             if (bench.wheel != last_test) {
-                bubin_target.fill(0.f);
+                wheel_speed.fill(0.f);
                 for (auto &loop : wheel) loop.clean();
                 last_test = bench.wheel;
             }
-            if (!active) {
-                for (int i = 0; i < 4; ++i) {
-                    motors[i].give_current = 0;
-                    bubin_target[i] = 0.0f;
-                    wheel[i].clean();
-                }
-                follow.reset();
-                {
-                    std::lock_guard lock(robot_set->bubin_mtx);
-                    for (int i = 0; i < 4; ++i) {
-                        robot_set->bubin_chassis_tgt[i] = 0.0f;
-                        robot_set->bubin_chassis_meas[i] = measured[i];
-                        robot_set->wheel_p[i] = robot_set->wheel_i[i] = 0;
-                        robot_set->bubin_chassis_cur[i] = 0;
-                    }
-                    robot_set->bubin_follow_rel_deg = 0.0f;
-                    robot_set->bubin_follow_w_mps = 0.0f;
-                    robot_set->follow_ff_mps = 0;
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(config.ControlTime));
-                continue;
+            const bool following = active && !spin && !bench.enabled && !yaw_test &&
+                                   (normal_controls || yaw_world_follow);
+            const bool chassis_follow = following && !follow_gimbal;
+            if (chassis_follow != chassis_goal_deg.has_value()) {
+                follow.err = follow.Iout = 0.f;
             }
-
-            const fp32 rel = yaw_test ? UserLib::rad_format(rel_rad) : rel_rad;
-            fp32 w_follow = 0.f;
-            std::array<fp32, 4> request{};
-            if (bench.enabled) {
-                request[bench.wheel] = bench.speed;
-            } else if (yaw_test) {
-                w_follow = follow.step(tune, rel, rotor_rad_s, target_deg_s,
-                                       follow_dt, config.follow_dir, true);
-                request.fill(w_follow);
+            if (chassis_follow) {
+                using namespace Gimbal::InfantryTunnelYaw;
+                const float heading = wrap(world_deg - rel_rad / rad);
+                if (!chassis_goal_deg) chassis_goal_deg = heading;
+                const float rate = tune.yaw_ch0_sign * infantry_tunnel_axis(rc.ch0) * tune.yaw_rate_limit;
+                advance_heading(*chassis_goal_deg, heading, rate, follow_dt, tune.yaw_rate_limit, tune.yaw_angle_kp);
+                rel_rad = wrap(*chassis_goal_deg - heading) * rad;
             } else {
-                request = bubin_mix(config, tune, {rel_rad, rotor_rad_s, yaw_world_follow},
-                                    follow_dt, follow, w_follow, vx_set, vy_set, wz_set);
+                chassis_goal_deg.reset();
             }
-            bubin_wheel_targets(request, tune.chassis_max_wheel_mps, tune.chassis_accel_mps2, dt, bubin_target);
-
+            fp32 w_follow = infantry_tunnel_follow(follow, tune, following, config.follow_dir);
+            if (!active) {
+                wheel_speed.fill(0.f);
+                sweep_follow.reset();
+            } else {
+                std::array<fp32, 4> request{};
+                if (bench.enabled) {
+                    request[bench.wheel] = bench.speed;
+                } else if (yaw_test) {
+                    w_follow = sweep_follow.step(tune, UserLib::rad_format(rel_rad), rotor_rad_s,
+                                                 target_deg_s, follow_dt, config.follow_dir, true);
+                    request.fill(w_follow);
+                } else {
+                    const fp32 turn = following ? w_follow :
+                        spin && !yaw_world_follow ? 0.f : wz_set / yaw_rate_per_mps;
+                    request = infantry_tunnel_mix(follow_gimbal ? rel_rad : 0.f, vx_set, vy_set, turn);
+                }
+                infantry_tunnel_wheel_targets(request, tune.chassis_max_wheel_mps,
+                                               tune.chassis_accel_mps2, dt, wheel_speed);
+            }
             for (int i = 0; i < 4; ++i) {
                 auto &loop = wheel[i];
-                if (std::abs(bubin_target[i]) < 0.01f) {
-                    loop.clean();
-                } else {
-                    loop.kp = tune.chassis_kp;
-                    loop.ki = tune.chassis_ki;
-                    loop.max_out = tune.chassis_max_out;
-                    loop.max_iout = tune.chassis_max_iout;
-                    loop.set(bubin_target[i]);
-                }
+                loop.kp = tune.chassis_kp;
+                loop.ki = tune.chassis_ki;
+                loop.max_out = tune.chassis_max_out;
+                loop.max_iout = tune.chassis_max_iout;
+                const bool enabled = active && (!bench.enabled || bench.wheel == i) &&
+                                     (!yaw_test || std::abs(wheel_speed[i]) >= .01f);
+                infantry_tunnel_wheel_control(loop, wheel_speed[i], enabled);
                 motors[i].give_current = static_cast<int16_t>(loop.out);
             }
             {
-                std::lock_guard lock(robot_set->bubin_mtx);
+                std::lock_guard lock(robot_set->infantry_tunnel_mtx);
                 for (int i = 0; i < 4; ++i) {
-                    robot_set->bubin_chassis_tgt[i] = bubin_target[i];
-                    robot_set->bubin_chassis_meas[i] = measured[i];
+                    robot_set->infantry_tunnel_chassis_tgt[i] = wheel_speed[i];
+                    robot_set->infantry_tunnel_chassis_meas[i] = measured[i];
                     robot_set->wheel_p[i] = wheel[i].Pout;
                     robot_set->wheel_i[i] = wheel[i].Iout;
-                    robot_set->bubin_chassis_cur[i] = motors[i].give_current;
+                    robot_set->infantry_tunnel_chassis_cur[i] = motors[i].give_current;
                 }
-                robot_set->bubin_follow_rel_deg = rel * (180.0f / static_cast<fp32>(M_PIf));
-                robot_set->bubin_follow_w_mps = w_follow;
-                robot_set->follow_ff_mps = follow.ff_mps;
+                robot_set->infantry_tunnel_follow_rel_deg = active ? UserLib::rad_format(rel_rad) * 180.f / M_PIf : 0.f;
+                robot_set->infantry_tunnel_follow_w_mps = w_follow;
+                robot_set->follow_ff_mps = sweep_follow.ff_mps;
             }
             const auto elapsed = std::chrono::steady_clock::now() - tic;
             const auto period = std::chrono::milliseconds(config.ControlTime);
@@ -371,8 +380,7 @@ namespace Chassis
             }
         }
     }
-#endif
-
+#else
     void Chassis::decomposition_speed() {
         if (robot_set->mode != Types::ROBOT_MODE::ROBOT_NO_FORCE) {
             fp32 sin_yaw, cos_yaw;
@@ -419,4 +427,5 @@ namespace Chassis
         wheel_speed[2] = vx_set + vy_set + wz_set;
         
     }
+#endif
 }  // namespace Chassis

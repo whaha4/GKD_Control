@@ -37,8 +37,14 @@ namespace IO
 
         template<typename... Args>
         void insert(Args &&...args) {
-            T *data_p = new T(std::forward<Args>(args)...);
-            insert(*data_p);
+            start(create(std::forward<Args>(args)...));
+        }
+
+        template<typename... Args>
+        T &create(Args &&...args) {
+            auto *device = new T(std::forward<Args>(args)...);
+            register_device(*device);
+            return *device;
         }
 
         void insert(T *device) {
@@ -46,14 +52,24 @@ namespace IO
         }
 
         void insert(T &device) {
+            register_device(device);
+            start(device);
+        }
+
+        void start(T &device) {
+            io_handles.emplace_back([&device]() { device.task(); });
+        }
+
+       private:
+        void register_device(T &device) {
             auto &p = data[device.name];
             if (p != nullptr) {
                 LOG_ERR("IO error: double register device named %s\n", device.name.c_str());
                 throw std::runtime_error("IO error: double register device named " + device.name);
             }
             p = &device;
-            io_handles.emplace_back(std::thread([&]() { device.task(); }));
         }
+
     };
 
     template<typename T>

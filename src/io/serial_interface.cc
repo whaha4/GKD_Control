@@ -1,4 +1,5 @@
 #include "serial_interface.hpp"
+#include "dm_imu_frame.hpp"
 
 #include "user_lib.hpp"
 #include <array>
@@ -117,9 +118,10 @@ namespace IO
         }
     }  // namespace
 
-    Serial_interface::Serial_interface(std::string port_name, int baudrate, int simple_timeout)
-        : serial::Serial(port_name, baudrate, serial::Timeout::simpleTimeout(simple_timeout)),
-          name(port_name) {
+    Serial_interface::Serial_interface(std::string port_name, int baudrate, int simple_timeout, Protocol protocol)
+        : serial::Serial("", baudrate, serial::Timeout::simpleTimeout(simple_timeout)),
+          name(port_name), protocol(protocol) {
+        setPort(port_name);
     }
 
     Serial_interface::~Serial_interface() = default;
@@ -136,12 +138,13 @@ namespace IO
 
     inline int Serial_interface::unpack(uint8_t pkg_id) {
         if (pkg_id == 1) {
-            memcpy(buffer, read(sizeof(Types::ReceivePacket_IMU)).c_str(), sizeof(Types::ReceivePacket_IMU));
+            if (read(buffer, sizeof(imu_pkg)) != sizeof(imu_pkg)) return 0;
             UserLib::fromVector(buffer, &imu_pkg);
+            link.frame("Serial", name.c_str());
             callback(imu_pkg);
         } else if (pkg_id == 2) {
             size_t pkg_size = sizeof(Types::ReceivePacket_RC_CTRL);
-            memcpy(buffer, read(pkg_size).c_str(), pkg_size);
+            if (read(buffer, pkg_size) != pkg_size) return 0;
             
             // printf("Raw Buffer (Hex): \n");
             // for (size_t i = 0; i < pkg_size; ++i) {
@@ -150,6 +153,7 @@ namespace IO
             // printf("\n");
             UserLib::fromVector(buffer, &rc_pkg);
             // printf("mouse_x: %d | mouse_y: %d | mouse_z: %d | mouse_l: %d | mouse_r: %d\n", rc_pkg.mouse_x, rc_pkg.mouse_y, rc_pkg.mouse_z, rc_pkg.mouse_l, rc_pkg.mouse_r);
+            link.frame("Serial", name.c_str());
             callback(rc_pkg);
         } 
        
@@ -157,21 +161,23 @@ namespace IO
     }
 
     void Serial_interface::task() {
-        static ImuParseStats stats;
-        const bool dm_imu = name.find("DM-IMU") != std::string::npos || name.find("DM-Tech") != std::string::npos;
+        ImuParseStats stats;
+        bool have_pending = false;
+        uint8_t pending = 0;
         constexpr bool kCh10xRawDump = false;
         constexpr auto kRawDumpInterval = std::chrono::milliseconds(200);
         constexpr auto kReconnectSleep = std::chrono::milliseconds(200);
-        static auto last_raw_dump = std::chrono::steady_clock::now();
-        auto last_reconnect_log = std::chrono::steady_clock::now() - std::chrono::seconds(10);
+        auto last_raw_dump = std::chrono::steady_clock::now();
         constexpr uint8_t kCh10xLenLow = 0x4C;
         constexpr uint8_t kCh10xLenHigh = 0x00;
         constexpr size_t kCh10xFrameSize = 82;  // 2(header) + 2(len) + 2(crc) + 76(payload)
-        static std::array<uint8_t, 4> ch10x_window = {};
-        static size_t ch10x_window_len = 0;
+        std::array<uint8_t, 4> ch10x_window = {};
+        size_t ch10x_window_len = 0;
 
         auto handle_disconnect = [&](const char *tag, const std::exception &e) {
-            LOG_ERR("%s [%s]: %s\n", name.c_str(), tag, e.what());
+            have_pending = false;
+            ch10x_window_len = 0;
+            if (link.failed()) std::fprintf(stderr, "Serial[%s] offline: %s: %s\n", name.c_str(), tag, e.what());
             try {
                 if (isOpen()) {
                     close();
@@ -185,6 +191,7 @@ namespace IO
         while (true) {
             try {
                 if (isOpen()) {
+                    link.check("Serial", name.c_str());
                     if (kCh10xRawDump && name.find("IMU_CH10X") != std::string::npos) {
                         uint8_t byte = 0;
                         read(&byte, 1);
@@ -224,14 +231,12 @@ namespace IO
 
                     uint8_t head0 = 0;
                     uint8_t head1 = 0;
-                    static bool have_pending = false;
-                    static uint8_t pending = 0;
 
                     if (have_pending) {
                         head0 = pending;
                         have_pending = false;
                     } else {
-                        read(&head0, 1);
+                        if (read(&head0, 1) != 1) continue;
                     }
 
                     if (head0 != kLegacyHeader0 && head0 != kCh10xHeader0) {
@@ -239,8 +244,8 @@ namespace IO
                         continue;
                     }
 
-                    read(&head1, 1);
-                    if (dm_imu) {
+                    if (read(&head1, 1) != 1) continue;
+                    if (protocol == Protocol::DmImu) {
                         if (!(head0 == 0x55 && head1 == 0xAA)) {
                             if (head1 == 0x55) {
                                 pending = head1;
@@ -248,47 +253,25 @@ namespace IO
                             }
                             continue;
                         }
-                        uint8_t id_byte = 0;
-                        uint8_t type_byte = 0;
-                        read(&id_byte, 1);
-                        read(&type_byte, 1);
-                        int float_count = 0;
-                        if (type_byte == 0x01 || type_byte == 0x02 || type_byte == 0x03) {
-                            float_count = 3;
-                        } else if (type_byte == 0x04) {
-                            float_count = 4;
-                        } else {
-                            continue;
+                        std::array<uint8_t, 23> frame{head0, head1};
+                        if (read(frame.data() + 2, 2) != 2 || frame[3] < 1 || frame[3] > 4) continue;
+                        const size_t size = frame[3] == 4 ? 23 : 19;
+                        if (read(frame.data() + 4, size - 4) != size - 4) continue;
+                        if (auto packet = decode_dm_imu(std::span(frame).first(size))) {
+                            link.frame("Serial", name.c_str());
+                            callback(*packet);
                         }
-                        // 数据 float_count*4 + CRC 2 + 帧尾 0x0A 1
-                        std::array<uint8_t, 16 + 3> tail{};
-                        const size_t tail_len = static_cast<size_t>(float_count * 4 + 3);
-                        const size_t got = read(tail.data(), tail_len);
-                        if (got != tail_len || tail[tail_len - 1] != 0x0A) {
-                            continue;
-                        }
-                        Types::ReceivePacket_DmImu pkt{};
-                        pkt.frame_type = type_byte;
-                        // 完整消费其他类型帧，仅转发 0x02 和 0x03。两种负载均为三个小端 float。
-                        if (type_byte == 0x02) {
-                            std::memcpy(pkt.gyro, tail.data(), sizeof(pkt.gyro));
-                        } else if (type_byte == 0x03) {
-                            std::memcpy(pkt.euler_deg, tail.data(), sizeof(pkt.euler_deg));
-                        } else {
-                            continue;
-                        }
-                        callback(pkt);
                         continue;
                     }
                     if (head0 == kLegacyHeader0 && head1 == kLegacyHeader1) {
-                        read((uint8_t *)&header, 1);
+                        uint8_t header;
+                        if (read(&header, 1) != 1) continue;
                         unpack(header);
                         stats.legacy_frames++;
                     } else if (head0 == kCh10xHeader0 && head1 == kCh10xHeader1) {
                         uint8_t len_bytes[2];
                         uint8_t crc_bytes[2];
-                        read(len_bytes, 2);
-                        read(crc_bytes, 2);
+                        if (read(len_bytes, 2) != 2 || read(crc_bytes, 2) != 2) continue;
                         uint16_t payload_len = static_cast<uint16_t>(len_bytes[0]) |
                                                (static_cast<uint16_t>(len_bytes[1]) << 8);
                         uint16_t frame_crc = static_cast<uint16_t>(crc_bytes[0]) |
@@ -300,7 +283,7 @@ namespace IO
                             continue;
                         }
 
-                        read(buffer, payload_len);
+                        if (read(buffer, payload_len) != payload_len) continue;
                         std::array<uint8_t, 4> header_and_len = {
                             kCh10xHeader0,
                             kCh10xHeader1,
@@ -316,6 +299,7 @@ namespace IO
                         }
 
                         if (parse_ch10x_payload(buffer, payload_len, &imu_pkg)) {
+                            link.frame("Serial", name.c_str());
                             callback(imu_pkg);
                             stats.ch10x_frames++;
                         } else {
@@ -342,17 +326,7 @@ namespace IO
                         stats.last_log = now;
                     }
                 } else {
-                    try {
-                        open();
-                        LOG_INFO("%s serial reconnected\n", name.c_str());
-                    } catch (const std::exception &e) {
-                        auto now = std::chrono::steady_clock::now();
-                        if (now - last_reconnect_log > std::chrono::seconds(2)) {
-                            LOG_ERR("%s serial offline, waiting reconnect: %s\n", name.c_str(), e.what());
-                            last_reconnect_log = now;
-                        }
-                        std::this_thread::sleep_for(kReconnectSleep);
-                    }
+                    open();
                     continue;
                 }
             } catch (const serial::SerialException &e) {

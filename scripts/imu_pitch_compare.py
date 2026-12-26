@@ -5,7 +5,7 @@ import struct
 import subprocess
 import time
 
-PORT = "/dev/serial/by-id/usb-DM-Tech_DM-IMU-L1_DMIMU20250212-if00"
+PORT = "/dev/IMU_INFANTRY_TUNNEL"
 
 
 def frames(buf):
@@ -42,7 +42,7 @@ def frames(buf):
 def main():
     import serial
     if subprocess.run(["fuser", "-s", PORT]).returncode == 0:
-        raise SystemExit("IMU 串口被占用，请先退出 bubin 或其他读串口程序。")
+        raise SystemExit("IMU 串口被占用，请先退出 infantry_tunnel 或其他读串口程序。")
     buf = bytearray()
     latest = {}
     device = None

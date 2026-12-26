@@ -1,0 +1,17 @@
+[Unit]
+Description=GKD Tunnel Infantry controller
+BindsTo=gkd-can@CAN_CHASSIS.service gkd-can@CAN_GIMBAL.service dev-IMU_HERO.device dev-IMU_INFANTRY_TUNNEL.device
+After=gkd-can@CAN_CHASSIS.service gkd-can@CAN_GIMBAL.service dev-IMU_HERO.device dev-IMU_INFANTRY_TUNNEL.device
+JobTimeoutSec=60s
+
+[Service]
+Type=exec
+User=gkd
+SupplementaryGroups=dialout
+ExecStart=/usr/local/bin/gkd-infantry_tunnel-run
+KillMode=mixed
+TimeoutStopSec=7s
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

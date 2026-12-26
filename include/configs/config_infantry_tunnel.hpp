@@ -8,26 +8,32 @@
 #include <tuple>
 #include <vector>
 
-#include "bubin_safety.hpp"
+#include "infantry_tunnel_safety.hpp"
+#include "io/serial_interface.hpp"
 #include "chassis/chassis_config.hpp"
 #include "device/dm_motor.hpp"
-#include "gimbal/bubin_pitch.hpp"
+#include "gimbal/infantry_tunnel_pitch.hpp"
 #include "gimbal/gimbal_config.hpp"
 #include "gimbal/gimbal_temp.hpp"
 #include "pid_controller.hpp"
 #include "shoot_config.hpp"
 #include "types.hpp"
 
-// 新步兵 bubin 配置：整车接线/标定参数，沿用 infantry_9025 原框架。
+// 过洞步兵 infantry_tunnel 配置：整车接线/标定参数，沿用 infantry_9025 原框架。
 namespace Config
 {
-    namespace Bubin
+    namespace InfantryTunnel
     {
+        inline constexpr bool chassis_output_enabled = true;
+        inline constexpr bool feeder_output_enabled = true;
+
         // ---- 串口/CAN ----
+        inline constexpr const char *chassis_can = "CAN_CHASSIS";
+        inline constexpr const char *gimbal_can = "CAN_GIMBAL";
         inline constexpr const char *dm_imu_port =
             "/dev/serial/by-id/usb-DM-Tech_DM-IMU-L1_DMIMU20250212-if00";
 
-        // 自瞄回传己方颜色，true 红方，false 蓝方（Bubin 暂未接裁判系统）。
+        // 自瞄回传己方颜色，true 红方，false 蓝方（InfantryTunnel 暂未接裁判系统）。
         inline constexpr bool auto_aim_red = true;
 
         // ---- 遥控 ----
@@ -36,7 +42,7 @@ namespace Config
         inline constexpr uint64_t neutral_hold_ms = 400;
         inline constexpr float gyro_calib_max_rad_s = 0.15f; // 零偏标定时跳过明显运动的采样
 
-        inline float bubin_axis(float value) {
+        inline float infantry_tunnel_axis(float value) {
             const float mag = std::clamp(
                 (std::abs(value) - rc_deadband) / (660.0f - rc_deadband),
                 0.0f, 1.0f);
@@ -46,29 +52,11 @@ namespace Config
         // ---- 底盘 ----
         inline constexpr float chassis_rpm_to_mps =
             6.28318530718f * 0.075f / (60.0f * 19.0f);
-        // SET parses doubles. Keep the decimal endpoint before converting to the wheel loop's float.
-        inline constexpr double wheel_limit_mps = 1.20;
         inline constexpr float bench_wheel_mps = 0.70f;
         inline constexpr float bench_accel_mps2 = 2.5f;
-        inline constexpr float max_wheel_mps = static_cast<float>(wheel_limit_mps);
-        inline constexpr float turn_mps = 0.70f;
-        inline constexpr float accel_mps2 = 4.0f;
-        inline constexpr float chassis_kp = 15000.0f;
-        inline constexpr float chassis_ki = 10.0f;
-        inline constexpr float chassis_current_limit = 14000.0f;
-        inline constexpr float chassis_integral_limit = 2000.0f;
-        inline constexpr float chassis_lateral_sign = -1.0f;
         inline constexpr float yaw_rate_per_mps = 7.2f;
         inline constexpr float yaw_ch0_sign = -1.0f;
         inline constexpr float yaw_rc_speed_deg_s = 180.0f;
-        // B 模式用多圈相对角 PD 跟随，Kd 按 2 ms 标称周期换算。
-        inline constexpr float follow_kp = 1.2f;
-        inline constexpr float follow_ki = 0.f;
-        inline constexpr float follow_kd = 25.f;
-        inline constexpr float follow_rate_ff = 0.f;
-        inline constexpr float follow_max_out = 6.0f;
-        inline constexpr float follow_max_iout = 0.f;
-        inline constexpr float follow_deadband_deg = 0.5f;
         inline constexpr uint32_t chassis_feedback_timeout_ms = 40;
 
         // ---- 颈部/头部/yaw（角度均为度）----
@@ -112,12 +100,12 @@ namespace Config
         inline constexpr float contact_confirm_s = 0.20f;
         inline constexpr float preload_torque_nm = 0.65f;
         inline constexpr float release_time_s = 0.30f;
-        inline constexpr float neck_max_torque_nm = Gimbal::BubinPitch::neck_torque_ceiling_nm;
+        inline constexpr float neck_max_torque_nm = Gimbal::InfantryTunnelPitch::neck_torque_ceiling_nm;
         inline constexpr float neck_pos_kp = 50.0f;   // N·m/rad
         inline constexpr float neck_default_gravity_nm = 2.45f;  // 没有有效基准时的保守重力力矩
 
         inline constexpr float yaw_zero_deg = -17.781f;
-        // can0 ID7 DM4310. B 模式世界角跟踪；松杆后立即停止推进世界目标。
+        // CAN_CHASSIS ID7 DM4310. B 模式世界角跟踪；松杆后立即停止推进世界目标。
         inline constexpr float yaw_speed_deg_s = 200.0f;
         inline constexpr float yaw_accel_deg_s2 = 5000.0f;
         inline constexpr float yaw_bench_accel_deg_s2 = 350.f; // 旧整定和单轮台架使用原斜坡
@@ -165,16 +153,10 @@ namespace Config
         inline constexpr uint16_t scope_port = 9001;
 
         // ---- 射击 ----
-        inline constexpr float friction_targets[2] = {25.0f, -25.0f}; // 输出轴 rad/s（兼容保留）
         inline constexpr float friction_speed_rad_s = 25.0f;
         // 两侧摩擦轮都达到目标速度的该比例后，才启动拨弹；达标后本次开火期间锁存
         inline constexpr float friction_ready_ratio = 0.95f;
         inline constexpr float trigger_speed_rad_s = 10.0f;
-        inline constexpr float friction_gear = 3591.0f / 187.0f;
-        inline constexpr float friction_kp = 80.0f;
-        inline constexpr float friction_ki = 0.6f;
-        inline constexpr float friction_max_out = 1500.0f;
-        inline constexpr float friction_max_i = 300.0f;
         inline constexpr int friction_temp_limit = 80;
         inline constexpr float trigger_speed = 10.0f;
         inline constexpr float trigger_sign = -1.0f;
@@ -191,67 +173,43 @@ namespace Config
         inline constexpr float trigger_jam_cooldown_s = 0.10f;      // 反转后恢复前进、暂不判卡的窗口
         inline constexpr float trigger_jam_clear_s = 0.30f;         // 正常转动多久清零重试计数
         inline constexpr int trigger_jam_max_retries = 3;           // 连续脱困次数上限
-    }  // namespace Bubin
+    }  // namespace InfantryTunnel
 
     using GimbalType = Gimbal::GimbalT;
 
-    const std::vector<std::string> CanInitList = { "can0", "can1" };
+    const std::vector<std::string> CanInitList = { InfantryTunnel::chassis_can, InfantryTunnel::gimbal_can };
 
     const std::vector<std::string> SocketInitList = { "AUTO_AIM_CONTROL" };
 
-    const std::vector<std::tuple<std::string, int, int>> SerialInitList = {
-        { "/dev/IMU_HERO", 115200, 2000 },
-        { Bubin::dm_imu_port, 115200, 2000 },
+    const std::vector<std::tuple<std::string, int, int, SERIAL::Protocol>> SerialInitList = {
+        { "/dev/IMU_HERO", 115200, 2000, SERIAL::Protocol::Legacy },
+        { InfantryTunnel::dm_imu_port, 115200, 2000, SERIAL::Protocol::DmImu },
     };
 
     const std::string rc_controller_serial = "/dev/IMU_HERO";
 
-    // 新步兵暂未接超级电容
+    // 过洞步兵暂未接超级电容
     const std::string super_cap_can_interface = "";
 
     const Chassis::ChassisConfig chassis_config = {
         .wheels_config = {
-            Hardware::DJIMotorConfig{3508, "can0", 4, 0.075},  // 左前
-            Hardware::DJIMotorConfig{3508, "can0", 1, 0.075},  // 右前
-            Hardware::DJIMotorConfig{3508, "can0", 2, 0.075},  // 右后
-            Hardware::DJIMotorConfig{3508, "can0", 3, 0.075},  // 左后
+            Hardware::DJIMotorConfig{3508, InfantryTunnel::chassis_can, 4, 0.075},  // 左前
+            Hardware::DJIMotorConfig{3508, InfantryTunnel::chassis_can, 1, 0.075},  // 右前
+            Hardware::DJIMotorConfig{3508, InfantryTunnel::chassis_can, 2, 0.075},  // 右后
+            Hardware::DJIMotorConfig{3508, InfantryTunnel::chassis_can, 3, 0.075},  // 左后
         },
-        .chassis_follow_gimbal_pid_config = {
-            .kp =           Bubin::follow_kp,
-            .ki =           0.0f,
-            .kd =           0.0f,
-            .max_out =      8.0f,
-            .max_iout =     0.2f,
-        },
-        .wheel_speed_pid_config = {
-            .kp =           Bubin::chassis_kp,
-            .ki =           Bubin::chassis_ki,
-            .kd =           0.0f,
-            .max_out =      Bubin::chassis_current_limit,
-            .max_iout =     Bubin::chassis_integral_limit,
-        },
+        .chassis_follow_gimbal_pid_config = Chassis::infantry_follow_pid,
+        .wheel_speed_pid_config = Chassis::infantry_wheel_pid,
         .ControlTime = 2,
         .follow_dir = -1,
-        .lateral_sign = Bubin::chassis_lateral_sign,
-        .max_wheel_mps = Bubin::max_wheel_mps,
-        .accel_mps2 = Bubin::accel_mps2,
-        .turn_rate_deg_s = Bubin::yaw_rc_speed_deg_s,
-        .yaw_rate_per_mps = Bubin::yaw_rate_per_mps,
-        .follow_kp = Bubin::follow_kp,
-        .follow_ki = Bubin::follow_ki,
-        .follow_kd = Bubin::follow_kd,
-        .follow_max_out = Bubin::follow_max_out,
-        .follow_max_iout = Bubin::follow_max_iout,
-        .follow_deadband_deg = Bubin::follow_deadband_deg,
-        .bubin_mode = true,
     };
 
     const Gimbal::GimbalConfig gimbal_config = {
-        .imu_serial_port = Bubin::dm_imu_port,
-        .imu_serial_port_pitch = Bubin::dm_imu_port,
-        // 旧字段仅为满足结构体/旧代码编译，CONFIG_BUBIN 下不会使用
-        .yaw_motor_config = Hardware::DJIMotorConfig(3508, "can0", 1, 0.075),
-        .pitch_motor_config = Hardware::DJIMotorConfig(3508, "can0", 2, 0.075),
+        .imu_serial_port = InfantryTunnel::dm_imu_port,
+        .imu_serial_port_pitch = InfantryTunnel::dm_imu_port,
+        // 旧字段仅为满足结构体/旧代码编译，CONFIG_INFANTRY_TUNNEL 下不会使用
+        .yaw_motor_config = Hardware::DJIMotorConfig(3508, InfantryTunnel::chassis_can, 1, 0.075),
+        .pitch_motor_config = Hardware::DJIMotorConfig(3508, InfantryTunnel::chassis_can, 2, 0.075),
         .yaw_rate_pid_config = { 16668.f, 234.f, 200.f, 30000.0f, 15000.0f },
         .pitch_rate_pid_config = { 9073.0f, 283.0f, 0.0f, 30000.0f, 15000.0f },
         .yaw_relative_pid_config = { 10.0f, 0.0f, 0.3f, 10.0f, 0.0f },
@@ -263,32 +221,29 @@ namespace Config
         .YawOffSet = 0,
         .yaw_command_header = 0xA0,
         .shoot_config = {
-            .left_friction_motor_config = Hardware::DJIMotorConfig{3508, "can1", 1, 0.075},
-            .right_friction_motor_config = Hardware::DJIMotorConfig{3508, "can1", 3, 0.075},
-            // bubin 用 DM4310 拨弹，这个旧触发器字段只为编译占位
-            .trigger_motor_config = Hardware::DJIMotorConfig{2006, "can1", 1, 0.075},
-            .friction_speed_pid_config = {
-                Bubin::friction_kp, Bubin::friction_ki, 0.0f,
-                Bubin::friction_max_out, Bubin::friction_max_i,
-            },
+            .left_friction_motor_config = Hardware::DJIMotorConfig{3508, InfantryTunnel::gimbal_can, 1, 0.075},
+            .right_friction_motor_config = Hardware::DJIMotorConfig{3508, InfantryTunnel::gimbal_can, 3, 0.075},
+            // infantry_tunnel 用 DM4310 拨弹，这个旧触发器字段只为编译占位
+            .trigger_motor_config = Hardware::DJIMotorConfig{2006, InfantryTunnel::gimbal_can, 1, 0.075},
+            .friction_speed_pid_config = Pid::PidConfig{8000.f, 0.05f, 18.f, 16000.f, 2000.f},
             .trigger_speed_pid_config = { 5000.0f, 2.0f, 0.0f, 10000.0f, 9000.0f },
             .gimbal_id = 1,
             .dm_trigger_motor_config = Hardware::DMMotorConfig::velocity(
-                Hardware::DMMotorType::DM4310, "can1", 6, 0x16, Bubin::dm_can1_send_period_ms),
+                Hardware::DMMotorType::DM4310, InfantryTunnel::gimbal_can, 6, 0x16, InfantryTunnel::dm_can1_send_period_ms),
         },
         .header = 0x6A,
         .auto_aim_ip = "127.0.0.1",
         .auto_aim_port = 11453,
-        .bubin_neck_motor_config = Hardware::DMMotorConfig(
-            Hardware::DMMotorType::DM4340, "can1", 2, 0x12, 0.0f, 1.5f, Bubin::dm_can1_send_period_ms),
-        .bubin_head_motor_config = Hardware::DMMotorConfig(
-            Hardware::DMMotorType::DM4310, "can1", 5, 0x15, 0.0f, Bubin::head_motor_kd,
-            Bubin::dm_can1_send_period_ms),
-        .bubin_yaw_motor_config = Hardware::DMMotorConfig(
-            Hardware::DMMotorType::DM4310, "can0", 7, 0x17, 0.0f, Bubin::yaw_motor_kd),
+        .infantry_tunnel_neck_motor_config = Hardware::DMMotorConfig(
+            Hardware::DMMotorType::DM4340, InfantryTunnel::gimbal_can, 2, 0x12, 0.0f, 1.5f, InfantryTunnel::dm_can1_send_period_ms),
+        .infantry_tunnel_head_motor_config = Hardware::DMMotorConfig(
+            Hardware::DMMotorType::DM4310, InfantryTunnel::gimbal_can, 5, 0x15, 0.0f, InfantryTunnel::head_motor_kd,
+            InfantryTunnel::dm_can1_send_period_ms),
+        .infantry_tunnel_yaw_motor_config = Hardware::DMMotorConfig(
+            Hardware::DMMotorType::DM4310, InfantryTunnel::chassis_can, 7, 0x17, 0.0f, InfantryTunnel::yaw_motor_kd),
     };
 
-    // ---- 旧框架共享文件需要的兼容常量（CONFIG_BUBIN 下旧逻辑不参与控制）----
+    // ---- 旧框架共享文件需要的兼容常量（CONFIG_INFANTRY_TUNNEL 下旧逻辑不参与控制）----
     const typename Pid::PidConfig GIMBAL_9025_YAW_ABSOLUTE_PID_CONFIG{
         8.0f, 0.0f, 10.0f, 15.0f, 5.0f,
     };

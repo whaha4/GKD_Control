@@ -2,8 +2,8 @@
 #include <cassert>
 #include <chrono>
 #include <iostream>
-using Gimbal::BubinYaw::Sweep;
-using Gimbal::BubinYaw::Fine;
+using Gimbal::InfantryTunnelYaw::Sweep;
+using Gimbal::InfantryTunnelYaw::Fine;
 using namespace std::chrono_literals;
 
 struct Tune {
@@ -52,8 +52,8 @@ int main() {
         }
         assert((trip==nullptr)==(mode==0));
         assert(r.s.search.checked==(mode==0));
-        if (mode==1) assert(std::string(trip).find("方向异常")!=std::string::npos);
-        if (mode>=2) assert(std::string(trip).find("反向跟随时间不足")!=std::string::npos);
+        if (mode==1) assert(std::string(trip).find("direction mismatch")!=std::string::npos);
+        if (mode>=2) assert(std::string(trip).find("reverse follow time")!=std::string::npos);
     }
     for (auto cmd : {"YSTOP REPORT","YSTOP RX","YSTOP UI","YSTOP ESC","YSTOP OTHER","YKEEP 0"}) {
         Rig r;
@@ -62,9 +62,9 @@ int main() {
         assert(first && !r.s.allow_follow(r.now));
         r.s.stop("TCP closed");
         assert(first==r.s.tick(r.now,r.x));
-        if (std::string(cmd)=="YSTOP REPORT") assert(std::string(first).find("排名")!=std::string::npos);
+        if (std::string(cmd)=="YSTOP REPORT") assert(std::string(first).find("ranking")!=std::string::npos);
         if (std::string(cmd)=="YSTOP OTHER") assert(std::string(first).find("OTHER")==std::string::npos);
-        if (std::string(cmd)=="YKEEP 0") assert(std::string(first).find("时间戳")!=std::string::npos);
+        if (std::string(cmd)=="YKEEP 0") assert(std::string(first).find("timestamp")!=std::string::npos);
     }
     for (int run=0;run<3;run++) {
         Rig r;

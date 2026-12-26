@@ -30,9 +30,9 @@ namespace Gimbal
         std::string auto_aim_ip;
         int auto_aim_port;
 
-        // CONFIG_BUBIN：头部/颈部/yaw 达妙电机
-        std::optional<Hardware::DMMotorConfig> bubin_neck_motor_config;
-        std::optional<Hardware::DMMotorConfig> bubin_head_motor_config;
-        std::optional<Hardware::DMMotorConfig> bubin_yaw_motor_config;
+        // CONFIG_INFANTRY_TUNNEL：头部/颈部/yaw 达妙电机
+        std::optional<Hardware::DMMotorConfig> infantry_tunnel_neck_motor_config;
+        std::optional<Hardware::DMMotorConfig> infantry_tunnel_head_motor_config;
+        std::optional<Hardware::DMMotorConfig> infantry_tunnel_yaw_motor_config;
     };
 }  // namespace Gimbal

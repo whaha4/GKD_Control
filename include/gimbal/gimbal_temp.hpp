@@ -11,10 +11,10 @@
 #include "dji_motor.hpp"
 #include "dm_motor.hpp"
 #include "gimbal/gimbal_config.hpp"
-#ifdef CONFIG_BUBIN
-#include "gimbal/bubin_pitch.hpp"
-#include "gimbal/bubin_csv.hpp"
-#include "gimbal/bubin_yaw.hpp"
+#ifdef CONFIG_INFANTRY_TUNNEL
+#include "gimbal/infantry_tunnel_pitch.hpp"
+#include "gimbal/infantry_tunnel_csv.hpp"
+#include "gimbal/infantry_tunnel_yaw.hpp"
 #endif
 #include "robot.hpp"
 #include "shoot.hpp"
@@ -44,30 +44,35 @@ namespace Gimbal
         fp32* pitch_set = nullptr;
         fp32* yaw_rela = nullptr;
         fp32 yaw_gyro = 0.f;
+#ifndef CONFIG_INFANTRY_TUNNEL
         std::chrono::steady_clock::time_point receive_auto_aim{};
+#endif
 
-#ifdef CONFIG_BUBIN
-        // ---- 新步兵 bubin：颈部 4340 / 头部 4310 / yaw 4310 + DM-IMU-L1 ----
+#ifdef CONFIG_INFANTRY_TUNNEL
+        // ---- 过洞步兵 infantry_tunnel：颈部 4340 / 头部 4310 / yaw 4310 + DM-IMU-L1 ----
         Hardware::DMMotor neck_motor;
         Hardware::DMMotor head_motor;
         Hardware::DMMotor yaw_motor;
         Device::IMU imu;
         Device::IMU::Sample sample{};
 
-        enum class BubinState { Locked, Drive, Hold };
+        enum class InfantryTunnelState { Locked, Drive, Hold };
         enum class NeckState { Free, Approach, Hold, Release };
-        enum class HomingStep { Idle, Raise, YawZero };
+        enum class HomingStep { Idle, Raise, YawZero, Lower };
 
-        BubinState bubin_state = BubinState::Locked;
+        InfantryTunnelState infantry_tunnel_state = InfantryTunnelState::Locked;
         NeckState neck_state = NeckState::Free;
         HomingStep homing_step = HomingStep::Idle;
+        double park_deadline_s = -1.;
+        double homing_pause_since = -1.;
+        InfantryTunnelPitch::Dwell bottom_dwell;
         bool armed = false;
         bool homing = false;
         bool gyro_bias_ready = false;
         int gyro_bias_n = 0;
         float gyro_bias_sum[3] = {0.f, 0.f, 0.f};
         float gyro_bias[3] = {0.f, 0.f, 0.f};
-        BubinYaw::WorldRate yaw_rate_sensor;
+        InfantryTunnelYaw::WorldRate yaw_rate_sensor;
         std::optional<float> previous_pitch_rad;  // 仅检查相邻读数跳变
         float pitch_rate_deg_s = 0.f;
         float fire_quiet_s = 0.f; // 发射期间和结束后 2s 保留降速与角速度滤波
@@ -88,19 +93,24 @@ namespace Gimbal
         bool yaw_world_valid = false;
         float yaw_world_target_deg = 0.f;
         bool yaw_world_control = false;
-        BubinSafety::NeutralHold neutral_hold;
+        InfantryTunnelSafety::NeutralHold neutral_hold;
         double enable_deadline_s = -1.0;
         double now_s = 0.0;
         double last_show_s = -1e9;
+        int last_sweep_state = -1;
+        unsigned arm_error = 0;
+        enum class HeadPosition { Unknown, Up, Down };
+        HeadPosition last_position = HeadPosition::Unknown;
+        void infantry_tunnel_report_position(HeadPosition position);
         double last_csv_s = -1e9;
-        BubinCsv csv_log;
+        InfantryTunnelCsv csv_log;
 
         char mode = 'A';
         bool neck_frozen = false;
         bool level_paused = false;
         float neck_cmd_deg = 0.f;
         float neck_target_deg = 0.f;
-        BubinPitch::Dwell level_dwell;
+        InfantryTunnelPitch::Dwell level_dwell;
         float neck_plan_accel = 0.f;  // 仅记录指令速度变化率
         float neck_tff_log = 0.f, head_tff_log = 0.f;
         float neck_plan_deg_s = 0.f, head_plan_deg_s = 0.f;
@@ -130,40 +140,40 @@ namespace Gimbal
         bool pitch_slow = false;
         bool auto_aim_active = false;
         float auto_aim_yaw_deg = 0.f;
-        float auto_aim_pitch_deg = 0.f;
-        BubinPitch::Target pitch_target;
+        float pitch_request_deg = 0.f;
+        InfantryTunnelPitch::Target pitch_target;
         float pitch_target_delta_pending = 0.f; // 来自 yaw 联动命令的头部 pitch 相对变化（°）
 
         float yaw_target_deg = 0.f;
         float yaw_cmd_deg = 0.f;
-        BubinYaw::Controller yaw_loop;
-        BubinYaw::Rearm rearm;
+        InfantryTunnelYaw::Controller yaw_loop;
+        InfantryTunnelYaw::Rearm rearm;
         double yaw_settled_s = -1;
 
-        void bubin_tick(float dt, float yaw_dt);
-        void bubin_yaw_tick(float dt, const Robot::Robot_set::Bubin_rc_snapshot &rc,
-                            const Robot::Robot_set::Bubin_tune *bench_tune = nullptr);
-        bool bubin_try_arm();
-        Robot::Robot_set::Bubin_rc_snapshot bubin_read_rc() const;
-        void bubin_apply_controls(float ch0, float ch1, int s1, int s2, float dt,
-                                  const Robot::Robot_set::Bubin_tune &tune);
-        void bubin_update_auto_aim(bool is_mode_b_ready);
-        void bubin_homing_step(float dt);
-        void bubin_pitch_tick(float dt, const Robot::Robot_set::Bubin_tune &tune);
-        void bubin_lock(const char *reason, float trip_yaw_deg_s = NAN, float trip_limit = 0);
-        void bubin_log(const char *fmt, ...);
-        void bubin_show();
-        void bubin_write_csv();
-        void bubin_publish_shared();
-        void bubin_publish_telemetry();
-        void bubin_reset_bias_accum();
-        void bubin_collect_bias();
-        void bubin_finish_bias();
-        void bubin_update_world_yaw(float dt);
-        void bubin_update_pitch_rate(float dt);
-        float bubin_yaw_rel_deg(float position_rad) const;
-        float bubin_neck_deg() const;
-        bool bubin_imu_pitch_deg(float &pitch_deg) const;
+        void infantry_tunnel_tick(float dt, float yaw_dt);
+        void infantry_tunnel_yaw_tick(float dt, const Robot::Robot_set::InfantryTunnel_rc_snapshot &rc,
+                            const Robot::Robot_set::InfantryTunnel_tune *bench_tune = nullptr);
+        bool infantry_tunnel_try_arm();
+        Robot::Robot_set::InfantryTunnel_rc_snapshot infantry_tunnel_read_rc() const;
+        void infantry_tunnel_apply_controls(float ch0, float ch1, int s1, int s2, float dt,
+                                  const Robot::Robot_set::InfantryTunnel_tune &tune);
+        void infantry_tunnel_update_auto_aim(bool is_mode_b_ready);
+        void infantry_tunnel_homing_step(float dt);
+        void infantry_tunnel_park();
+        void infantry_tunnel_pitch_tick(float dt, const Robot::Robot_set::InfantryTunnel_tune &tune);
+        void infantry_tunnel_lock(const char *reason, float trip_yaw_deg_s = NAN, float trip_limit = 0);
+        void infantry_tunnel_show();
+        void infantry_tunnel_write_csv();
+        void infantry_tunnel_publish_shared();
+        void infantry_tunnel_publish_telemetry();
+        void infantry_tunnel_reset_bias_accum();
+        void infantry_tunnel_collect_bias();
+        void infantry_tunnel_finish_bias();
+        void infantry_tunnel_update_world_yaw(float dt);
+        void infantry_tunnel_update_pitch_rate(float dt);
+        float infantry_tunnel_yaw_rel_deg(float position_rad) const;
+        float infantry_tunnel_neck_deg() const;
+        bool infantry_tunnel_imu_pitch_deg(float &pitch_deg) const;
 #else
         uint32_t init_stop_times = 0;
 

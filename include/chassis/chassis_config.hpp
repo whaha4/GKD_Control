@@ -9,6 +9,10 @@
 
 namespace Chassis
 {
+    inline constexpr fp32 max_wheel_speed = 2.5f;
+    inline constexpr Pid::PidConfig infantry_follow_pid{2.f, 0.f, 10.f, 6.f, .2f};
+    inline constexpr Pid::PidConfig infantry_wheel_pid{15000.f, 10.f, 0.f, 14000.f, 2000.f};
+
     struct ChassisConfig
     {
         std::array<Hardware::DJIMotorConfig, 4> wheels_config;
@@ -16,20 +20,5 @@ namespace Chassis
         Pid::PidConfig wheel_speed_pid_config{};
         const int ControlTime{}; //控制周期
         int8_t follow_dir;
-
-        // ---- 新步兵 bubin 扩展（旧配置保持默认值，不影响旧车）----
-        fp32 lateral_sign = 1.0f;
-        fp32 max_wheel_mps = 2.5f;
-        fp32 accel_mps2 = 0.0f;          // <=0 时不启用加速度限制
-        fp32 turn_rate_deg_s = 120.0f;
-        fp32 yaw_rate_per_mps = 7.2f;
-        // 跟随参数
-        fp32 follow_kp = 2.0f;
-        fp32 follow_ki = 0.0f;
-        fp32 follow_kd = 10.0f;
-        fp32 follow_max_out = 6.0f;
-        fp32 follow_max_iout = 0.2f;
-        fp32 follow_deadband_deg = 0.5f;
-        bool bubin_mode = false;
     };
 }  // namespace Chassis

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""双 Pitch 静态标定。默认仅监听 can1，--query 仅请求反馈，--imu 加读 DM-IMU-L1。"""
+"""双 Pitch 静态标定。默认仅监听 CAN_GIMBAL，--query 仅请求反馈，--imu 加读 DM-IMU-L1。"""
 import argparse
 import csv
 import math
@@ -174,8 +174,8 @@ def report(marks):
 def run(args, stack):
     if not hasattr(socket, "AF_CAN"):
         raise SystemExit("请在 NUC 的 Linux SocketCAN 环境执行。")
-    if subprocess.run(["pgrep", "-x", "bubin"], stdout=subprocess.DEVNULL).returncode != 1:
-        raise SystemExit("bubin 正在运行或未能确认进程状态，禁止手动标定。")
+    if subprocess.run(["pgrep", "-x", "infantry_tunnel|bubin"], stdout=subprocess.DEVNULL).returncode != 1:
+        raise SystemExit("infantry_tunnel 正在运行或未能确认进程状态，禁止手动标定。")
     flags = Path("/sys/class/net", args.iface, "flags")
     if not flags.exists() or not int(flags.read_text(), 0) & 1:
         raise SystemExit(f"{args.iface} 不存在或未 UP，请核对云台 CAN 接口与 1 Mbps 波特率。")
@@ -288,9 +288,9 @@ def run(args, stack):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, epilog=KEYS)
-    parser.add_argument("--iface", default="can1")
+    parser.add_argument("--iface", default="CAN_GIMBAL")
     parser.add_argument("--query", action="store_true", help="无主动反馈时，20 Hz 发送 DM 状态查询 0xCC")
-    parser.add_argument("--imu", nargs="?", const=IMU_PORT, metavar="PORT", help="附加 IMU 对照，默认 DM-IMU-L1 by-id")
+    parser.add_argument("--imu", nargs="?", const=IMU_PORT, metavar="PORT", help="附加 IMU 对照，默认 /dev/serial/by-id/usb-DM-Tech_DM-IMU-L1_DMIMU20250212-if00")
     try:
         with ExitStack() as stack:
             run(parser.parse_args(), stack)

@@ -9,7 +9,7 @@
 
 using G = Gimbal::GimbalT;
 using Neck = G::NeckState;
-using namespace Gimbal::BubinPitch;
+using namespace Gimbal::InfantryTunnelPitch;
 constexpr float dt = 0.005f;
 constexpr float rad = 0.01745329252f;
 
@@ -25,10 +25,10 @@ void feedback(Hardware::DMMotor& motor, float angle, float torque = 0) {
 
 struct Rig {
     G g{Config::gimbal_config};
-    float neck, head, torque = 2.5f, neck_speed = 0.f, head_speed = 0.f;
+    float neck, head, torque = 2.5f, neck_speed = 0.f, head_speed = 0.f, yaw = 0.f;
 
     // Nominal mounting offset for the simulated joint only.
-    explicit Rig(float start) : neck(start), head(Config::Bubin::head_zero_deg + (start + 67.3f)) {
+    explicit Rig(float start) : neck(start), head(Config::InfantryTunnel::head_zero_deg + (start + 67.3f)) {
         g.robot_set = std::make_shared<Robot::Robot_set>();
         g.yaw_rela = &g.robot_set->gimbalT_1_yaw_reletive;
         g.armed = true;
@@ -42,12 +42,12 @@ struct Rig {
         g.neck_motor.data_.velocity = neck_speed * rad;
         feedback(g.head_motor, head);
         g.head_motor.data_.velocity = head_speed * rad;
-        feedback(g.yaw_motor, Config::Bubin::yaw_zero_deg);
+        feedback(g.yaw_motor, Config::InfantryTunnel::yaw_zero_deg + yaw);
         g.sample.pitch = (pitch + gap) * rad;
         g.pitch_rate_deg_s = rate;
         g.now_s += interval;
-        g.bubin_apply_controls(0, stick, s1, sw, interval, g.robot_set->bubin_tune);
-        g.bubin_pitch_tick(interval, g.robot_set->bubin_tune);
+        g.infantry_tunnel_apply_controls(0, stick, s1, sw, interval, g.robot_set->infantry_tunnel_tune);
+        g.infantry_tunnel_pitch_tick(interval, g.robot_set->infantry_tunnel_tune);
         assert(!g.neck_motor.registered() && !g.head_motor.registered());
     }
 
@@ -60,12 +60,54 @@ struct Rig {
 };
 }
 
+static void test_parking() {
+    using namespace Config::InfantryTunnel;
+    Rig rig(-67.3f);
+    rig.contact();
+    assert(rig.g.last_position == G::HeadPosition::Up);
+    rig.yaw = 25.f;
+    rig.step(S2_MIDDLE, 5.f);
+    auto &gimbal = rig.g;
+    gimbal.infantry_tunnel_park();
+    assert(gimbal.homing && std::abs(gimbal.yaw_cmd_deg - rig.yaw) < .01f);
+    for (int tick = 0; tick < 50; ++tick) rig.step(S2_DOWN, 0);
+    assert(gimbal.neck_state == Neck::Hold && gimbal.mode == 'B');
+    rig.yaw = 0;
+    gimbal.yaw_target_deg = gimbal.yaw_cmd_deg = 0;
+    for (int tick = 0; tick < 40; ++tick) rig.step(S2_MIDDLE, 7.f);
+    assert(gimbal.neck_state == Neck::Hold && gimbal.homing);
+    for (int tick = 0; tick < 105; ++tick) rig.step(S2_MIDDLE, 0);
+    assert(gimbal.armed && gimbal.neck_cmd_deg < rig.neck && gimbal.homing);
+    rig.neck = neck_min_deg + bottom_margin_deg;
+    rig.neck_speed = -12.f;
+    for (int tick = 0; tick < 30; ++tick) rig.step(S2_MIDDLE, 0);
+    assert(gimbal.armed);
+    rig.neck_speed = 0;
+    for (int tick = 0; tick < 30 && gimbal.armed; ++tick) rig.step(S2_MIDDLE, 0);
+    assert(!gimbal.armed);
+
+    Rig low(-115.f);
+    low.yaw = 30.f;
+    low.step(S2_DOWN, 0);
+    low.g.infantry_tunnel_park();
+    assert(!low.g.armed);
+
+    Rig stalled(-115.f);
+    stalled.step(S2_DOWN, 0);
+    stalled.g.infantry_tunnel_park();
+    stalled.step(S2_MIDDLE, 0);
+    assert(stalled.g.armed && stalled.g.neck_key_dir < 0);
+    stalled.g.now_s += 10;
+    stalled.step(S2_MIDDLE, 0);
+    assert(!stalled.g.armed);
+}
+
 static void test_head_kd() {
-    using namespace Config::Bubin;
+    using namespace Config::InfantryTunnel;
     Rig r(-67.3f);
     r.contact();
     auto& g = r.g;
-    auto& kd = g.robot_set->bubin_tune.head_motor_kd;
+    auto& kd = g.robot_set->infantry_tunnel_tune.head_motor_kd;
     r.head += 2.f;
     for (float gain : {2.5f, 5.f, 0.f, .0001f, 1.05f}) {
         kd = gain;
@@ -84,13 +126,45 @@ static void test_head_kd() {
     }
     kd = head_motor_kd;
     r.step(S2_MIDDLE,0,660);
-    assert(g.pitch_target.rate == head_jog_speed_deg_s);
-    assert(g.head_plan_deg_s == -head_jog_speed_deg_s);
+    assert(g.pitch_target.deg == imu_pitch_max_deg && !g.pitch_target.rate);
+    assert(g.head_plan_deg_s == -imu_pitch_max_deg * head_pos_kp);
     assert(std::abs(g.head_tau_est_nm - (g.head_tff_log + g.head_command_kd*g.head_mit_vel_rad_s)) < .001f);
 }
 
 int main(int argc, char** argv) {
-    using namespace Config::Bubin;
+    using namespace Config::InfantryTunnel;
+    if (argc == 2 && std::string_view(argv[1]) == "--positions") {
+        Rig rig(-67.3f);
+        rig.contact();
+        for (int tick = 0; tick < 90; ++tick) rig.step(S2_DOWN, 0);
+        assert(rig.g.last_position == G::HeadPosition::Up);
+        rig.neck = neck_min_deg + bottom_margin_deg;
+        rig.neck_speed = -10.f;
+        for (int tick = 0; tick < 30; ++tick) rig.step(S2_DOWN, 0);
+        assert(rig.g.last_position == G::HeadPosition::Up);
+        rig.neck_speed = 0;
+        for (int tick = 0; tick < 60; ++tick) rig.step(S2_DOWN, 0);
+        assert(rig.g.last_position == G::HeadPosition::Down);
+        return 0;
+    }
+    test_parking();
+    for (float direction : {-1.f, 1.f}) {
+        Rig rig(-67.3f);
+        rig.contact();
+        rig.step(S2_MIDDLE, 0.f, direction * 330.f);
+        assert(std::abs(rig.g.pitch_target.deg - direction * 8.59437f) < .001f);
+        for (int tick = 0; tick < 100; ++tick) rig.step(S2_MIDDLE, direction * 8.f, direction * 330.f);
+        assert(std::abs(rig.g.pitch_target.deg - direction * 8.59437f) < .001f);
+        rig.step(S2_MIDDLE, direction * 8.f);
+        assert(rig.g.pitch_target.deg == 0.f && direction * rig.g.head_plan_deg_s > 0.f);
+        rig.step(S2_UP, 0.f, direction * 660.f);
+        const float limit = direction > 0.f ? 15.f : -11.45916f;
+        assert(std::abs(rig.g.pitch_target.deg - limit) < .001f);
+        rig.step(S2_UP, limit, -direction * 330.f);
+        assert(std::abs(rig.g.pitch_target.deg + direction * 8.59437f) < .001f);
+        rig.step(S2_UP, limit, direction * 3.f);
+        assert(rig.g.pitch_target.deg == 0.f);
+    }
     test_head_kd();
     if (argc == 2 && std::string_view(argv[1]) == "--head-kd") return 0;
     {
@@ -98,7 +172,7 @@ int main(int argc, char** argv) {
         static_assert(neck_speed_deg_s == 120.f && neck_accel_deg_s2 == 1400.f);
         static_assert(neck_approach_deg_s == 14.f && neck_slow_zone_deg == neck_max_deg - 5.5f);
         static_assert(contact_confirm_s == .20f && pitch_settle_s == .015f && release_time_s == .30f);
-        const Robot::Robot_set::Bubin_tune defaults{};
+        const Robot::Robot_set::InfantryTunnel_tune defaults{};
         static_assert(neck_max_torque_nm == 10.f);
         assert(defaults.neck_max_torque_nm == neck_max_torque_nm);
         assert(defaults.head_motor_kd == head_motor_kd && defaults.head_pos_kp == head_pos_kp);
@@ -109,14 +183,14 @@ int main(int argc, char** argv) {
             r.step(S2_UP,0);
             r.g.head_motor.data_.velocity = sign * 361.f * rad;
             r.g.head_motor.data_.torque = sign * 10.f;
-            r.g.bubin_pitch_tick(dt, r.g.robot_set->bubin_tune);
+            r.g.infantry_tunnel_pitch_tick(dt, r.g.robot_set->infantry_tunnel_tune);
             assert(r.g.armed && !r.g.rearm.blocked);
         }
     }
     {
         Rig r(-100.f);
         feedback(r.g.neck_motor,r.neck);
-        r.g.bubin_pitch_tick(dt, r.g.robot_set->bubin_tune);
+        r.g.infantry_tunnel_pitch_tick(dt, r.g.robot_set->infantry_tunnel_tune);
         assert(!r.g.armed && r.g.rearm.blocked);
         assert(r.g.robot_set->last_lock_reason.find("4310") != std::string::npos);
     }
@@ -127,32 +201,32 @@ int main(int argc, char** argv) {
         feedback(g.head_motor, r.head);
         g.fire_quiet_s = .5f;
         g.sample.gyro[1] = 9.f * rad;
-        g.bubin_update_pitch_rate(dt);
+        g.infantry_tunnel_update_pitch_rate(dt);
         assert(std::abs(g.pitch_rate_deg_s - 9.f) < 1e-5f);
         g.sample.gyro[1] = 0.f;
         for (int i = 1; i <= 9; ++i) {
-            g.bubin_update_pitch_rate(dt);
+            g.infantry_tunnel_update_pitch_rate(dt);
             assert(std::abs(g.pitch_rate_deg_s - (9 - i)) < 1e-5f);
         }
         g.sample.gyro[1] = -9.f * rad;
-        g.bubin_update_pitch_rate(dt);
+        g.infantry_tunnel_update_pitch_rate(dt);
         assert(std::abs(g.pitch_rate_deg_s + 1.f) < 1e-5f);
-        g.bubin_lock("filter reset");
+        g.infantry_tunnel_lock("filter reset");
         g.fire_quiet_s = .5f;
-        g.bubin_update_pitch_rate(dt);
+        g.infantry_tunnel_update_pitch_rate(dt);
         assert(std::abs(g.pitch_rate_deg_s + 9.f) < 1e-5f);
     }
     // No feedback, invalid IMU and stale RC must independently revoke drive authorization.
     {
         Rig r(-100.f);
-        r.g.bubin_pitch_tick(dt, r.g.robot_set->bubin_tune);
+        r.g.infantry_tunnel_pitch_tick(dt, r.g.robot_set->infantry_tunnel_tune);
         assert(!r.g.armed && r.g.rearm.blocked);
         assert(r.g.robot_set->last_lock_reason.find("4340") != std::string::npos);
     }
     for (int fault : {0,1,2}) {
         Rig r(-100.f);
         auto& g = r.g;
-        g.bubin_state = G::BubinState::Drive;
+        g.infantry_tunnel_state = G::InfantryTunnelState::Drive;
         Types::ReceivePacket_DmImu pkt{};
         if (fault != 0) {
             pkt.frame_type = 0x02;
@@ -161,22 +235,22 @@ int main(int argc, char** argv) {
             if (fault == 1) pkt.euler_deg[1] = std::numeric_limits<float>::quiet_NaN();
             g.imu.unpack_dm(pkt);
         }
-        g.robot_set->bubin_rc.stamp(1,true,true,rc_deadband,rc_timeout_ms);
-        g.bubin_tick(dt,dt);
+        g.robot_set->infantry_tunnel_rc.stamp(1,true,true,rc_deadband,rc_timeout_ms);
+        g.infantry_tunnel_tick(dt,dt);
         assert(!g.armed && g.rearm.blocked);
-        assert(g.robot_set->last_lock_reason.find(fault == 2 ? "遥控" : "IMU") != std::string::npos);
+        assert(g.robot_set->last_lock_reason.find(fault == 2 ? "RC" : "IMU") != std::string::npos);
     }
     {
         Rig r(-100.f);
         r.step(S2_MIDDLE,0.f);
         r.g.sample.pitch = .8f; // 相邻两帧直接上报的 Pitch 跳变超过 0.7 rad。
-        r.g.bubin_update_pitch_rate(dt);
-        r.g.bubin_pitch_tick(dt, r.g.robot_set->bubin_tune);
+        r.g.infantry_tunnel_update_pitch_rate(dt);
+        r.g.infantry_tunnel_pitch_tick(dt, r.g.robot_set->infantry_tunnel_tune);
         assert(!r.g.armed && r.g.rearm.blocked);
         assert(r.g.robot_set->last_lock_reason.find("IMU") != std::string::npos);
     }
     {
-        Gimbal::BubinCsv logger;
+        Gimbal::InfantryTunnelCsv logger;
         assert(logger.open("build/pitch_checks/async_test.csv"));
         for (int i=0; i<120; ++i) logger.push(std::to_string(i) + "\n");
         assert(!logger.dropped());
@@ -215,6 +289,7 @@ int main(int argc, char** argv) {
         r.contact();
         auto& g = r.g;
         auto& target = g.pitch_target;
+        g.robot_set->cascade_test = true;
         assert(target.manual && target.deg == 0.f);
         // Encoder displacement alone does not change the world-angle error.
         r.head += dir*2.f;
@@ -236,7 +311,7 @@ int main(int argc, char** argv) {
         r.step(S2_MIDDLE,1.f);
         r.step(S2_MIDDLE,2.f);
         assert(std::abs(target.deg-held-dir*3.f)<.001f && !g.pitch_target_delta_pending);
-        g.bubin_publish_telemetry();
+        g.infantry_tunnel_publish_telemetry();
         assert(g.robot_set->pitch_target_deg==target.deg);
         g.pitch_target_delta_pending = dir*30.f;
         r.step(S2_MIDDLE,0);
@@ -350,7 +425,7 @@ int main(int argc, char** argv) {
     {
         Rig r(-105);
         auto& g = r.g;
-        auto& tune = g.robot_set->bubin_tune;
+        auto& tune = g.robot_set->infantry_tunnel_tune;
         tune.neck_speed_deg_s = 25.f;
         tune.neck_accel_deg_s2 = 200.f;
         for (int sw : {S2_DOWN, S2_MIDDLE}) {
@@ -367,7 +442,7 @@ int main(int argc, char** argv) {
         Rig r(-95);
         auto& g = r.g;
         auto& rs = *g.robot_set;
-        rs.bubin_tune.neck_head_ff = .75f;
+        rs.infantry_tunnel_tune.neck_head_ff = .75f;
         r.neck -= .4f;
         r.step(S2_MIDDLE, 0, 0, 0, 0, S1_UP);
         assert(std::abs(g.head_mit_vel_rad_s) < .001f); // position change alone is not a velocity
@@ -377,16 +452,16 @@ int main(int argc, char** argv) {
         assert(std::abs(g.head_mit_vel_rad_s/rad + 60.f) < .01f);
         g.neck_motor.data_.velocity = -.8f;
         g.head_motor.data_.velocity = -.4f;
-        g.bubin_publish_telemetry();
+        g.infantry_tunnel_publish_telemetry();
         assert(std::abs(rs.neck_velocity_deg_s + .8f / rad) < .001f);
         assert(std::abs(rs.head_velocity_deg_s + .4f / rad) < .001f);
         assert(rs.head_plan_deg_s == g.head_plan_deg_s && rs.neck_plan_deg_s == g.neck_plan_deg_s);
         assert(rs.head_tff_nm == g.head_tff_log && rs.neck_tff_nm == g.neck_tff_log);
-        g.bubin_pitch_tick(dt, g.robot_set->bubin_tune);
-        float p = rs.bubin_tune.neck_pos_kp * (g.neck_cmd_deg - r.neck) * rad;
+        g.infantry_tunnel_pitch_tick(dt, g.robot_set->infantry_tunnel_tune);
+        float p = rs.infantry_tunnel_tune.neck_pos_kp * (g.neck_cmd_deg - r.neck) * rad;
         assert(std::abs(g.neck_tff_log - (g.neck_model_nm + p + g.neck_integral)) < .001f);
-        g.bubin_lock("test");
-        g.bubin_publish_telemetry();
+        g.infantry_tunnel_lock("test");
+        g.infantry_tunnel_publish_telemetry();
         assert(!rs.neck_plan_deg_s && !rs.head_plan_deg_s && !rs.neck_tff_nm && !rs.head_tff_nm);
     }
     {
@@ -417,8 +492,8 @@ int main(int argc, char** argv) {
         assert(!g.neck_mit_vel_rad_s && g.neck_plan_deg_s < 0.f && g.head_mit_vel_rad_s < 0.f);
         g.neck_motor.data_.velocity = -80*rad;
         g.now_s += dt;
-        g.bubin_apply_controls(0, 0, S1_MIDDLE, S2_MIDDLE, dt, g.robot_set->bubin_tune);
-        g.bubin_pitch_tick(dt, g.robot_set->bubin_tune);
+        g.infantry_tunnel_apply_controls(0, 0, S1_MIDDLE, S2_MIDDLE, dt, g.robot_set->infantry_tunnel_tune);
+        g.infantry_tunnel_pitch_tick(dt, g.robot_set->infantry_tunnel_tune);
         assert(g.neck_reversing && !g.neck_mit_vel_rad_s && !g.neck_plan_deg_s);
         assert(std::abs(g.neck_cmd_deg - r.neck) < .01f);
         r.neck_speed=0;
@@ -435,8 +510,8 @@ int main(int argc, char** argv) {
         g.neck_cmd_deg = neck_slow_zone_deg;
         g.neck_motor.data_.velocity = 19.f*rad;
         g.now_s += dt;
-        g.bubin_apply_controls(0, 0, S1_MIDDLE, S2_MIDDLE, dt, g.robot_set->bubin_tune);
-        g.bubin_pitch_tick(dt, g.robot_set->bubin_tune);
+        g.infantry_tunnel_apply_controls(0, 0, S1_MIDDLE, S2_MIDDLE, dt, g.robot_set->infantry_tunnel_tune);
+        g.infantry_tunnel_pitch_tick(dt, g.robot_set->infantry_tunnel_tune);
         assert(g.neck_state == Neck::Free && !g.neck_mit_vel_rad_s);
         r.step(S2_MIDDLE,0);
         assert(g.neck_state == Neck::Approach && !g.neck_mit_vel_rad_s);
@@ -459,10 +534,10 @@ int main(int argc, char** argv) {
         const float pos = g.neck_cmd_deg;
         r.step(S2_MIDDLE,5.f); // 回平速度饱和，不产生积分残留。
         assert(g.level_paused && !g.neck_plan_deg_s && g.neck_cmd_deg == pos);
-        g.robot_set->bubin_tune.neck_speed_deg_s = 0.f;
+        g.robot_set->infantry_tunnel_tune.neck_speed_deg_s = 0.f;
         r.step(S2_MIDDLE,0);
         assert(!g.neck_plan_deg_s && g.neck_cmd_deg == pos);
-        g.robot_set->bubin_tune.neck_speed_deg_s = neck_speed_deg_s;
+        g.robot_set->infantry_tunnel_tune.neck_speed_deg_s = neck_speed_deg_s;
         for (int i=0; i<220 && g.neck_cmd_deg < neck_approach_target_deg; ++i) {
             r.neck = g.neck_cmd_deg;
             r.neck_speed = g.neck_plan_deg_s;
@@ -535,11 +610,11 @@ int main(int argc, char** argv) {
         Rig r(-67.3f);
         r.torque = 3.4f;
         r.g.neck_integral = 2.f;
-        r.g.robot_set->bubin_tune.neck_max_torque_nm = 2.7f;
+        r.g.robot_set->infantry_tunnel_tune.neck_max_torque_nm = 2.7f;
         for(int i=0; i<std::lround(contact_confirm_s/dt)-2; ++i) r.step(S2_MIDDLE,0);
         assert(r.g.contact_since_s >= 0. && r.g.neck_tff_log <= 2.7f);
         r.g.now_s += .030;
-        r.g.bubin_pitch_tick(.030f, r.g.robot_set->bubin_tune);
+        r.g.infantry_tunnel_pitch_tick(.030f, r.g.robot_set->infantry_tunnel_tune);
         assert(r.g.neck_state == Neck::Approach && r.g.contact_since_s < 0.);
         assert(!r.g.neck_plan_deg_s && !r.g.neck_mit_vel_rad_s && r.g.neck_tff_log <= 2.7f);
     }
@@ -567,8 +642,8 @@ int main(int argc, char** argv) {
         assert(std::abs(g.neck_tff_log-base)<.001f && std::abs(g.neck_integral)<.001f);
         r.step(S2_DOWN,0);
         assert(!g.neck_mit_vel_rad_s && g.neck_plan_deg_s < 0.f);
-        g.bubin_lock("test ff");
-        g.bubin_publish_telemetry();
+        g.infantry_tunnel_lock("test ff");
+        g.infantry_tunnel_publish_telemetry();
         assert(!g.neck_mit_vel_rad_s && !g.head_mit_vel_rad_s);
         assert(!g.robot_set->neck_tau_est_nm && !g.robot_set->head_tau_est_nm);
     }
@@ -581,8 +656,8 @@ int main(int argc, char** argv) {
         g.neck_integral = -.3f;
         g.neck_motor.data_.velocity = -60.f * rad;
         g.now_s += dt;
-        g.bubin_apply_controls(0, 0, S1_MIDDLE, S2_MIDDLE, dt, g.robot_set->bubin_tune);
-        g.bubin_pitch_tick(dt, g.robot_set->bubin_tune);
+        g.infantry_tunnel_apply_controls(0, 0, S1_MIDDLE, S2_MIDDLE, dt, g.robot_set->infantry_tunnel_tune);
+        g.infantry_tunnel_pitch_tick(dt, g.robot_set->infantry_tunnel_tune);
         assert(g.neck_reversing && !g.neck_mit_vel_rad_s);
         assert(g.head_mit_vel_rad_s < 0.f); // measured coast, not requested direction
         assert(std::abs(g.neck_integral) < 1e-5f);
@@ -595,16 +670,15 @@ int main(int argc, char** argv) {
         auto& g = r.g;
         for (int i=0; i<400; ++i) r.step(S2_MIDDLE,2.f);
         assert(g.pitch_target.integral_deg_s == head_pos_i_max_deg_s);
-        g.robot_set->bubin_tune.head_pos_ki = 0.f;
+        g.robot_set->infantry_tunnel_tune.head_pos_ki = 0.f;
         r.step(S2_MIDDLE,0);
         assert(!g.pitch_target.integral_deg_s);
         r.step(S2_MIDDLE,0,660.f);
-        const float held = g.pitch_target.deg;
         r.step(S2_UP,0,660.f);
-        assert(g.pitch_target.deg > held && g.pitch_target.rate > 0);
+        assert(g.pitch_target.deg == imu_pitch_max_deg && !g.pitch_target.rate);
         r.step(S2_UP,0,660.f,0,0,S1_UP);
-        assert(g.pitch_target.rate > 0);
-        g.bubin_lock("reset");
+        assert(g.pitch_target.deg == imu_pitch_max_deg && g.head_plan_deg_s == -head_filtered_speed_deg_s);
+        g.infantry_tunnel_lock("reset");
         assert(!g.pitch_target.manual && !g.pitch_target.integral_deg_s && !g.pitch_target.deg);
     }
     {
@@ -627,7 +701,7 @@ int main(int argc, char** argv) {
         float peak=0.f;
         for (int i=0;i<25;++i) {
             r.step(S2_MIDDLE,0.f,dir*660.f,0,0,firing ? S1_UP : S1_MIDDLE);
-            const float rate=dir*r.g.pitch_target.rate;
+            const float rate=-dir*r.g.head_plan_deg_s;
             assert(r.g.armed && rate>=0.f && rate<=60.001f);
             assert(std::abs(r.g.head_plan_deg_s)<=60.001f);
             peak=std::max(peak,rate);
@@ -637,7 +711,7 @@ int main(int argc, char** argv) {
     {
         Rig r(-95);
         auto& g = r.g;
-        g.robot_set->bubin_tune.neck_speed_deg_s = 0.f;
+        g.robot_set->infantry_tunnel_tune.neck_speed_deg_s = 0.f;
         for (int j=0;j<80;++j) r.step(S2_DOWN,0);
         assert(!g.neck_mit_vel_rad_s && !g.neck_plan_deg_s && g.neck_cmd_deg == -95.f);
         r.neck = -135.f;
@@ -682,7 +756,7 @@ int main(int argc, char** argv) {
             g.yaw_motor.data_.velocity = sign * v * rad;
             g.yaw_target_deg = sign * target;
             g.now_s = t;
-            g.bubin_homing_step(dt);
+            g.infantry_tunnel_homing_step(dt);
         };
         tick(0, .530f, 0);
         tick(.09, .530f, 0);
@@ -712,5 +786,5 @@ int main(int argc, char** argv) {
         tick(60.125, .53f, 0);
         assert(g.armed && !g.homing && !g.rearm.blocked);
     }
-    std::puts("Bubin pitch offline checks passed");
+    std::puts("InfantryTunnel pitch offline checks passed");
 }

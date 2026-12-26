@@ -1,15 +1,22 @@
 #pragma once
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 
-namespace BubinSafety {
+namespace InfantryTunnelSafety {
+static_assert(std::atomic<bool>::is_always_lock_free);
+inline std::atomic<bool> stop_requested{false};
+inline std::atomic<bool> stopped{false};
+inline constexpr int park_timeout_s = 15;
+
 struct RcSnapshot {
     int ch0 = 0, ch1 = 0, ch2 = 0, ch3 = 0, ch4 = 0;
     int s1 = 0, s2 = 0;
     uint64_t rx_ms = 0;
     bool valid = false;
     uint64_t neutral_epoch = 0;
+    bool unlocked = false;
 
     bool fresh(uint64_t now, uint64_t timeout_ms) const {
         return valid && rx_ms != 0 && now >= rx_ms && now - rx_ms < timeout_ms;
@@ -35,9 +42,16 @@ struct ShootSwitches {
     bool friction = false;
     bool trigger = false;
     bool saw_s2_off = false;
-    bool saw_s1_middle = false;
+    bool wait_release = true;
+    bool check_speed = true;
 
-    void update(bool allowed, bool s2_up, bool s1_up, bool s1_middle) {
+    void reset_trigger() {
+        trigger = false;
+        wait_release = true;
+        check_speed = true;
+    }
+
+    void update(bool allowed, bool s2_up, bool can_trigger, bool released, bool pressed) {
         if (!allowed) {
             *this = {};
             return;
@@ -45,10 +59,10 @@ struct ShootSwitches {
         // 归位结束或故障复位后，不能沿用之前的 S2 上位。
         if (!s2_up) saw_s2_off = true;
         friction = saw_s2_off && s2_up;
-        // 每次启动摩擦轮后都要见到 S1 中位，双上位或 S1 先上不自动拨弹。
-        if (!friction) saw_s1_middle = false;
-        else if (s1_middle) saw_s1_middle = true;
-        trigger = friction && saw_s1_middle && s1_up;
+        if (!friction || !can_trigger) return reset_trigger();
+        if (released) wait_release = false;
+        trigger = !wait_release && pressed;
+        if (!trigger) check_speed = true;
     }
 };
 
@@ -77,14 +91,14 @@ struct NeutralHold {
     }
 };
 
-// 调用方持有 bubin_mtx。故障交给云台线程锁定，期间恢复收帧也不能恢复旧驾驶授权。
+// 调用方持有 infantry_tunnel_mtx。故障交给云台线程锁定，期间恢复收帧也不能恢复旧驾驶授权。
 template<class RobotSet>
 bool drive_allowed(RobotSet &rs, bool fresh, bool drive_switch) {
-    if (rs.bubin_drive && !fresh && !rs.bubin_fault) {
-        rs.bubin_fault_reason = "底盘遥控超时或无效";
-        rs.bubin_fault = true;
+    if (rs.infantry_tunnel_drive && !fresh && !rs.infantry_tunnel_fault) {
+        rs.infantry_tunnel_fault_reason = "Chassis RC timeout or invalid frame";
+        rs.infantry_tunnel_fault = true;
     }
-    return rs.bubin_drive && !rs.bubin_fault && fresh && drive_switch;
+    return rs.infantry_tunnel_drive && !rs.infantry_tunnel_fault && fresh && drive_switch;
 }
 
 constexpr bool valid_limit(float limit, float tmax) {
@@ -94,4 +108,4 @@ constexpr bool valid_limit(float limit, float tmax) {
 inline bool torque_trip(float torque, float limit, float tmax) {
     return !valid_limit(limit, tmax) || !std::isfinite(torque) || std::abs(torque) >= limit;
 }
-}  // namespace BubinSafety
+}  // namespace InfantryTunnelSafety

@@ -1,8 +1,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <string_view>
 #include <thread>
 
 #include "logger.hpp"
@@ -17,6 +19,11 @@ namespace Power
 {
 
     PowerStatus powerStatus;
+
+    static const bool power_log = [] {
+        const char *value = std::getenv("GKD_POWER_LOG");
+        return value && std::string_view(value) == "1";
+    }();
 
     static constexpr std::array<Utils::Log::BitDesc, 3> kPowerErrorBitDesc = {
         Utils::Log::BitDesc{static_cast<uint8_t>(Manager::ErrorFlags::MotorDisconnect), "motor_disc"},
@@ -149,7 +156,7 @@ std::array<float, 4> Manager::getControlledOutput(PowerObj *objs[4]) {
         }
     }
 
-    if (onlineMask != lastOnlineMask) {
+    if (power_log && onlineMask != lastOnlineMask) {
         LOG_ERR(
             "[PWR_ALLOC] online_mask=0x%02X | m0:%s m1:%s m2:%s m3:%s\n",
             onlineMask,
@@ -274,7 +281,7 @@ std::array<float, 4> Manager::getControlledOutput(PowerObj *objs[4]) {
         }
     }
 
-    if (degenerateRealloc != lastDegenerateRealloc) {
+    if (power_log && degenerateRealloc != lastDegenerateRealloc) {
         LOG_ERR(
             "[PWR_ALLOC] degenerate: %s | sum_cmd=%.2f | max=%.2f | sum_req=%.5f | sum_err=%.5f\n",
             degenerateRealloc ? "on" : "off",
@@ -700,8 +707,8 @@ std::array<float, 4> Manager::getControlledOutput(PowerObj *objs[4]) {
                 lastRlsReasonMask = rlsReasonMask;
             }
 
-            if (lastErrorMask != error || lastCapConnected != capConnected ||
-                lastRefereeConnected != refereeConnected) {
+            if (power_log && (lastErrorMask != error || lastCapConnected != capConnected ||
+                lastRefereeConnected != refereeConnected)) {
                 char fsmErrorText[96] = {};
                 Utils::Log::bitmask_to_cstr(
                     error, kPowerErrorBitDesc, fsmErrorText, sizeof(fsmErrorText));

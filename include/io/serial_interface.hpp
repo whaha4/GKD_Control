@@ -4,6 +4,7 @@
 #include <functional>
 
 #include "io_callback.hpp"
+#include "link_log.hpp"
 #include "serial/serial.h"
 #include "types.hpp"
 #include "utils.hpp"
@@ -14,7 +15,9 @@ namespace IO
     class Serial_interface : serial::Serial, public Callback<Types::ReceivePacket_IMU, Types::ReceivePacket_RC_CTRL, Types::ReceivePacket_DmImu>
     {
        public:
-        Serial_interface(std::string port_name, int baudrate, int simple_timeout);
+        enum class Protocol { Legacy, DmImu };
+        Serial_interface(std::string port_name, int baudrate, int simple_timeout,
+                         Protocol protocol = Protocol::Legacy);
         Serial_interface() = delete;
         ~Serial_interface();
         void task();
@@ -23,7 +26,7 @@ namespace IO
             try {
                 write(reinterpret_cast<const uint8_t *>(&val), sizeof(T));
             } catch (const std::exception &e) {
-                LOG_ERR("serial send failed (%s): %s\n", name.c_str(), e.what());
+                if (link.failed()) std::fprintf(stderr, "Serial[%s] write failed: %s\n", name.c_str(), e.what());
                 try {
                     if (isOpen()) {
                         close();
@@ -46,7 +49,8 @@ namespace IO
 
        private:
         uint8_t buffer[256];
-        uint16_t header;
+        LinkLog link;
+        const Protocol protocol;
     };
 }  // namespace IO
 #endif

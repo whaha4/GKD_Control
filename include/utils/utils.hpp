@@ -38,11 +38,6 @@
         printf(ANSI_FMT(s, ANSI_FG_CYAN) __VA_OPT__(, ) __VA_ARGS__); \
     } while (0)
 
-#define LOG_ERR(s, ...)                                              \
-    do {                                                             \
-        printf(ANSI_FMT(s, ANSI_FG_RED) __VA_OPT__(, ) __VA_ARGS__); \
-    } while (0)
-
 #else
 #define LOG_OK(s, ...) \
     do {               \
@@ -52,6 +47,14 @@
     do {                 \
     } while (0)
 
+#endif
+
+#ifdef __DEBUG__
+#define LOG_ERR(s, ...)                                              \
+    do {                                                             \
+        printf(ANSI_FMT(s, ANSI_FG_RED) __VA_OPT__(, ) __VA_ARGS__); \
+    } while (0)
+#else
 #define LOG_ERR(s, ...) \
     do {                \
     } while (0)

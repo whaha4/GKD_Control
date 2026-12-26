@@ -4,6 +4,8 @@
 
 ## 现场准备
 
+台架环境变量仅在 `-m debug` 构建中生效。Release 检测到台架变量时会拒绝启动。
+
 **仅限有人值守的专用试验场地，独立物理急停必须能切断动力。** 隔离人员、发射机构和线缆，确认头部、颈部、云台的归位行程及失能防坠支撑。禁止与其他控制进程同时运行。先检查 ID7 编码器零点和反馈方向。TCP 9001 仅在隔离可信网络使用。
 
 | NUC 启动选项 | 对应动作 |
@@ -20,14 +22,14 @@
 在 NUC 本机终端运行。请勿依赖普通 SSH 前台会话，断开终端可能触发进程退出。该模式不开 9001 端口，Windows 的 Esc 和急停按钮无法操作实车。全程在场看护，使用遥控器和独立物理急停。
 
 ```bash
-cd /home/fish/Desktop/agkd/GKD_Control_bubin
-GKD_YAW_TEST=local ./build/linux/x86_64/release/bubin
+cd /home/fish/Desktop/agkd/GKD_Control_infantry_tunnel
+GKD_YAW_TEST=local ./build/linux/x86_64/release/infantry_tunnel
 ```
 
 1. 四轮接地，限制平移并留出旋转空间。S1 中位、摇杆居中，S2 上位保持 1 秒，再拨到中位并保持，整机使能并归位。
 2. 看到「B 模式就绪」后，S2 再拨上位，保持至少 1 秒。若未就绪，保持中位等待姿态稳定。看到「等待确认」后，确保场地安全，10 秒内将 S2 拨至中位并保持，即将旋转。中位连续确认 300 ms 后开始预检。
 3. 运行中 S2 拨离中位、S1 离开中位、摇杆离开死区、遥控中断均会触发保护。遥控数据必须持续更新，100 ms 超时。仍检查 30 ms 控制周期、轮速、力矩、温度、行程、回稳和日志健康状态。异常时使用物理急停。锁定后不会自动续跑。
-4. 每次启动仅运行一轮。完成后恢复基准，底盘退出联动，云台仍使能。确认机构有支撑、可安全失能后，用 NUC 终端 Ctrl+C 退出。日志位于 `build/bubin_robot_*.csv`，独立模式标记 `ys_local=1`。
+4. 每次启动仅运行一轮。完成后恢复基准，底盘退出联动，云台仍使能。确认机构有支撑、可安全失能后，用 NUC 终端 Ctrl+C 退出。日志位于 `build/infantry_tunnel_robot_*.csv`，独立模式标记 `ys_local=1`。
 5. Windows 双击外层 `Yaw_ID7_Replay.bat`。默认显示最近缓存，点「读取 NUC 最新精调」通过 SSH 读取最新精调 CSV，或点「打开 CSV」选择本地文件。读取时使用系统 OpenSSH 登录，不保存密码。可按组切换六种曲线、叠加基准或导出排名。只有完整且复测通过的记录才给出建议，不会自动改参。
 
 ## Windows 在线联动精调
@@ -35,8 +37,8 @@ GKD_YAW_TEST=local ./build/linux/x86_64/release/bubin
 使用已安装的 NUC 步兵程序。在准备好独立断电、支撑、场地和遥控器后，由现场人员执行以下命令。只有此专用模式接受 YFINE，普通驾驶和旧版联动入口不能触发精调。
 
 ```bash
-cd /home/fish/Desktop/agkd/GKD_Control_bubin
-GKD_YAW_TEST=fine ./build/linux/x86_64/release/bubin
+cd /home/fish/Desktop/agkd/GKD_Control_infantry_tunnel
+GKD_YAW_TEST=fine ./build/linux/x86_64/release/infantry_tunnel
 ```
 
 1. 运行前保持摇杆居中、S1 中位、S2 上位。Windows 重新打开工程外层的 `Yaw_ID7_GUI.bat`，连接实车，核对显示「精调 · 43° 往返」。可先打开「精调排名与速度对比」。
@@ -71,7 +73,7 @@ Windows 端为整定连接启用 TCP_NODELAY。心跳只在收到新帧时发送
 
 ## 旧版单轴与小角度联动操作
 
-1. 摇杆居中，S1 中位，S2 上位。确认场地和急停就绪后，在新版工程目录执行 `GKD_YAW_TEST=follow ./build/linux/x86_64/release/bubin`。单轴试验将 `follow` 换成 `1`。
+1. 摇杆居中，S1 中位，S2 上位。确认场地和急停就绪后，在新版工程目录执行 `GKD_YAW_TEST=follow ./build/linux/x86_64/release/infantry_tunnel`。单轴试验将 `follow` 换成 `1`。
 2. Windows 启动 `scripts/chassis_scope_gui.bat`，连接 NUC，打开 yaw → 自动整定。确认显示的是预期模式。
 3. 首次使能需 S2 上位保持至少 0.5 秒再拨到中位至少 0.4 秒。此时整机开始归位。等到 B 模式世界角闭环稳定，再将 S2 拨回上位，车端就绪后点击开始。
 4. 确认弹窗后 10 秒内将 S2 拨至中位才开始运动。保持 S1、S2 中位及四个摇杆通道居中。全程观察，暂停绘图不停止试验。
@@ -83,4 +85,4 @@ Windows 端为整定连接启用 TCP_NODELAY。心跳只在收到新帧时发送
 
 每组在 NUC 控制循环内计算时间加权均方根代价（世界角误差平方、0.0004 倍世界角速度平方、0.01 倍反馈力矩平方），加上 0.6 倍最大超调及最大末段误差。联动时仅在每段最后 0.25 秒另计相对角残差，按最大值的 0.25 倍加入。正常追随期间不要求车轮或 ID7 立即静止。低分优先，完成才显示推荐，原参数自动恢复，云台仍会保持，需按现场规程停机。
 
-查看 `build/bubin_robot_*.csv`，或 GUI 完成后导出。ys_follow 为联动标志，ys_phase 依次为 0 待机、1 等待确认、2 运行、3 完成、4 锁定。ys_completed 增加时 ys_score 为刚完成的组得分，ys_best、ys_kp、ys_damp 为截至当前的最低分及对应参数。只对完整九组、同一模式及相同工况进行比较。小幅试验不能代替正常驾驶速度和负载下的复测。
+查看 `build/infantry_tunnel_robot_*.csv`，或 GUI 完成后导出。ys_follow 为联动标志，ys_phase 依次为 0 待机、1 等待确认、2 运行、3 完成、4 锁定。ys_completed 增加时 ys_score 为刚完成的组得分，ys_best、ys_kp、ys_damp 为截至当前的最低分及对应参数。只对完整九组、同一模式及相同工况进行比较。小幅试验不能代替正常驾驶速度和负载下的复测。

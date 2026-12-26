@@ -1,8 +1,8 @@
 #include <cassert>
 #include <cmath>
 
-#include "gimbal/bubin_yaw.hpp"
-#include "chassis/bubin_follow.hpp"
+#include "gimbal/infantry_tunnel_yaw.hpp"
+#include "chassis/infantry_tunnel_follow.hpp"
 
 namespace {
 struct Tune {
@@ -16,17 +16,17 @@ struct Tune {
 }
 
 int main() {
-    Gimbal::BubinYaw::Controller yaw;
+    Gimbal::InfantryTunnelYaw::Controller yaw;
     Tune p;
     constexpr float dt = 0.005f;
-    const auto rad = Gimbal::BubinYaw::rad;
-    Gimbal::BubinYaw::WorldRate sensor;
+    const auto rad = Gimbal::InfantryTunnelYaw::rad;
+    Gimbal::InfantryTunnelYaw::WorldRate sensor;
     sensor.update(0, dt);
     for (int i = 0; i < 4; ++i) sensor.update(100 * rad, dt);
     assert(sensor.raw > sensor.filtered && sensor.filtered > 0);
     sensor.update(0, dt);
     assert(sensor.raw == 0 && sensor.filtered > 0);
-    assert(Gimbal::BubinYaw::wrap(-179.f - 179.f) == 2.f);
+    assert(Gimbal::InfantryTunnelYaw::wrap(-179.f - 179.f) == 2.f);
     for (float sign : {-1.f, 1.f}) {
         yaw.reset(true);
         yaw.rate = sign * 100;
@@ -36,7 +36,7 @@ int main() {
         assert(std::abs(yaw.step(p, true, 0, 0, 0, dt) - sign * .7f) < 1e-6f);
         yaw.advance(0, 0, 350, dt);
         assert(yaw.step(p, true, 0, 0, 0, dt) == 0 && yaw.rate_ff_nm == 0);
-        Chassis::BubinFollow follow;
+        Chassis::InfantryTunnelFollow follow;
         assert(follow.step(p, 0, 0, sign * 100, .002f, -1, false) == 0);
         // Normal follow is PD. Rate feedforward only runs on the legacy bench.
         auto w = follow.step(p, sign * .2f, 0, sign * 100, .002f, -1, false);
@@ -95,7 +95,7 @@ int main() {
     p.yaw_max_torque_nm = 0;
     assert(yaw.step(p, false, 90, 0, 0, dt) == 0);
 
-    Gimbal::BubinYaw::Rearm latch;
+    Gimbal::InfantryTunnelYaw::Rearm latch;
     latch.trip();
     for (int n = 0; n < 1000; ++n) assert(!latch.allow(n*dt, true, false, true));
     assert(!latch.allow(6, true, true, false));

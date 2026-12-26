@@ -16,7 +16,6 @@ namespace IO
         soket_id = -1;
         init_flag = false;
         can_channel_ = name;
-        send_fail_count_ = 0;
         reconnect_requested_ = false;
         last_reconnect_attempt_ = std::chrono::steady_clock::now() - kReconnectInterval;
         init(name.c_str());
@@ -33,14 +32,14 @@ namespace IO
 
         soket_id = socket(PF_CAN, SOCK_RAW, CAN_RAW);
         if (soket_id < 0) {
-            LOG_ERR("CAN[%s] create socket failed (errno=%d)\n", can_channel_.c_str(), errno);
+            report_error("socket", errno);
             return false;
         }
 
         std::memset(ifr, 0, sizeof(*ifr));
         std::strncpy(ifr->ifr_name, can_channel, IFNAMSIZ - 1);
         if (ioctl(soket_id, SIOCGIFINDEX, ifr) < 0) {
-            LOG_ERR("CAN[%s] ioctl(SIOCGIFINDEX) failed (errno=%d)\n", can_channel_.c_str(), errno);
+            report_error("SIOCGIFINDEX", errno);
             close_locked();
             return false;
         }
@@ -53,20 +52,19 @@ namespace IO
         timeout.tv_usec = static_cast<suseconds_t>(
             std::chrono::duration_cast<std::chrono::microseconds>(kReadTimeout).count());
         if (setsockopt(soket_id, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0) {
-            LOG_ERR("CAN[%s] setsockopt(SO_RCVTIMEO) failed (errno=%d)\n", can_channel_.c_str(), errno);
+            report_error("SO_RCVTIMEO", errno);
             close_locked();
             return false;
         }
 
         if (bind(soket_id, reinterpret_cast<sockaddr *>(addr), sizeof(*addr)) < 0) {
-            LOG_ERR("CAN[%s] bind failed (errno=%d)\n", can_channel_.c_str(), errno);
+            report_error("bind", errno);
             close_locked();
             return false;
         }
 
         init_flag = true;
         reconnect_requested_ = false;
-        send_fail_count_ = 0;
         return true;
     }
 
@@ -93,7 +91,13 @@ namespace IO
         }
     }
 
-    bool Can_interface::try_reconnect(const char *source, int error_code) {
+    void Can_interface::report_error(const char *operation, int error) {
+        if (link.failed())
+            std::fprintf(stderr, "CAN[%s] %s failed (errno=%d: %s)\n", name.c_str(), operation,
+                         error, std::strerror(error));
+    }
+
+    bool Can_interface::try_reconnect() {
         const auto now = std::chrono::steady_clock::now();
         std::unique_lock lock(socket_mutex_);
         if (init_flag && !reconnect_requested_) {
@@ -104,18 +108,7 @@ namespace IO
         }
         last_reconnect_attempt_ = now;
 
-        close_locked();
-        if (!init_locked(can_channel_.c_str())) {
-            LOG_ERR(
-                "CAN[%s] reconnect failed from %s (errno=%d)\n",
-                can_channel_.c_str(),
-                source,
-                error_code);
-            return false;
-        }
-
-        LOG_INFO("CAN[%s] reconnected from %s\n", can_channel_.c_str(), source);
-        return true;
+        return init_locked(can_channel_.c_str());
     }
 
     Can_interface::~Can_interface() {
@@ -128,7 +121,7 @@ namespace IO
     bool Can_interface::task() {
         for (;;) {
             if (!init_flag || reconnect_requested_) {
-                if (!try_reconnect("task", 0)) {
+                if (!try_reconnect()) {
                     std::this_thread::sleep_for(kReconnectInterval);
                 }
                 continue;
@@ -148,22 +141,19 @@ namespace IO
             }
 
             if (read_size == static_cast<ssize_t>(sizeof(can_frame))) {
+                link.frame("CAN", name.c_str());
                 callback_key(frame_r.can_id, frame_r);
                 continue;
             }
 
             if (read_size < 0 && (read_errno == EAGAIN || read_errno == EWOULDBLOCK)) {
+                link.check("CAN", name.c_str());
                 continue;
             }
 
             reconnect_requested_ = true;
-            if (read_size < 0) {
-                LOG_ERR("CAN[%s] read failed (errno=%d), rebuilding socket\n", can_channel_.c_str(), read_errno);
-                try_reconnect("read", read_errno);
-            } else {
-                LOG_ERR("CAN[%s] read returned %zd, rebuilding socket\n", can_channel_.c_str(), read_size);
-                try_reconnect("read", 0);
-            }
+            report_error("read", read_size < 0 ? read_errno : EIO);
+            try_reconnect();
         }
     }
 
@@ -184,22 +174,14 @@ namespace IO
         }
 
         if (sent == static_cast<ssize_t>(sizeof(can_frame))) {
-            send_fail_count_ = 0;
             return true;
         }
 
         reconnect_requested_ = true;
-        const auto fail_count = send_fail_count_.fetch_add(1) + 1;
-        if (fail_count == 1 || fail_count % kSendRecoverThreshold == 0) {
-            LOG_ERR(
-                "CAN[%s] send failed %u times (errno=%d), rebuilding socket\n",
-                can_channel_.c_str(),
-                fail_count,
-                send_errno);
-        }
+        report_error("write", sent < 0 ? send_errno : EIO);
 
         if (should_reconnect(send_errno) || !init_flag) {
-            try_reconnect("send", send_errno);
+            try_reconnect();
         }
         return false;
     }

@@ -34,20 +34,8 @@ namespace Config
             Hardware::DJIMotorConfig{3508, "can1", 3, 0.075},
             Hardware::DJIMotorConfig{3508, "can1", 4, 0.075}
         },
-        .chassis_follow_gimbal_pid_config = {
-            .kp =           2.0f,
-            .ki =           0.0f,
-            .kd =           10.0f,
-            .max_out =      6.0f,
-            .max_iout =     0.2f,
-        },
-        .wheel_speed_pid_config = {
-            .kp =           15000.0f,
-            .ki =           10.0f,
-            .kd =           0.0f,
-            .max_out =      14000.0f,
-            .max_iout =     2000.0f,
-        },
+        .chassis_follow_gimbal_pid_config = Chassis::infantry_follow_pid,
+        .wheel_speed_pid_config = Chassis::infantry_wheel_pid,
         .ControlTime = 2,
 				.follow_dir = -1,
     };

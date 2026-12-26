@@ -15,9 +15,9 @@ bool Can_interface::task() { return false; }
 }
 
 int main() {
-    using namespace Config::Bubin;
+    using namespace Config::InfantryTunnel;
     using G = Gimbal::GimbalT;
-    CAN bus("can1");
+    CAN bus(Config::InfantryTunnel::gimbal_can);
     IO::io<CAN>.insert(bus);
     G g(Config::gimbal_config);
     g.robot_set = std::make_shared<Robot::Robot_set>();
@@ -28,13 +28,13 @@ int main() {
     Device::Rc_Controller rc(Config::rc_controller_serial);
     rc.init(g.robot_set); // No serial registered, feed unpack() directly.
     g.armed = true;
-    g.bubin_state = G::BubinState::Drive;
+    g.infantry_tunnel_state = G::InfantryTunnelState::Drive;
     auto frame = [&](int s1, int s2) {
         Types::ReceivePacket_RC_CTRL p{};
         p.s1 = s1;
         p.s2 = s2;
         rc.unpack(p);
-        g.bubin_publish_shared();
+        g.infantry_tunnel_publish_shared();
     };
     auto step = [&](float left, float right, int temp = 30) {
         const float target = friction_speed_rad_s * friction_gear;
@@ -44,10 +44,10 @@ int main() {
         shoot.right_friction.unpack(f);
         shoot.left_friction.data_.rotor_angular_velocity = left * target;
         shoot.right_friction.data_.rotor_angular_velocity = right * target;
-        shoot.bubin_step();
+        shoot.infantry_tunnel_step();
     };
     auto stopped = [&] {
-        assert(!shoot.trigger_deadline_set && !shoot.trigger_ready && !r.bubin_trigger_target);
+        assert(!shoot.trigger_deadline_set && !shoot.trigger_ready && !r.infantry_tunnel_trigger_target);
     };
     g.homing = true;
     frame(S1_MIDDLE, S2_MIDDLE);
@@ -56,40 +56,49 @@ int main() {
     frame(S1_MIDDLE, S2_UP);
     frame(S1_UP, S2_UP);
     step(0, 0);
-    assert(r.bubin_drive && !r.bubin_shoot.friction && !r.bubin_fric_cur[0]);
+    assert(r.infantry_tunnel_drive && !r.infantry_tunnel_shoot.friction && !r.infantry_tunnel_fric_cur[0]);
     stopped();
 
     // S1 first, or both switches up together: preheat only.
     for (int first : {S1_UP, S1_MIDDLE}) {
         frame(first, S2_MIDDLE);
         step(0, 0);
-        assert(!r.bubin_shoot.friction && !r.bubin_shoot.trigger);
+        assert(!r.infantry_tunnel_shoot.friction && !r.infantry_tunnel_shoot.trigger);
         frame(S1_UP, S2_UP);
         step(0, 0);
-        assert(r.bubin_drive && r.bubin_fric_cur[0] > 0 && r.bubin_fric_cur[1] < 0);
+        assert(r.infantry_tunnel_drive && r.infantry_tunnel_fric_cur[0] > 0 && r.infantry_tunnel_fric_cur[1] < 0);
         step(1, -1);
-        assert(r.bubin_friction_ready && !r.bubin_shoot.trigger);
+        assert(r.infantry_tunnel_friction_ready && !r.infantry_tunnel_shoot.trigger);
         stopped();
     }
 
     frame(S1_MIDDLE, S2_UP);
     step(1, -1);
-    assert(r.bubin_friction_ready);
+    assert(r.infantry_tunnel_friction_ready);
     stopped();
     frame(S1_UP, S2_UP);
-    assert(r.bubin_drive && r.bubin_shoot.trigger);
+    assert(r.infantry_tunnel_drive && r.infantry_tunnel_shoot.trigger);
+    step(1, -1);
+    stopped();
+    const auto allow_vision = [&] {
+        r.infantry_tunnel_auto_aim_active = true;
+        r.is_aiming = true;
+        r.vision_rx = std::chrono::steady_clock::now();
+        r.cv_fire = true;
+    };
+    allow_vision();
     for (float low : {0.f, .94f, -1.f}) {
         step(low, -1);
         stopped();
         step(1, -low);
         stopped();
     }
-    r.bubin_tune.friction_speed_rad_s = 0;
+    r.infantry_tunnel_tune.friction_speed_rad_s = 0;
     step(0, 0);
     stopped();
-    r.bubin_tune.friction_speed_rad_s = friction_speed_rad_s;
+    r.infantry_tunnel_tune.friction_speed_rad_s = friction_speed_rad_s;
     step(.95f, -.95f);
-    assert(r.bubin_friction_ready && shoot.trigger_deadline_set);
+    assert(r.infantry_tunnel_friction_ready && shoot.trigger_deadline_set);
     can_frame fb{};
     fb.len = 8;
     fb.can_id = 0x16;
@@ -99,23 +108,25 @@ int main() {
     shoot.dm_trigger.unpack(fb);
     step(1, -1);
     step(1, -1);
-    assert(shoot.trigger_ready && r.bubin_trigger_target == trigger_sign * trigger_speed_rad_s);
+    assert(shoot.trigger_ready && r.infantry_tunnel_trigger_target == trigger_sign * trigger_speed_rad_s);
     frame(S1_MIDDLE, S2_UP);
     frame(S1_UP, S2_UP);
+    allow_vision();
     step(.8f, -.8f);
     stopped();
     frame(S1_MIDDLE, S2_UP);
     step(.8f, -.8f);
     stopped();
-    assert(r.bubin_fric_cur[0] > 0 && r.bubin_fric_cur[1] < 0);
+    assert(r.infantry_tunnel_fric_cur[0] > 0 && r.infantry_tunnel_fric_cur[1] < 0);
     frame(S1_UP, S2_UP);
+    allow_vision();
     step(.8f, -.8f);
     stopped();
     step(1, -1);
     assert(shoot.trigger_deadline_set);
     frame(S1_UP, S2_DOWN);
     step(0, 0);
-    assert(!r.bubin_shoot.friction && !r.bubin_fric_cur[0] && !r.bubin_fric_cur[1]);
+    assert(!r.infantry_tunnel_shoot.friction && !r.infantry_tunnel_fric_cur[0] && !r.infantry_tunnel_fric_cur[1]);
     stopped();
 
     for (int bench : {0, 1, 2}) {
@@ -126,7 +137,7 @@ int main() {
         frame(S1_MIDDLE, S2_UP);
         frame(S1_UP, S2_UP);
         step(1, -1);
-        assert(!r.bubin_drive && !r.bubin_shoot_allowed && !r.bubin_shoot.friction && !r.bubin_fric_cur[0]);
+        assert(!r.infantry_tunnel_drive && !r.infantry_tunnel_shoot_allowed && !r.infantry_tunnel_shoot.friction && !r.infantry_tunnel_fric_cur[0]);
         stopped();
     }
     r.cascade_test = false;
@@ -135,11 +146,13 @@ int main() {
     frame(S1_MIDDLE, S2_UP);
     frame(S1_UP, S2_UP);
     step(1, -1);
+    stopped();
+    allow_vision();
+    step(1, -1);
     assert(shoot.trigger_deadline_set);
-    // 自瞄接管时拨弹听视觉 fire；视觉失效退回 S1 直接拨弹。
     frame(S1_UP, S2_UP);
-    assert(r.bubin_shoot.trigger && r.bubin_friction_ready);
-    r.bubin_auto_aim_active = true;
+    assert(r.infantry_tunnel_shoot.trigger && r.infantry_tunnel_friction_ready);
+    r.infantry_tunnel_auto_aim_active = true;
     r.cv_fire = false;
     step(1, -1);
     stopped();
@@ -157,23 +170,25 @@ int main() {
     }
     step(1, -1);
     step(1, -1);
-    assert(shoot.trigger_ready && r.bubin_trigger_target == trigger_sign * trigger_speed_rad_s);
-    r.bubin_auto_aim_active = false;
-    r.cv_fire = false;
-    step(1, -1);
-    assert(r.bubin_trigger_target == trigger_sign * trigger_speed_rad_s && shoot.trigger_ready);
-    r.bubin_rc.rx_ms -= rc_timeout_ms;
+    assert(shoot.trigger_ready && r.infantry_tunnel_trigger_target == trigger_sign * trigger_speed_rad_s);
+    r.vision_rx -= std::chrono::milliseconds(301);
     step(1, -1);
     stopped();
-    assert(!r.bubin_friction_ready && !r.bubin_fric_cur[0]);
+    assert(!r.infantry_tunnel_shoot.trigger && !r.auto_aim_status);
     frame(S1_UP, S2_UP);
-    assert(r.bubin_fault && !r.bubin_shoot.friction && !r.bubin_drive);
-    r.bubin_fault = false;
+    assert(!r.infantry_tunnel_shoot.trigger);
+    r.infantry_tunnel_rc.rx_ms -= rc_timeout_ms;
+    step(1, -1);
+    stopped();
+    assert(!r.infantry_tunnel_friction_ready && !r.infantry_tunnel_fric_cur[0]);
+    frame(S1_UP, S2_UP);
+    assert(r.infantry_tunnel_fault && !r.infantry_tunnel_shoot.friction && !r.infantry_tunnel_drive);
+    r.infantry_tunnel_fault = false;
     frame(S1_MIDDLE, S2_MIDDLE);
     frame(S1_MIDDLE, S2_MIDDLE);
     frame(S1_MIDDLE, S2_UP);
     step(0, 0, friction_temp_limit + 1);
-    assert(r.bubin_fault && !r.bubin_shoot.friction && !r.bubin_fric_cur[0]);
+    assert(r.infantry_tunnel_fault && !r.infantry_tunnel_shoot.friction && !r.infantry_tunnel_fric_cur[0]);
     stopped();
-    std::puts("PASS: Bubin S2 preheat, S1 sequence, speed gate, DM4310, bench, RC timeout and heat");
+    std::puts("PASS: InfantryTunnel S2 preheat, S1 sequence, speed gate, DM4310, bench, RC timeout and heat");
 }

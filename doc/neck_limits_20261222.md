@@ -2,7 +2,7 @@
 
 ## 最终回退结果
 
-已恢复重新标定前的机械限位版本。Windows 两份 yaw-simple 工程均恢复了各自原有的配置和两份 Pitch 测试。NUC 的 `gkd-control-simpal` 已从 `.pitch-backups/neck-limits-24r_qxca` 恢复配置、两份测试和原版 `release/bubin`，逐文件校验通过。程序 SHA-256 为 `0cb629b88a1c73344f96fcec7023558a5e9115b45eb19e24494dfe83a5b76d68`。未启动实车。
+已恢复重新标定前的机械限位版本。Windows 两份 yaw-simple 工程均恢复了各自原有的配置和两份 Pitch 测试。NUC 的 `gkd-control-simpal` 已从 `.pitch-backups/neck-limits-24r_qxca` 恢复配置、两份测试和原版 `release/infantry_tunnel`，逐文件校验通过。程序 SHA-256 为 `0cb629b88a1c73344f96fcec7023558a5e9115b45eb19e24494dfe83a5b76d68`。未启动实车。
 
 ID2 标称顶位 −68.71°，接触窗口 −72.71° 至 −65.71°，下行软限位 −134°，下行规划终点 −133.2°，下方越界保护线 −137°。ID7 零点仍为 −17.781°。本次回退前的 NUC 备份为 `.pitch-backups/before-angle-restore-seyhb6sl`。
 
@@ -31,19 +31,19 @@ ID2 标称顶位 −68.71°，接触窗口 −72.71° 至 −65.71°，下行软
 
 | 文件 | 无挡块试验中的修改 |
 |---|---|
-| `include/configs/config_bubin.hpp` | 将探触和预紧常量换成到位误差、速度、持续时间及上越界线 |
+| `include/configs/config_infantry_tunnel.hpp` | 将探触和预紧常量换成到位误差、速度、持续时间及上越界线 |
 | `include/gimbal/gimbal_temp.hpp` | 移除卸预紧状态、接触基准和相关计时变量 |
-| `include/gimbal/bubin_pitch.hpp` | 增加顶位稳定计时，更新超时原因 |
+| `include/gimbal/infantry_tunnel_pitch.hpp` | 增加顶位稳定计时，更新超时原因 |
 | `src/gimbal/gimbal_temp.cc` | 修改归位、接近、保持、下降、越界检查和遥测，预紧字段置零 |
-| `tests/bubin_pitch_test.cc` | 覆盖无接触到位、误触发、稳定计时中断和越界 |
-| `tests/bubin_pitch_dynamics.cc` | 去掉仿真硬挡块，检查不同起点和负载下的到位与保持 |
+| `tests/infantry_tunnel_pitch_test.cc` | 覆盖无接触到位、误触发、稳定计时中断和越界 |
+| `tests/infantry_tunnel_pitch_dynamics.cc` | 去掉仿真硬挡块，检查不同起点和负载下的到位与保持 |
 | `tests/yaw_cascade_can_test.cc` | 仿真初始颈角使用标定顶位，去掉对接触角变量的依赖 |
 
 ## 验证范围
 
 无挡块试验的 5 种负载与 4 个起点组合均进入 B 模式。从下方抬升时，模拟峰值最大超出目标约 0.79°。颈部专项检查通过，完整 Pitch 测试未全部通过，包含旧测试的 14° 断言与当前头部范围不一致、部分手动俯仰跟踪失败等问题。结果仅适用于模拟条件。
 
-NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文件与 Windows 主工程的机械限位版一致（统一换行后比较），release 程序 SHA-256 为 `d1e693fcb02ce8d056d342765ae7bc55e9de2d5ca6e0b8ee2a311cdbed3408c5`，无运行中的 bubin 进程。
+NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文件与 Windows 主工程的机械限位版一致（统一换行后比较），release 程序 SHA-256 为 `d1e693fcb02ce8d056d342765ae7bc55e9de2d5ca6e0b8ee2a311cdbed3408c5`，无运行中的 infantry_tunnel 进程。
 
 ## 附录 · 试验改动原文
 
@@ -53,8 +53,8 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 <summary>GKD_Control · 7 个文件</summary>
 
 ```diff
---- a/include/configs/config_bubin.hpp
-+++ b/include/configs/config_bubin.hpp
+--- a/include/configs/config_infantry_tunnel.hpp
++++ b/include/configs/config_infantry_tunnel.hpp
 @@ -64,7 +64,7 @@
          inline constexpr float imu_pitch_min_deg = -20.0f;
          inline constexpr float imu_pitch_max_deg = 20.0f;
@@ -101,12 +101,12 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 @@ -48,7 +48,7 @@
          Shoot::Shoot shoot;
  
-         enum class BubinState { Locked, Drive, Hold };
+         enum class InfantryTunnelState { Locked, Drive, Hold };
 -        enum class NeckState { Free, Approach, Hold, Release };
 +        enum class NeckState { Free, Approach, Hold };
          enum class HomingStep { Idle, Raise, YawZero };
  
-         BubinState bubin_state = BubinState::Locked;
+         InfantryTunnelState infantry_tunnel_state = InfantryTunnelState::Locked;
 @@ -106,7 +106,6 @@
          float neck_mit_vel_rad_s = 0.f, head_mit_vel_rad_s = 0.f;
          float neck_tau_est_nm = 0.f, head_tau_est_nm = 0.f;
@@ -114,7 +114,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -        float support_blend = 0.f;
          int last_neck_dir = 0;
          bool neck_reversing = false;
-         BubinPitch::Dwell approach_wait;
+         InfantryTunnelPitch::Dwell approach_wait;
 @@ -114,17 +113,8 @@
          int neck_key_dir = 0;
          double neck_key_time_s = -1e9;
@@ -134,8 +134,8 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
  
          float pitch_request_deg_s = 0.f;
          bool pitch_slow = false;
---- a/include/gimbal/bubin_pitch.hpp
-+++ b/include/gimbal/bubin_pitch.hpp
+--- a/include/gimbal/infantry_tunnel_pitch.hpp
++++ b/include/gimbal/infantry_tunnel_pitch.hpp
 @@ -161,12 +161,12 @@
  };
  
@@ -174,14 +174,14 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
          neck_frozen = false;
 @@ -1013,6 +1010,10 @@
          }
-         const float neck_now = bubin_neck_deg();
-         const float yaw_rel_now = bubin_yaw_rel_deg();
+         const float neck_now = infantry_tunnel_neck_deg();
+         const float yaw_rel_now = infantry_tunnel_yaw_rel_deg();
 +        if (!std::isfinite(neck_now) || neck_now >= neck_high_trip_deg) {
-+            bubin_log("使能失败：颈角 %+.3f° 无效或达到上方保护线 %+.3f°", neck_now, neck_high_trip_deg);
++            infantry_tunnel_log("使能失败：颈角 %+.3f° 无效或达到上方保护线 %+.3f°", neck_now, neck_high_trip_deg);
 +            return false;
 +        }
          if (neck_now < neck_min_deg || neck_now > neck_max_deg) {
-             bubin_log("警告：颈部当前 %+.2f° 不在软限位 [%+.2f, %+.2f] 内，先保持当前位置",
+             infantry_tunnel_log("警告：颈部当前 %+.2f° 不在软限位 [%+.2f, %+.2f] 内，先保持当前位置",
                        neck_now, neck_min_deg, neck_max_deg);
 @@ -1028,10 +1029,7 @@
          static_lp_valid = false;
@@ -207,8 +207,8 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
          head_motor.enable();
          yaw_motor.enable();
          enable_deadline_s = now_s + enable_timeout_s;
--        bubin_log("整机就绪：已使能，开始自动归位（先抬颈部到顶位预紧，再转 yaw 到零点；"
-+        bubin_log("整机就绪：已使能，开始自动归位（先抬颈部到软件顶位，再转 yaw 到零点；"
+-        infantry_tunnel_log("整机就绪：已使能，开始自动归位（先抬颈部到顶位预紧，再转 yaw 到零点；"
++        infantry_tunnel_log("整机就绪：已使能，开始自动归位（先抬颈部到软件顶位，再转 yaw 到零点；"
                    "当前 yaw 相对角 %+.3f°，世界 yaw %+.3f°）",
                    yaw_rel_now, yaw_world_deg);
          return true;
@@ -216,13 +216,13 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
                  homing_step = HomingStep::YawZero;
                  yaw_home_start_s = now_s;
                  yaw_settled_s = -1;
--                bubin_log("归位①完成：颈部到顶并预紧保持，开始旋转 yaw 到零点");
-+                bubin_log("归位①完成：颈部软件顶位已稳定，开始旋转 yaw 到零点");
+-                infantry_tunnel_log("归位①完成：颈部到顶并预紧保持，开始旋转 yaw 到零点");
++                infantry_tunnel_log("归位①完成：颈部软件顶位已稳定，开始旋转 yaw 到零点");
              } else {
                  neck_key_dir = 0;
              }
 @@ -1148,19 +1146,13 @@
-             bubin_homing_step(dt);
+             infantry_tunnel_homing_step(dt);
              return;
          }
 -        // 卸预紧期间撤销下降时仍在顶位，直接恢复保持，禁止再进入下降段。
@@ -240,7 +240,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
                  neck_state = NeckState::Free;
 -                contact_since_s = -1.0;
 +                neck_guard.top = {};
-                 neck_cmd_deg = std::max(neck_min_deg, bubin_neck_deg());
+                 neck_cmd_deg = std::max(neck_min_deg, infantry_tunnel_neck_deg());
                  neck_target_deg = neck_cmd_deg;
                  neck_key_dir = 0;
 @@ -1189,8 +1181,7 @@
@@ -260,8 +260,8 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -                        // A + Hold 表示先回平，保留原预紧和漂移保护，允许撤销下降请求。
 +                        // A + Hold 表示先回平，保持顶位和漂移保护，允许撤销下降请求。
                          if (mode == 'B') {
--                            bubin_log("准备下降：保持预紧，等待头部回平");
-+                            bubin_log("准备下降：保持软件顶位，等待头部回平");
+-                            infantry_tunnel_log("准备下降：保持预紧，等待头部回平");
++                            infantry_tunnel_log("准备下降：保持软件顶位，等待头部回平");
                              pitch_target = {};
                              pitch_target_delta_pending = 0.f;
                              mode = 'A';
@@ -271,7 +271,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
                          neck_state = NeckState::Free;
 -                        contact_since_s = -1.0;
 +                        neck_guard.top = {};
-                         neck_cmd_deg = std::max(neck_min_deg, bubin_neck_deg());
+                         neck_cmd_deg = std::max(neck_min_deg, infantry_tunnel_neck_deg());
                          neck_target_deg = neck_cmd_deg;
                          neck_key_dir = 0;
 @@ -1228,8 +1219,6 @@
@@ -284,18 +284,18 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
              }
          }
 @@ -1386,6 +1375,10 @@
-         const float neck_actual = neck_fb.data.position * kBubinRad2Deg;
-         const float neck_vel_deg = neck_fb.data.velocity * kBubinRad2Deg;
-         const float head_now = head_fb.data.position * kBubinRad2Deg;
+         const float neck_actual = neck_fb.data.position * kInfantryTunnelRad2Deg;
+         const float neck_vel_deg = neck_fb.data.velocity * kInfantryTunnelRad2Deg;
+         const float head_now = head_fb.data.position * kInfantryTunnelRad2Deg;
 +        if (neck_actual >= neck_high_trip_deg) {
-+            bubin_lock("颈部实际角度达到上方保护线");
++            infantry_tunnel_lock("颈部实际角度达到上方保护线");
 +            return;
 +        }
          if (neck_actual >= neck_min_deg) neck_recovering = false;
          if (!neck_recovering && neck_actual <= neck_low_trip_deg) {
-             bubin_lock("颈部实际角度越过下方保护线");
+             infantry_tunnel_lock("颈部实际角度越过下方保护线");
 @@ -1529,8 +1522,6 @@
-                 bubin_lock("颈部进入低速接近前未能稳定");
+                 infantry_tunnel_lock("颈部进入低速接近前未能稳定");
                  return;
              }
 -            if (!moving_up || !level_ok || neck_reversing || neck_actual < contact_window_low_deg - 2.f)
@@ -309,7 +309,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
                  neck_target_deg = neck_max_deg;
 -                contact_since_s = -1.0;
 +                neck_guard.top = {};
-                 bubin_log("进入低速接近：目标顶位 %+.2f°，限速 %.1f°/s，力矩上限 %.1f N·m",
+                 infantry_tunnel_log("进入低速接近：目标顶位 %+.2f°，限速 %.1f°/s，力矩上限 %.1f N·m",
                            neck_max_deg, neck_approach_deg_s, tune.neck_max_torque_nm);
              }
          }
@@ -331,7 +331,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
              neck_ramp = {};
              if (!level_ok) {
 @@ -1570,137 +1548,59 @@
-                 bubin_log("IMU pitch 回到水平范围，继续接近");
+                 infantry_tunnel_log("IMU pitch 回到水平范围，继续接近");
                  level_paused = false;
              }
 -            if (neck_actual >= contact_window_low_deg && !neck_baseline_valid) {
@@ -344,7 +344,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -                }
 -                neck_baseline_valid = true;
 -                gravity_hold_nm = neck_baseline_torque;
--                bubin_log("接近起点已在接触窗口附近：使用重力基准 %+.2f N·m",
+-                infantry_tunnel_log("接近起点已在接触窗口附近：使用重力基准 %+.2f N·m",
 -                          neck_baseline_torque);
 -            }
 -            const float base = neck_baseline_torque;
@@ -373,7 +373,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -                    contact_since_s = -1.0;
 -                    neck_cmd_deg = neck_actual;
 -                    level_paused = false;
--                    bubin_log("检测到限位接触 @ %+.2f°（基准力矩 %+.2f N·m）："
+-                    infantry_tunnel_log("检测到限位接触 @ %+.2f°（基准力矩 %+.2f N·m）："
 -                              "切到力矩预紧保持（重力 %+.2f + 预紧 %.2f N·m），进入模式B",
 -                              neck_actual, base, base, preload_nm);
 -                }
@@ -381,10 +381,10 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -                contact_since_s = -1.0;
 -                if (level_ok && tune.neck_accel_deg_s2 > 0.f) {
 -                    const float leading = std::max(neck_actual, neck_cmd_deg);
--                    approach_ff = BubinPitch::approach_weight(leading, neck_slow_zone_deg, neck_max_deg);
+-                    approach_ff = InfantryTunnelPitch::approach_weight(leading, neck_slow_zone_deg, neck_max_deg);
 -                    // 只推迟位置规划的末次减速，速度与摩擦前馈仍从接近起点逐渐撤掉。
 -                    const float cap = neck_probe_deg_s + (neck_approach_deg_s - neck_probe_deg_s) *
--                        BubinPitch::approach_weight(leading, neck_max_deg - neck_probe_zone_deg, neck_max_deg);
+-                        InfantryTunnelPitch::approach_weight(leading, neck_max_deg - neck_probe_zone_deg, neck_max_deg);
 -                    const float motion_dt = std::min(dt, .010f);
 -                    // 运动中切换时保留上一拍速度，不在 Free 已推进位置的同一拍再提速。
 -                    const float prior = std::max(0.f, neck_plan_deg_s);
@@ -392,13 +392,13 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -                        ? tune.neck_accel_deg_s2 * motion_dt : 0.f;
 -                    approach_plan = std::min({cap, tune.neck_speed_deg_s, prior + dv});
 -                    if (was_approaching) {
--                        neck_cmd_deg = bubin_approach(neck_cmd_deg, neck_approach_target_deg,
+-                        neck_cmd_deg = infantry_tunnel_approach(neck_cmd_deg, neck_approach_target_deg,
 -                                                     approach_plan * motion_dt);
 -                    }
 -                }
 -            }
 -            if (neck_state == NeckState::Approach && neck_actual > contact_window_high_deg) {
--                bubin_lock("接近限位未检测到接触，停机");
+-                infantry_tunnel_lock("接近限位未检测到接触，停机");
 +            // 无挡块：末段减速到软件顶位。位置指令和实测位置都不得用于向外探触。
 +            if (level_ok && tune.neck_accel_deg_s2 > 0.f && tune.neck_speed_deg_s > 0.f) {
 +                const float motion_dt = std::min(dt, .010f);
@@ -411,7 +411,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 +                    prior + (was_approaching || prior == 0.f ? dv : 0.f)});
 +                if (was_approaching) neck_cmd_deg = std::min(neck_max_deg, before + rate * motion_dt);
 +                const float leading = std::max(neck_cmd_deg, neck_actual);
-+                approach_ff = BubinPitch::approach_weight(leading, neck_slow_zone_deg, neck_max_deg);
++                approach_ff = InfantryTunnelPitch::approach_weight(leading, neck_slow_zone_deg, neck_max_deg);
 +                approach_plan = leading >= neck_max_deg ? 0.f : rate;
 +            }
 +            const bool at_top = level_ok && std::abs(neck_cmd_deg - neck_max_deg) < .001f &&
@@ -423,16 +423,16 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 +                neck_vel_deg_s = 0.f;
 +                mode = 'B';
 +                level_paused = false;
-+                bubin_log("颈部软件顶位稳定 @ %+.3f°，进入模式B（位置保持）", neck_actual);
++                infantry_tunnel_log("颈部软件顶位稳定 @ %+.3f°，进入模式B（位置保持）", neck_actual);
 +            }
 +        } else if (neck_state == NeckState::Hold) {
 +            if (std::abs(neck_max_deg - neck_actual) > hold_drift_limit_deg) {
-+                bubin_lock("颈部偏离软件顶位过大，停机");
++                infantry_tunnel_lock("颈部偏离软件顶位过大，停机");
                  return;
              }
 -        } else if (neck_state == NeckState::Hold) {
 -            if (std::abs(neck_actual - contact_angle_deg) > hold_drift_limit_deg) {
--                bubin_lock("预紧保持异常：颈部相对接触角度偏移超限，停机");
+-                infantry_tunnel_lock("预紧保持异常：颈部相对接触角度偏移超限，停机");
 -                return;
 -            }
 -            neck_cmd_deg = contact_angle_deg;
@@ -454,11 +454,11 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -                neck_state = NeckState::Release;
 -                release_start_s = now_s;
 -                release_from_preload = preload_nm;
--                bubin_log("头部已稳定回平，开始卸预紧");
+-                infantry_tunnel_log("头部已稳定回平，开始卸预紧");
 -            }
 -        } else if (neck_state == NeckState::Release) {
 -            if (std::abs(neck_actual - contact_angle_deg) > hold_drift_limit_deg) {
--                bubin_lock("卸预紧时颈部偏移超限");
+-                infantry_tunnel_lock("卸预紧时颈部偏移超限");
 -                return;
 -            }
 -            const float elapsed = static_cast<float>(now_s - release_start_s);
@@ -469,7 +469,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -                neck_state = NeckState::Hold;
 -                preload_nm = preload_torque_nm;
 -                level_paused = true;
--                bubin_log("卸预紧时偏离水平，重新等待回平");
+-                infantry_tunnel_log("卸预紧时偏离水平，重新等待回平");
 -            } else if (elapsed >= release_time_s) {
 -                preload_nm = 0.0f;
                  neck_state = NeckState::Free;
@@ -481,7 +481,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -                // 从实测保持力矩渐变到模型，积分只负责残差，避免重力项重复叠加。
 -                support_blend = 1.f;
 -                neck_integral = 0.f;
--                bubin_log("预紧已卸除，回模式A（位置保持）");
+-                infantry_tunnel_log("预紧已卸除，回模式A（位置保持）");
 -            }
 -        }
 -
@@ -495,7 +495,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 +                neck_vel_deg_s = 0.f;
 +                neck_ramp = {};
 +                neck_cmd_deg = neck_target_deg = std::min(neck_actual, neck_max_deg);
-+                bubin_log("头部已稳定回平，允许下降");
++                infantry_tunnel_log("头部已稳定回平，允许下降");
 +            }
 +        }
 +
@@ -515,29 +515,29 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
                  neck_cmd_deg - neck_actual, neck_vel_deg, neck_approach_timeout_s,
                  neck_stall_timeout_s)) {
 @@ -1716,25 +1616,22 @@
-         const float neck_rate = dynamic ? neck_plan_deg_s * kBubinDeg2Rad : 0.f;
+         const float neck_rate = dynamic ? neck_plan_deg_s * kInfantryTunnelDeg2Rad : 0.f;
          const float neck_acc = dynamic && neck_rate != 0.f
-             ? std::clamp(neck_ramp.accel, -700.f, 700.f) * kBubinDeg2Rad : 0.f;
+             ? std::clamp(neck_ramp.accel, -700.f, 700.f) * kInfantryTunnelDeg2Rad : 0.f;
 +        // 升降、末段与保持共用重力补偿和位置环，切换时不附加顶压力矩。
-         BubinPitch::MitCommand neck_out;
+         InfantryTunnelPitch::MitCommand neck_out;
 -        if (neck_state == NeckState::Hold || neck_state == NeckState::Release) {
 -            const float trim = neck_state == NeckState::Hold ? neck_hold_trim_nm : 0.f;
 -            neck_model_nm = gravity_hold_nm + preload_nm + trim;
 -            neck_integral = 0.f;
--            neck_out = BubinPitch::mit_command(0, neck_fb.data.velocity, neck_motor.kd_,
+-            neck_out = InfantryTunnelPitch::mit_command(0, neck_fb.data.velocity, neck_motor.kd_,
 -                neck_model_nm, tune.neck_max_torque_nm, neck_integral, 0.f);
 -        } else {
 +        {
-             const float err = (neck_cmd_deg - neck_actual) * kBubinDeg2Rad;
-             const float motion_rate = approaching ? approach_plan * kBubinDeg2Rad : neck_rate;
+             const float err = (neck_cmd_deg - neck_actual) * kInfantryTunnelDeg2Rad;
+             const float motion_rate = approaching ? approach_plan * kInfantryTunnelDeg2Rad : neck_rate;
              const float ff_weight = approaching ? approach_ff : 1.f;
              const float vel = tune.neck_vel_ff * motion_rate * ff_weight;
-             const float gravity = tune.neck_gravity_scale * BubinPitch::neck_gravity(neck_fb.data.position);
+             const float gravity = tune.neck_gravity_scale * InfantryTunnelPitch::neck_gravity(neck_fb.data.position);
              const float inertia = std::clamp(tune.neck_accel_ff * neck_acc, -.65f, .65f);
 -            neck_model_nm = gravity + support_blend * (gravity_hold_nm - gravity)
 -                          + inertia + tune.neck_friction_ff * std::tanh(motion_rate / .16f) * ff_weight;
 -            support_blend = std::max(0.f, support_blend - dt / .15f);
--            const float p = BubinPitch::tracking_torque(tune.neck_pos_kp * err, motion_rate,
+-            const float p = InfantryTunnelPitch::tracking_torque(tune.neck_pos_kp * err, motion_rate,
 -                                                         neck_fb.data.velocity);
 +            gravity_hold_nm = holding ? gravity : 0.f;
 +            neck_model_nm = gravity + inertia + tune.neck_friction_ff * std::tanh(motion_rate / .16f) * ff_weight;
@@ -545,7 +545,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 +            neck_hold_trim_nm = holding ? std::clamp(tune.neck_hold_kp_nm_per_deg *
 +                (neck_cmd_deg - neck_actual), -trim_max, trim_max) : 0.f;
 +            const float p = holding ? neck_hold_trim_nm :
-+                BubinPitch::tracking_torque(tune.neck_pos_kp * err, motion_rate, neck_fb.data.velocity);
++                InfantryTunnelPitch::tracking_torque(tune.neck_pos_kp * err, motion_rate, neck_fb.data.velocity);
              const float damp = free_neck ? tune.neck_damp_nm_s_per_rad * (vel - neck_fb.data.velocity) : 0.f;
              const bool descending = dynamic && neck_key_dir < 0 && now_s - neck_key_time_s <= key_hold_s &&
                                      tune.neck_down_speed_deg_s > 0.f && !encoder_at_min && !encoder_at_max;
@@ -561,39 +561,39 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -                : tune.neck_max_torque_nm;
 -            const bool freeze_i = (low && err < 0.f) || (approaching && approach_plan == 0.f);
 +            const bool freeze_i = stale || (low && err < 0.f) || (approaching && !level_ok);
-             neck_out = BubinPitch::mit_command(vel, neck_fb.data.velocity, neck_motor.kd_,
+             neck_out = InfantryTunnelPitch::mit_command(vel, neck_fb.data.velocity, neck_motor.kd_,
 -                neck_model_nm + p + damp + bottom_trim, limit, neck_integral,
 +                neck_model_nm + p + damp + bottom_trim, tune.neck_max_torque_nm, neck_integral,
                  freeze_i ? 0.f : tune.neck_ki * err * dt, low);
          }
  
 @@ -1953,7 +1844,7 @@
-             robot_set->bubin_imu_roll_deg = iok ? roll_deg : 0.0f;
-             robot_set->bubin_imu_yaw_deg = iok ? imu_yaw_deg : 0.0f;
-             robot_set->bubin_gravity_hold_nm = gravity_hold_nm;
--            robot_set->bubin_preload_nm = preload_nm;
-+            robot_set->bubin_preload_nm = 0.f;
-             robot_set->bubin_neck_hold_trim_nm = neck_hold_trim_nm;
-             robot_set->bubin_neck_frozen = neck_frozen;
-             robot_set->bubin_level_paused = level_paused;
+             robot_set->infantry_tunnel_imu_roll_deg = iok ? roll_deg : 0.0f;
+             robot_set->infantry_tunnel_imu_yaw_deg = iok ? imu_yaw_deg : 0.0f;
+             robot_set->infantry_tunnel_gravity_hold_nm = gravity_hold_nm;
+-            robot_set->infantry_tunnel_preload_nm = preload_nm;
++            robot_set->infantry_tunnel_preload_nm = 0.f;
+             robot_set->infantry_tunnel_neck_hold_trim_nm = neck_hold_trim_nm;
+             robot_set->infantry_tunnel_neck_frozen = neck_frozen;
+             robot_set->infantry_tunnel_level_paused = level_paused;
 @@ -2293,7 +2184,7 @@
-                   << "," << bubin_yaw_rel_deg()
+                   << "," << infantry_tunnel_yaw_rel_deg()
                    << "," << yaw_target_deg << "," << yaw_cmd_deg << "," << yfb.data.torque
                    << "," << (pv ? pitch_deg : 0.0f)
 -                  << "," << gravity_hold_nm << "," << preload_nm << "," << neck_hold_trim_nm
 +                  << "," << gravity_hold_nm << "," << 0.f << "," << neck_hold_trim_nm
                    << "," << (friction_ready_snap ? 1 : 0)
                    << "," << yaw_world_deg << "," << yaw_world_target_deg
-                   << "," << yaw_world_control << "," << yfb.data.velocity * kBubinRad2Deg
---- a/tests/bubin_pitch_test.cc
-+++ b/tests/bubin_pitch_test.cc
+                   << "," << yaw_world_control << "," << yfb.data.velocity * kInfantryTunnelRad2Deg
+--- a/tests/infantry_tunnel_pitch_test.cc
++++ b/tests/infantry_tunnel_pitch_test.cc
 @@ -59,9 +59,9 @@
          assert(std::abs(g.head_plan_deg_s - head_speed) < .001f);
      }
  
 -    void contact() {
 +    void reach_top() {
-         neck = Config::Bubin::neck_max_deg;
+         neck = Config::InfantryTunnel::neck_max_deg;
 -        torque = 3.5f;
 +        torque = 0.f;  // Position hold must not depend on contact torque.
          for (int i = 0; i < 60; ++i) step(S2_MIDDLE, 0);
@@ -715,7 +715,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -                assert(g.neck_state == Neck::Approach && std::abs(g.neck_plan_deg_s-expected)<.001f);
 -                if (room == 0.f) assert(!g.neck_mit_vel_rad_s);
 -                else assert(g.neck_mit_vel_rad_s > 0.f && g.neck_mit_vel_rad_s < expected*rad);
--                g.robot_set->bubin_tune.neck_speed_deg_s = 7.f;
+-                g.robot_set->infantry_tunnel_tune.neck_speed_deg_s = 7.f;
 -                r.step(S2_MIDDLE,0);
 -                assert(g.neck_plan_deg_s == 7.f);
 -            }
@@ -782,11 +782,11 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -        Rig r(neck_max_deg);
 -        r.torque = 3.4f;
 -        r.g.neck_integral = 2.f;
--        r.g.robot_set->bubin_tune.neck_max_torque_nm = 2.7f;
+-        r.g.robot_set->infantry_tunnel_tune.neck_max_torque_nm = 2.7f;
 -        for(int i=0; i<48; ++i) r.step(S2_MIDDLE,0);
 -        assert(r.g.contact_since_s >= 0. && r.g.neck_tff_log <= 2.7f);
 -        r.g.now_s += .030;
--        r.g.bubin_demo_tick(.030f);
+-        r.g.infantry_tunnel_demo_tick(.030f);
 -        assert(r.g.neck_state == Neck::Approach && r.g.contact_since_s < 0.);
 -        assert(!r.g.neck_plan_deg_s && !r.g.neck_mit_vel_rad_s && r.g.neck_tff_log <= 2.7f);
 +        for(int i=0;i<45;++i) r.step(S2_MIDDLE,0);
@@ -794,8 +794,8 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 +        assert(g.neck_state == Neck::Approach && g.neck_guard.top.start < 0.);
 +        for(int i=0;i<55;++i) r.step(S2_MIDDLE,0);
 +        assert(g.neck_state == Neck::Hold && g.mode=='B');
-+        g.bubin_publish_telemetry();
-+        assert(!g.robot_set->bubin_preload_nm);
++        g.infantry_tunnel_publish_telemetry();
++        assert(!g.robot_set->infantry_tunnel_preload_nm);
 +        r.neck = neck_max_deg + .8f;
 +        r.step(S2_MIDDLE,0);
 +        assert(g.neck_hold_trim_nm < 0.f && g.neck_cmd_deg == neck_max_deg);
@@ -831,7 +831,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 +        r.reach_top();
          auto& g = r.g;
          auto& target = g.pitch_target;
-         auto& tune = g.robot_set->bubin_tune;
+         auto& tune = g.robot_set->infantry_tunnel_tune;
 @@ -725,7 +674,7 @@
      }
      for (int scenario=0; scenario<6; ++scenario) {
@@ -866,7 +866,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -        r.contact();
 +        r.reach_top();
          auto& g = r.g;
-         auto& tune = g.robot_set->bubin_tune;
+         auto& tune = g.robot_set->infantry_tunnel_tune;
          tune.head_jog_speed_deg_s = 40.f;
 @@ -832,7 +781,7 @@
      for (float sign : {-1.f,1.f}) {
@@ -895,8 +895,8 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
      for (float sign : {-1.f, 1.f}) {
          Rig r(neck_max_deg);
          auto& g = r.g;
---- a/tests/bubin_pitch_dynamics.cc
-+++ b/tests/bubin_pitch_dynamics.cc
+--- a/tests/infantry_tunnel_pitch_dynamics.cc
++++ b/tests/infantry_tunnel_pitch_dynamics.cc
 @@ -48,8 +48,7 @@
      Load L;
      double n=low, h=head_at_top+low-top;  // degrees
@@ -959,9 +959,9 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
              max_p > 3. || approach_v > 18.) return false;
 -        if (sw==S2_MIDDLE && (impact_v<=0. || impact_v>13. || approach_s>.88 ||
 -            approach_sat_s>0. || confirm_peak<=0. || confirm_peak>3.5 || drop>.05)) return false;
-+        if (sw==S2_MIDDLE && (peak_n >= Config::Bubin::neck_high_trip_deg ||
-+            std::abs(n-top)>Config::Bubin::neck_top_tol_deg || approach_s>Config::Bubin::neck_approach_timeout_s ||
-+            approach_sat_s>0. || confirm_peak<=0. || confirm_peak>Config::Bubin::neck_max_torque_nm)) return false;
++        if (sw==S2_MIDDLE && (peak_n >= Config::InfantryTunnel::neck_high_trip_deg ||
++            std::abs(n-top)>Config::InfantryTunnel::neck_top_tol_deg || approach_s>Config::InfantryTunnel::neck_approach_timeout_s ||
++            approach_sat_s>0. || confirm_peak<=0. || confirm_peak>Config::InfantryTunnel::neck_max_torque_nm)) return false;
          if(sw==S2_MIDDLE && (up_min<4. || head_min<4. || head_drop>2. || up_min==1e3)) return false;
          if(!legacy && sw==S2_MIDDLE && (up_min<10. || head_min<10. ||
              up_rebound > (n0<-130. ? 6. : 9.))) return false;
@@ -969,7 +969,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
          return reached && g.armed;
      }
 -    bool raise_to_stop(double angle) {
--        using namespace Config::Bubin;
+-        using namespace Config::InfantryTunnel;
 -        stop=angle;
 -        double at80=-1, contact=-1;
 -        bool sampled=false;
@@ -997,7 +997,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -        return g.armed && g.neck_state==State::Hold && g.mode=='B' && sampled &&
 -               at80>0 && contact>at80 && impact_v>0 && impact_v<=13. && drop<=.05 &&
 -               g.now_s-contact>=contact_confirm_s && contact-at80<=.680 && g.now_s-at80<=1.;
-+            if(g.neck_cmd_deg>top+.001 || peak_n>=Config::Bubin::neck_high_trip_deg) return false;
++            if(g.neck_cmd_deg>top+.001 || peak_n>=Config::InfantryTunnel::neck_high_trip_deg) return false;
 +            if (g.neck_state==State::Hold) {
 +                if (reached<0) reached=g.now_s;
 +                if (g.now_s-reached>=2.) break;
@@ -1006,7 +1006,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 +        std::printf("%s no-stop start=%.2f peak=%.3f end=%.3f B=%.3f armed=%d\n",
 +                    L.name,initial,peak_n,n,reached,int(g.armed));
 +        return g.armed && g.neck_state==State::Hold && g.mode=='B' && reached>0 &&
-+               g.now_s-reached>=2. && std::abs(n-top)<=Config::Bubin::neck_top_tol_deg;
++               g.now_s-reached>=2. && std::abs(n-top)<=Config::InfantryTunnel::neck_top_tol_deg;
      }
      bool lower_with_drag(double center, double torque) {
          for(int j=0; j<1200 && g.armed && g.neck_state!=State::Hold; ++j) tick(S2_MIDDLE);
@@ -1018,8 +1018,8 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 +        g.neck_cmd_deg=g.neck_target_deg=n;
          g.gravity_hold_nm=nt=nload();
          ht=hload();
--        g.preload_nm=Config::Bubin::preload_torque_nm;
-+        g.neck_integral=nt-Gimbal::BubinPitch::neck_gravity(n*rad);
+-        g.preload_nm=Config::InfantryTunnel::preload_torque_nm;
++        g.neck_integral=nt-Gimbal::InfantryTunnelPitch::neck_gravity(n*rad);
          g.mode='B';
          g.neck_state=State::Hold;
      }
@@ -1074,7 +1074,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 +        feedback(g.neck_motor, neck_max_deg);
 +        feedback(g.head_motor, neck_max_deg + encoder_rel_zero_deg);
          feedback(g.yaw_motor, encoder);
-         auto &rc = rs.bubin_rc;
+         auto &rc = rs.infantry_tunnel_rc;
          rc.s1 = S1_MIDDLE;
 ```
 
@@ -1084,8 +1084,8 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 <summary>GKD_Control_yaw_simple · 7 个文件</summary>
 
 ```diff
---- a/include/configs/config_bubin.hpp
-+++ b/include/configs/config_bubin.hpp
+--- a/include/configs/config_infantry_tunnel.hpp
++++ b/include/configs/config_infantry_tunnel.hpp
 @@ -64,7 +64,7 @@
          inline constexpr float imu_pitch_min_deg = -15.0f;
          inline constexpr float imu_pitch_max_deg = 15.0f;
@@ -1132,12 +1132,12 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 @@ -48,7 +48,7 @@
          Shoot::Shoot shoot;
  
-         enum class BubinState { Locked, Drive, Hold };
+         enum class InfantryTunnelState { Locked, Drive, Hold };
 -        enum class NeckState { Free, Approach, Hold, Release };
 +        enum class NeckState { Free, Approach, Hold };
          enum class HomingStep { Idle, Raise, YawZero };
  
-         BubinState bubin_state = BubinState::Locked;
+         InfantryTunnelState infantry_tunnel_state = InfantryTunnelState::Locked;
 @@ -106,7 +106,6 @@
          float neck_mit_vel_rad_s = 0.f, head_mit_vel_rad_s = 0.f;
          float neck_tau_est_nm = 0.f, head_tau_est_nm = 0.f;
@@ -1145,7 +1145,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -        float support_blend = 0.f;
          int last_neck_dir = 0;
          bool neck_reversing = false;
-         BubinPitch::Dwell approach_wait;
+         InfantryTunnelPitch::Dwell approach_wait;
 @@ -114,17 +113,8 @@
          int neck_key_dir = 0;
          double neck_key_time_s = -1e9;
@@ -1165,8 +1165,8 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
  
          float pitch_request_deg_s = 0.f;
          bool pitch_slow = false;
---- a/include/gimbal/bubin_pitch.hpp
-+++ b/include/gimbal/bubin_pitch.hpp
+--- a/include/gimbal/infantry_tunnel_pitch.hpp
++++ b/include/gimbal/infantry_tunnel_pitch.hpp
 @@ -161,12 +161,12 @@
  };
  
@@ -1205,14 +1205,14 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
          neck_frozen = false;
 @@ -1013,6 +1010,10 @@
          }
-         const float neck_now = bubin_neck_deg();
-         const float yaw_rel_now = bubin_yaw_rel_deg();
+         const float neck_now = infantry_tunnel_neck_deg();
+         const float yaw_rel_now = infantry_tunnel_yaw_rel_deg();
 +        if (!std::isfinite(neck_now) || neck_now >= neck_high_trip_deg) {
-+            bubin_log("使能失败：颈角 %+.3f° 无效或达到上方保护线 %+.3f°", neck_now, neck_high_trip_deg);
++            infantry_tunnel_log("使能失败：颈角 %+.3f° 无效或达到上方保护线 %+.3f°", neck_now, neck_high_trip_deg);
 +            return false;
 +        }
          if (neck_now < neck_min_deg || neck_now > neck_max_deg) {
-             bubin_log("警告：颈部当前 %+.2f° 不在软限位 [%+.2f, %+.2f] 内，先保持当前位置",
+             infantry_tunnel_log("警告：颈部当前 %+.2f° 不在软限位 [%+.2f, %+.2f] 内，先保持当前位置",
                        neck_now, neck_min_deg, neck_max_deg);
 @@ -1028,10 +1029,7 @@
          static_lp_valid = false;
@@ -1238,8 +1238,8 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
          head_motor.enable();
          yaw_motor.enable();
          enable_deadline_s = now_s + enable_timeout_s;
--        bubin_log("整机就绪：已使能，开始自动归位（先抬颈部到顶位预紧，再转 yaw 到零点；"
-+        bubin_log("整机就绪：已使能，开始自动归位（先抬颈部到软件顶位，再转 yaw 到零点；"
+-        infantry_tunnel_log("整机就绪：已使能，开始自动归位（先抬颈部到顶位预紧，再转 yaw 到零点；"
++        infantry_tunnel_log("整机就绪：已使能，开始自动归位（先抬颈部到软件顶位，再转 yaw 到零点；"
                    "当前 yaw 相对角 %+.3f°，世界 yaw %+.3f°）",
                    yaw_rel_now, yaw_world_deg);
          return true;
@@ -1247,13 +1247,13 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
                  homing_step = HomingStep::YawZero;
                  yaw_home_start_s = now_s;
                  yaw_settled_s = -1;
--                bubin_log("归位①完成：颈部到顶并预紧保持，开始旋转 yaw 到零点");
-+                bubin_log("归位①完成：颈部软件顶位已稳定，开始旋转 yaw 到零点");
+-                infantry_tunnel_log("归位①完成：颈部到顶并预紧保持，开始旋转 yaw 到零点");
++                infantry_tunnel_log("归位①完成：颈部软件顶位已稳定，开始旋转 yaw 到零点");
              } else {
                  neck_key_dir = 0;
              }
 @@ -1148,19 +1146,13 @@
-             bubin_homing_step(dt);
+             infantry_tunnel_homing_step(dt);
              return;
          }
 -        // 卸预紧期间撤销下降时仍在顶位，直接恢复保持，禁止再进入下降段。
@@ -1271,7 +1271,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
                  neck_state = NeckState::Free;
 -                contact_since_s = -1.0;
 +                neck_guard.top = {};
-                 neck_cmd_deg = std::max(neck_min_deg, bubin_neck_deg());
+                 neck_cmd_deg = std::max(neck_min_deg, infantry_tunnel_neck_deg());
                  neck_target_deg = neck_cmd_deg;
                  neck_key_dir = 0;
 @@ -1189,8 +1181,7 @@
@@ -1291,8 +1291,8 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -                        // A + Hold 表示先回平，保留原预紧和漂移保护，允许撤销下降请求。
 +                        // A + Hold 表示先回平，保持顶位和漂移保护，允许撤销下降请求。
                          if (mode == 'B') {
--                            bubin_log("准备下降：保持预紧，等待头部回平");
-+                            bubin_log("准备下降：保持软件顶位，等待头部回平");
+-                            infantry_tunnel_log("准备下降：保持预紧，等待头部回平");
++                            infantry_tunnel_log("准备下降：保持软件顶位，等待头部回平");
                              pitch_target = {};
                              pitch_target_delta_pending = 0.f;
                              mode = 'A';
@@ -1302,7 +1302,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
                          neck_state = NeckState::Free;
 -                        contact_since_s = -1.0;
 +                        neck_guard.top = {};
-                         neck_cmd_deg = std::max(neck_min_deg, bubin_neck_deg());
+                         neck_cmd_deg = std::max(neck_min_deg, infantry_tunnel_neck_deg());
                          neck_target_deg = neck_cmd_deg;
                          neck_key_dir = 0;
 @@ -1228,8 +1219,6 @@
@@ -1315,18 +1315,18 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
              }
          }
 @@ -1386,6 +1375,10 @@
-         const float neck_actual = neck_fb.data.position * kBubinRad2Deg;
-         const float neck_vel_deg = neck_fb.data.velocity * kBubinRad2Deg;
-         const float head_now = head_fb.data.position * kBubinRad2Deg;
+         const float neck_actual = neck_fb.data.position * kInfantryTunnelRad2Deg;
+         const float neck_vel_deg = neck_fb.data.velocity * kInfantryTunnelRad2Deg;
+         const float head_now = head_fb.data.position * kInfantryTunnelRad2Deg;
 +        if (neck_actual >= neck_high_trip_deg) {
-+            bubin_lock("颈部实际角度达到上方保护线");
++            infantry_tunnel_lock("颈部实际角度达到上方保护线");
 +            return;
 +        }
          if (neck_actual >= neck_min_deg) neck_recovering = false;
          if (!neck_recovering && neck_actual <= neck_low_trip_deg) {
-             bubin_lock("颈部实际角度越过下方保护线");
+             infantry_tunnel_lock("颈部实际角度越过下方保护线");
 @@ -1529,8 +1522,6 @@
-                 bubin_lock("颈部进入低速接近前未能稳定");
+                 infantry_tunnel_lock("颈部进入低速接近前未能稳定");
                  return;
              }
 -            if (!moving_up || !level_ok || neck_reversing || neck_actual < contact_window_low_deg - 2.f)
@@ -1340,7 +1340,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
                  neck_target_deg = neck_max_deg;
 -                contact_since_s = -1.0;
 +                neck_guard.top = {};
-                 bubin_log("进入低速接近：目标顶位 %+.2f°，限速 %.1f°/s，力矩上限 %.1f N·m",
+                 infantry_tunnel_log("进入低速接近：目标顶位 %+.2f°，限速 %.1f°/s，力矩上限 %.1f N·m",
                            neck_max_deg, neck_approach_deg_s, tune.neck_max_torque_nm);
              }
          }
@@ -1362,7 +1362,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
              neck_ramp = {};
              if (!level_ok) {
 @@ -1570,137 +1548,59 @@
-                 bubin_log("IMU pitch 回到水平范围，继续接近");
+                 infantry_tunnel_log("IMU pitch 回到水平范围，继续接近");
                  level_paused = false;
              }
 -            if (neck_actual >= contact_window_low_deg && !neck_baseline_valid) {
@@ -1375,7 +1375,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -                }
 -                neck_baseline_valid = true;
 -                gravity_hold_nm = neck_baseline_torque;
--                bubin_log("接近起点已在接触窗口附近：使用重力基准 %+.2f N·m",
+-                infantry_tunnel_log("接近起点已在接触窗口附近：使用重力基准 %+.2f N·m",
 -                          neck_baseline_torque);
 -            }
 -            const float base = neck_baseline_torque;
@@ -1404,7 +1404,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -                    contact_since_s = -1.0;
 -                    neck_cmd_deg = neck_actual;
 -                    level_paused = false;
--                    bubin_log("检测到限位接触 @ %+.2f°（基准力矩 %+.2f N·m）："
+-                    infantry_tunnel_log("检测到限位接触 @ %+.2f°（基准力矩 %+.2f N·m）："
 -                              "切到力矩预紧保持（重力 %+.2f + 预紧 %.2f N·m），进入模式B",
 -                              neck_actual, base, base, preload_nm);
 -                }
@@ -1412,10 +1412,10 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -                contact_since_s = -1.0;
 -                if (level_ok && tune.neck_accel_deg_s2 > 0.f) {
 -                    const float leading = std::max(neck_actual, neck_cmd_deg);
--                    approach_ff = BubinPitch::approach_weight(leading, neck_slow_zone_deg, neck_max_deg);
+-                    approach_ff = InfantryTunnelPitch::approach_weight(leading, neck_slow_zone_deg, neck_max_deg);
 -                    // 只推迟位置规划的末次减速，速度与摩擦前馈仍从接近起点逐渐撤掉。
 -                    const float cap = neck_probe_deg_s + (neck_approach_deg_s - neck_probe_deg_s) *
--                        BubinPitch::approach_weight(leading, neck_max_deg - neck_probe_zone_deg, neck_max_deg);
+-                        InfantryTunnelPitch::approach_weight(leading, neck_max_deg - neck_probe_zone_deg, neck_max_deg);
 -                    const float motion_dt = std::min(dt, .010f);
 -                    // 运动中切换时保留上一拍速度，不在 Free 已推进位置的同一拍再提速。
 -                    const float prior = std::max(0.f, neck_plan_deg_s);
@@ -1423,13 +1423,13 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -                        ? tune.neck_accel_deg_s2 * motion_dt : 0.f;
 -                    approach_plan = std::min({cap, tune.neck_speed_deg_s, prior + dv});
 -                    if (was_approaching) {
--                        neck_cmd_deg = bubin_approach(neck_cmd_deg, neck_approach_target_deg,
+-                        neck_cmd_deg = infantry_tunnel_approach(neck_cmd_deg, neck_approach_target_deg,
 -                                                     approach_plan * motion_dt);
 -                    }
 -                }
 -            }
 -            if (neck_state == NeckState::Approach && neck_actual > contact_window_high_deg) {
--                bubin_lock("接近限位未检测到接触，停机");
+-                infantry_tunnel_lock("接近限位未检测到接触，停机");
 +            // 无挡块：末段减速到软件顶位。位置指令和实测位置都不得用于向外探触。
 +            if (level_ok && tune.neck_accel_deg_s2 > 0.f && tune.neck_speed_deg_s > 0.f) {
 +                const float motion_dt = std::min(dt, .010f);
@@ -1442,7 +1442,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 +                    prior + (was_approaching || prior == 0.f ? dv : 0.f)});
 +                if (was_approaching) neck_cmd_deg = std::min(neck_max_deg, before + rate * motion_dt);
 +                const float leading = std::max(neck_cmd_deg, neck_actual);
-+                approach_ff = BubinPitch::approach_weight(leading, neck_slow_zone_deg, neck_max_deg);
++                approach_ff = InfantryTunnelPitch::approach_weight(leading, neck_slow_zone_deg, neck_max_deg);
 +                approach_plan = leading >= neck_max_deg ? 0.f : rate;
 +            }
 +            const bool at_top = level_ok && std::abs(neck_cmd_deg - neck_max_deg) < .001f &&
@@ -1454,16 +1454,16 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 +                neck_vel_deg_s = 0.f;
 +                mode = 'B';
 +                level_paused = false;
-+                bubin_log("颈部软件顶位稳定 @ %+.3f°，进入模式B（位置保持）", neck_actual);
++                infantry_tunnel_log("颈部软件顶位稳定 @ %+.3f°，进入模式B（位置保持）", neck_actual);
 +            }
 +        } else if (neck_state == NeckState::Hold) {
 +            if (std::abs(neck_max_deg - neck_actual) > hold_drift_limit_deg) {
-+                bubin_lock("颈部偏离软件顶位过大，停机");
++                infantry_tunnel_lock("颈部偏离软件顶位过大，停机");
                  return;
              }
 -        } else if (neck_state == NeckState::Hold) {
 -            if (std::abs(neck_actual - contact_angle_deg) > hold_drift_limit_deg) {
--                bubin_lock("预紧保持异常：颈部相对接触角度偏移超限，停机");
+-                infantry_tunnel_lock("预紧保持异常：颈部相对接触角度偏移超限，停机");
 -                return;
 -            }
 -            neck_cmd_deg = contact_angle_deg;
@@ -1485,11 +1485,11 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -                neck_state = NeckState::Release;
 -                release_start_s = now_s;
 -                release_from_preload = preload_nm;
--                bubin_log("头部已稳定回平，开始卸预紧");
+-                infantry_tunnel_log("头部已稳定回平，开始卸预紧");
 -            }
 -        } else if (neck_state == NeckState::Release) {
 -            if (std::abs(neck_actual - contact_angle_deg) > hold_drift_limit_deg) {
--                bubin_lock("卸预紧时颈部偏移超限");
+-                infantry_tunnel_lock("卸预紧时颈部偏移超限");
 -                return;
 -            }
 -            const float elapsed = static_cast<float>(now_s - release_start_s);
@@ -1500,7 +1500,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -                neck_state = NeckState::Hold;
 -                preload_nm = preload_torque_nm;
 -                level_paused = true;
--                bubin_log("卸预紧时偏离水平，重新等待回平");
+-                infantry_tunnel_log("卸预紧时偏离水平，重新等待回平");
 -            } else if (elapsed >= release_time_s) {
 -                preload_nm = 0.0f;
                  neck_state = NeckState::Free;
@@ -1512,7 +1512,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -                // 从实测保持力矩渐变到模型，积分只负责残差，避免重力项重复叠加。
 -                support_blend = 1.f;
 -                neck_integral = 0.f;
--                bubin_log("预紧已卸除，回模式A（位置保持）");
+-                infantry_tunnel_log("预紧已卸除，回模式A（位置保持）");
 -            }
 -        }
 -
@@ -1526,7 +1526,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 +                neck_vel_deg_s = 0.f;
 +                neck_ramp = {};
 +                neck_cmd_deg = neck_target_deg = std::min(neck_actual, neck_max_deg);
-+                bubin_log("头部已稳定回平，允许下降");
++                infantry_tunnel_log("头部已稳定回平，允许下降");
 +            }
 +        }
 +
@@ -1546,29 +1546,29 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
                  neck_cmd_deg - neck_actual, neck_vel_deg, neck_approach_timeout_s,
                  neck_stall_timeout_s)) {
 @@ -1716,25 +1616,22 @@
-         const float neck_rate = dynamic ? neck_plan_deg_s * kBubinDeg2Rad : 0.f;
+         const float neck_rate = dynamic ? neck_plan_deg_s * kInfantryTunnelDeg2Rad : 0.f;
          const float neck_acc = dynamic && neck_rate != 0.f
-             ? std::clamp(neck_ramp.accel, -700.f, 700.f) * kBubinDeg2Rad : 0.f;
+             ? std::clamp(neck_ramp.accel, -700.f, 700.f) * kInfantryTunnelDeg2Rad : 0.f;
 +        // 升降、末段与保持共用重力补偿和位置环，切换时不附加顶压力矩。
-         BubinPitch::MitCommand neck_out;
+         InfantryTunnelPitch::MitCommand neck_out;
 -        if (neck_state == NeckState::Hold || neck_state == NeckState::Release) {
 -            const float trim = neck_state == NeckState::Hold ? neck_hold_trim_nm : 0.f;
 -            neck_model_nm = gravity_hold_nm + preload_nm + trim;
 -            neck_integral = 0.f;
--            neck_out = BubinPitch::mit_command(0, neck_fb.data.velocity, neck_motor.kd_,
+-            neck_out = InfantryTunnelPitch::mit_command(0, neck_fb.data.velocity, neck_motor.kd_,
 -                neck_model_nm, tune.neck_max_torque_nm, neck_integral, 0.f);
 -        } else {
 +        {
-             const float err = (neck_cmd_deg - neck_actual) * kBubinDeg2Rad;
-             const float motion_rate = approaching ? approach_plan * kBubinDeg2Rad : neck_rate;
+             const float err = (neck_cmd_deg - neck_actual) * kInfantryTunnelDeg2Rad;
+             const float motion_rate = approaching ? approach_plan * kInfantryTunnelDeg2Rad : neck_rate;
              const float ff_weight = approaching ? approach_ff : 1.f;
              const float vel = tune.neck_vel_ff * motion_rate * ff_weight;
-             const float gravity = tune.neck_gravity_scale * BubinPitch::neck_gravity(neck_fb.data.position);
+             const float gravity = tune.neck_gravity_scale * InfantryTunnelPitch::neck_gravity(neck_fb.data.position);
              const float inertia = std::clamp(tune.neck_accel_ff * neck_acc, -.65f, .65f);
 -            neck_model_nm = gravity + support_blend * (gravity_hold_nm - gravity)
 -                          + inertia + tune.neck_friction_ff * std::tanh(motion_rate / .16f) * ff_weight;
 -            support_blend = std::max(0.f, support_blend - dt / .15f);
--            const float p = BubinPitch::tracking_torque(tune.neck_pos_kp * err, motion_rate,
+-            const float p = InfantryTunnelPitch::tracking_torque(tune.neck_pos_kp * err, motion_rate,
 -                                                         neck_fb.data.velocity);
 +            gravity_hold_nm = holding ? gravity : 0.f;
 +            neck_model_nm = gravity + inertia + tune.neck_friction_ff * std::tanh(motion_rate / .16f) * ff_weight;
@@ -1576,7 +1576,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 +            neck_hold_trim_nm = holding ? std::clamp(tune.neck_hold_kp_nm_per_deg *
 +                (neck_cmd_deg - neck_actual), -trim_max, trim_max) : 0.f;
 +            const float p = holding ? neck_hold_trim_nm :
-+                BubinPitch::tracking_torque(tune.neck_pos_kp * err, motion_rate, neck_fb.data.velocity);
++                InfantryTunnelPitch::tracking_torque(tune.neck_pos_kp * err, motion_rate, neck_fb.data.velocity);
              const float damp = free_neck ? tune.neck_damp_nm_s_per_rad * (vel - neck_fb.data.velocity) : 0.f;
              const bool descending = dynamic && neck_key_dir < 0 && now_s - neck_key_time_s <= key_hold_s &&
                                      tune.neck_down_speed_deg_s > 0.f && !encoder_at_min && !encoder_at_max;
@@ -1592,39 +1592,39 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -                : tune.neck_max_torque_nm;
 -            const bool freeze_i = (low && err < 0.f) || (approaching && approach_plan == 0.f);
 +            const bool freeze_i = stale || (low && err < 0.f) || (approaching && !level_ok);
-             neck_out = BubinPitch::mit_command(vel, neck_fb.data.velocity, neck_motor.kd_,
+             neck_out = InfantryTunnelPitch::mit_command(vel, neck_fb.data.velocity, neck_motor.kd_,
 -                neck_model_nm + p + damp + bottom_trim, limit, neck_integral,
 +                neck_model_nm + p + damp + bottom_trim, tune.neck_max_torque_nm, neck_integral,
                  freeze_i ? 0.f : tune.neck_ki * err * dt, low);
          }
  
 @@ -1933,7 +1824,7 @@
-             robot_set->bubin_imu_roll_deg = iok ? roll_deg : 0.0f;
-             robot_set->bubin_imu_yaw_deg = iok ? imu_yaw_deg : 0.0f;
-             robot_set->bubin_gravity_hold_nm = gravity_hold_nm;
--            robot_set->bubin_preload_nm = preload_nm;
-+            robot_set->bubin_preload_nm = 0.f;
-             robot_set->bubin_neck_hold_trim_nm = neck_hold_trim_nm;
-             robot_set->bubin_neck_frozen = neck_frozen;
-             robot_set->bubin_level_paused = level_paused;
+             robot_set->infantry_tunnel_imu_roll_deg = iok ? roll_deg : 0.0f;
+             robot_set->infantry_tunnel_imu_yaw_deg = iok ? imu_yaw_deg : 0.0f;
+             robot_set->infantry_tunnel_gravity_hold_nm = gravity_hold_nm;
+-            robot_set->infantry_tunnel_preload_nm = preload_nm;
++            robot_set->infantry_tunnel_preload_nm = 0.f;
+             robot_set->infantry_tunnel_neck_hold_trim_nm = neck_hold_trim_nm;
+             robot_set->infantry_tunnel_neck_frozen = neck_frozen;
+             robot_set->infantry_tunnel_level_paused = level_paused;
 @@ -2273,7 +2164,7 @@
-                   << "," << bubin_yaw_rel_deg()
+                   << "," << infantry_tunnel_yaw_rel_deg()
                    << "," << yaw_target_deg << "," << yaw_cmd_deg << "," << yfb.data.torque
                    << "," << (pv ? pitch_deg : 0.0f)
 -                  << "," << gravity_hold_nm << "," << preload_nm << "," << neck_hold_trim_nm
 +                  << "," << gravity_hold_nm << "," << 0.f << "," << neck_hold_trim_nm
                    << "," << (friction_ready_snap ? 1 : 0)
                    << "," << yaw_world_deg << "," << yaw_world_target_deg
-                   << "," << yaw_world_control << "," << yfb.data.velocity * kBubinRad2Deg
---- a/tests/bubin_pitch_test.cc
-+++ b/tests/bubin_pitch_test.cc
+                   << "," << yaw_world_control << "," << yfb.data.velocity * kInfantryTunnelRad2Deg
+--- a/tests/infantry_tunnel_pitch_test.cc
++++ b/tests/infantry_tunnel_pitch_test.cc
 @@ -59,9 +59,9 @@
          assert(std::abs(g.head_plan_deg_s - head_speed) < .001f);
      }
  
 -    void contact() {
 +    void reach_top() {
-         neck = Config::Bubin::neck_max_deg;
+         neck = Config::InfantryTunnel::neck_max_deg;
 -        torque = 3.5f;
 +        torque = 0.f;  // Position hold must not depend on contact torque.
          for (int i = 0; i < 60; ++i) step(S2_MIDDLE, 0);
@@ -1746,7 +1746,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -                assert(g.neck_state == Neck::Approach && std::abs(g.neck_plan_deg_s-expected)<.001f);
 -                if (room == 0.f) assert(!g.neck_mit_vel_rad_s);
 -                else assert(g.neck_mit_vel_rad_s > 0.f && g.neck_mit_vel_rad_s < expected*rad);
--                g.robot_set->bubin_tune.neck_speed_deg_s = 7.f;
+-                g.robot_set->infantry_tunnel_tune.neck_speed_deg_s = 7.f;
 -                r.step(S2_MIDDLE,0);
 -                assert(g.neck_plan_deg_s == 7.f);
 -            }
@@ -1813,11 +1813,11 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -        Rig r(neck_max_deg);
 -        r.torque = 3.4f;
 -        r.g.neck_integral = 2.f;
--        r.g.robot_set->bubin_tune.neck_max_torque_nm = 2.7f;
+-        r.g.robot_set->infantry_tunnel_tune.neck_max_torque_nm = 2.7f;
 -        for(int i=0; i<48; ++i) r.step(S2_MIDDLE,0);
 -        assert(r.g.contact_since_s >= 0. && r.g.neck_tff_log <= 2.7f);
 -        r.g.now_s += .030;
--        r.g.bubin_demo_tick(.030f);
+-        r.g.infantry_tunnel_demo_tick(.030f);
 -        assert(r.g.neck_state == Neck::Approach && r.g.contact_since_s < 0.);
 -        assert(!r.g.neck_plan_deg_s && !r.g.neck_mit_vel_rad_s && r.g.neck_tff_log <= 2.7f);
 +        for(int i=0;i<45;++i) r.step(S2_MIDDLE,0);
@@ -1825,8 +1825,8 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 +        assert(g.neck_state == Neck::Approach && g.neck_guard.top.start < 0.);
 +        for(int i=0;i<55;++i) r.step(S2_MIDDLE,0);
 +        assert(g.neck_state == Neck::Hold && g.mode=='B');
-+        g.bubin_publish_telemetry();
-+        assert(!g.robot_set->bubin_preload_nm);
++        g.infantry_tunnel_publish_telemetry();
++        assert(!g.robot_set->infantry_tunnel_preload_nm);
 +        r.neck = neck_max_deg + .8f;
 +        r.step(S2_MIDDLE,0);
 +        assert(g.neck_hold_trim_nm < 0.f && g.neck_cmd_deg == neck_max_deg);
@@ -1879,7 +1879,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -        r.contact();
 +        r.reach_top();
          auto& g = r.g;
-         auto& tune = g.robot_set->bubin_tune;
+         auto& tune = g.robot_set->infantry_tunnel_tune;
          tune.head_jog_speed_deg_s = 40.f;
 @@ -747,7 +696,7 @@
      for (float sign : {-1.f,1.f}) {
@@ -1908,8 +1908,8 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
      for (float sign : {-1.f, 1.f}) {
          Rig r(neck_max_deg);
          auto& g = r.g;
---- a/tests/bubin_pitch_dynamics.cc
-+++ b/tests/bubin_pitch_dynamics.cc
+--- a/tests/infantry_tunnel_pitch_dynamics.cc
++++ b/tests/infantry_tunnel_pitch_dynamics.cc
 @@ -48,8 +48,7 @@
      Load L;
      double n=low, h=head_at_top+low-top;  // degrees
@@ -1972,9 +1972,9 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
              max_p > 3. || approach_v > 18.) return false;
 -        if (sw==S2_MIDDLE && (impact_v<=0. || impact_v>13. || approach_s>.88 ||
 -            approach_sat_s>0. || confirm_peak<=0. || confirm_peak>3.5 || drop>.05)) return false;
-+        if (sw==S2_MIDDLE && (peak_n >= Config::Bubin::neck_high_trip_deg ||
-+            std::abs(n-top)>Config::Bubin::neck_top_tol_deg || approach_s>Config::Bubin::neck_approach_timeout_s ||
-+            approach_sat_s>0. || confirm_peak<=0. || confirm_peak>Config::Bubin::neck_max_torque_nm)) return false;
++        if (sw==S2_MIDDLE && (peak_n >= Config::InfantryTunnel::neck_high_trip_deg ||
++            std::abs(n-top)>Config::InfantryTunnel::neck_top_tol_deg || approach_s>Config::InfantryTunnel::neck_approach_timeout_s ||
++            approach_sat_s>0. || confirm_peak<=0. || confirm_peak>Config::InfantryTunnel::neck_max_torque_nm)) return false;
          if(sw==S2_MIDDLE && (up_min<4. || head_min<4. || head_drop>2. || up_min==1e3)) return false;
          if(!legacy && sw==S2_MIDDLE && (up_min<10. || head_min<10. ||
              up_rebound > (n0<-130. ? 6. : 9.))) return false;
@@ -1982,7 +1982,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
          return reached && g.armed;
      }
 -    bool raise_to_stop(double angle) {
--        using namespace Config::Bubin;
+-        using namespace Config::InfantryTunnel;
 -        stop=angle;
 -        double at80=-1, contact=-1;
 -        bool sampled=false;
@@ -2010,7 +2010,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 -        return g.armed && g.neck_state==State::Hold && g.mode=='B' && sampled &&
 -               at80>0 && contact>at80 && impact_v>0 && impact_v<=13. && drop<=.05 &&
 -               g.now_s-contact>=contact_confirm_s && contact-at80<=.680 && g.now_s-at80<=1.;
-+            if(g.neck_cmd_deg>top+.001 || peak_n>=Config::Bubin::neck_high_trip_deg) return false;
++            if(g.neck_cmd_deg>top+.001 || peak_n>=Config::InfantryTunnel::neck_high_trip_deg) return false;
 +            if (g.neck_state==State::Hold) {
 +                if (reached<0) reached=g.now_s;
 +                if (g.now_s-reached>=2.) break;
@@ -2019,7 +2019,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 +        std::printf("%s no-stop start=%.2f peak=%.3f end=%.3f B=%.3f armed=%d\n",
 +                    L.name,initial,peak_n,n,reached,int(g.armed));
 +        return g.armed && g.neck_state==State::Hold && g.mode=='B' && reached>0 &&
-+               g.now_s-reached>=2. && std::abs(n-top)<=Config::Bubin::neck_top_tol_deg;
++               g.now_s-reached>=2. && std::abs(n-top)<=Config::InfantryTunnel::neck_top_tol_deg;
      }
      bool lower_with_drag(double center, double torque) {
          for(int j=0; j<1200 && g.armed && g.neck_state!=State::Hold; ++j) tick(S2_MIDDLE);
@@ -2031,8 +2031,8 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 +        g.neck_cmd_deg=g.neck_target_deg=n;
          g.gravity_hold_nm=nt=nload();
          ht=hload();
--        g.preload_nm=Config::Bubin::preload_torque_nm;
-+        g.neck_integral=nt-Gimbal::BubinPitch::neck_gravity(n*rad);
+-        g.preload_nm=Config::InfantryTunnel::preload_torque_nm;
++        g.neck_integral=nt-Gimbal::InfantryTunnelPitch::neck_gravity(n*rad);
          g.mode='B';
          g.neck_state=State::Hold;
      }
@@ -2087,7 +2087,7 @@ NUC 工程为 `/home/fish/Desktop/agkd/gkd-control-simpal`。检查时 7 个文�
 +        feedback(g.neck_motor, neck_max_deg);
 +        feedback(g.head_motor, neck_max_deg + encoder_rel_zero_deg);
          feedback(g.yaw_motor, encoder);
-         auto &rc = rs.bubin_rc;
+         auto &rc = rs.infantry_tunnel_rc;
          rc.s1 = S1_MIDDLE;
 ```
 

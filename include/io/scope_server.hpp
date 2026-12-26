@@ -7,7 +7,7 @@
 
 namespace IO
 {
-    // 新步兵在线调参/实时示波器 TCP 服务（默认端口 9001）
+    // 过洞步兵在线调参/实时示波器 TCP 服务（默认端口 9001）
     // 文本行协议：
     //   服务端 -> GUI: HELLO / CH / PAR / RATE / D（遥测数据）
     //   GUI -> 服务端: SET <name> <value> / GET / ESTOP / PING

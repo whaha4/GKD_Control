@@ -16,7 +16,7 @@ namespace Shoot
         Pid::PidConfig friction_speed_pid_config;
         Pid::PidConfig trigger_speed_pid_config;
         int gimbal_id;
-        // CONFIG_BUBIN：拨弹 DM4310（速度模式）
+        // CONFIG_INFANTRY_TUNNEL：拨弹 DM4310（速度模式）
         std::optional<Hardware::DMMotorConfig> dm_trigger_motor_config;
     };
 

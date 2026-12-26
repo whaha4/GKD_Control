@@ -5,7 +5,6 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -22,15 +21,15 @@ namespace IO
        public:
         Server_socket_interface(std::string name);
         ~Server_socket_interface();
-        void task();
+        void task(bool accept_control = true);
         void add_client(uint8_t header, std::string ip, int port);
 
         template<typename T>
-        void send(const T &pkg) {
-            if (sockfd < 0) return;
+        bool send(const T &pkg) {
+            if (sockfd < 0) return false;
             uint8_t header = *(uint8_t *)(&pkg);
             const auto it = clients.find(header);
-            if (it == clients.end()) return;
+            if (it == clients.end()) return false;
             auto n = sendto(
                 sockfd,
                 (const char *)(&pkg),
@@ -38,17 +37,13 @@ namespace IO
                 MSG_CONFIRM | MSG_DONTWAIT,
                 (const struct sockaddr *)&it->second,
                 sizeof(it->second));
-            if(n == -1) {
-                LOG_ERR("error socket send");
-            }  
+            if (n == -1) LOG_ERR("UDP send failed\n");
+            return n == static_cast<ssize_t>(sizeof(pkg));
         }
 
        private:
-#ifdef CONFIG_BUBIN
-        std::atomic<bool> auto_aim_ready{false};
-#endif
         int64_t port_num;
-        int sockfd;
+        int sockfd = -1;
 
         sockaddr_in serv_addr;
         std::map<uint8_t, sockaddr_in> clients;

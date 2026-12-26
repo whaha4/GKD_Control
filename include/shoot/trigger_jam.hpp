@@ -5,7 +5,7 @@
 #include <cstdint>
 
 namespace Shoot {
-// bubin 拨弹 DM4310（速度模式）卡弹检测与短暂反转脱困。
+// infantry_tunnel 拨弹 DM4310（速度模式）卡弹检测与短暂反转脱困。
 // 前进指令下力矩长时间高于阈值即判定为卡弹（不再看速度）：反向转一段“back_time”
 // 把挤住的弹丸退开，然后恢复前进。连续多次反转仍卡住则报故障，交给外部锁定。
 struct TriggerJam {

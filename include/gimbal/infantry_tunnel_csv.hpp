@@ -11,7 +11,7 @@
 
 namespace Gimbal {
 // 单生产者（控制线程）和单消费者（文件线程）。磁盘阻塞时丢行，不堵塞控制。
-class BubinCsv {
+class InfantryTunnelCsv {
     static constexpr unsigned capacity = 256;
     std::array<std::string, capacity> rows;
     std::atomic<unsigned> in{0}, out{0};

@@ -5,7 +5,7 @@
 #include <mutex>
 #include "io.hpp"
 #include "referee_runtime.hpp"
-#ifdef CONFIG_BUBIN
+#ifdef CONFIG_INFANTRY_TUNNEL
 #include "robot_type_config.hpp"
 #endif
 #include "serial_interface.hpp"
@@ -46,12 +46,11 @@ namespace Device
         const fp32 key_vy = ((pkg.key & KEY_W) != 0) - ((pkg.key & KEY_S) != 0);
         const bool spin_pressed = (pkg.key & KEY_R) != 0;
         const bool toggle_spin = spin_pressed && !spin_key_pressed_last;
-        const bool mouse_aim [[maybe_unused]] = pkg.mouse_r != 0;
         constexpr fp32 key_speed = 1.2f;
 #endif
-#ifdef CONFIG_BUBIN
-        // 新步兵：记录每帧有效性和连续回中中断；
-        // 武装/归位/模式/射击状态机由 GimbalT 的 CONFIG_BUBIN 分支统一处理。
+#ifdef CONFIG_INFANTRY_TUNNEL
+        // 过洞步兵：记录每帧有效性和连续回中中断；
+        // 武装/归位/模式/射击状态机由 GimbalT 的 CONFIG_INFANTRY_TUNNEL 分支统一处理。
         // 保持和 Python 版 Remote 相同的有效范围检查。
         const bool valid = pkg.ch0 >= -700 && pkg.ch0 <= 700 &&
                            pkg.ch1 >= -700 && pkg.ch1 <= 700 &&
@@ -62,17 +61,36 @@ namespace Device
                            pkg.s2 >= 1 && pkg.s2 <= 3;
         const uint64_t now_ms = RefereeRuntime::now_ms();
         {
-            std::lock_guard lock(robot_set->bubin_mtx);
-            auto &rc = robot_set->bubin_rc;
+            std::lock_guard lock(robot_set->infantry_tunnel_mtx);
+            auto &rc = robot_set->infantry_tunnel_rc;
             // 间隔已超时的首帧不能掩盖掉线，即使底盘线程刚好错过了超时点。
-            const bool continuous = valid && rc.fresh(now_ms, Config::Bubin::rc_timeout_ms);
-            const bool normal = robot_set->bubin_normal_controls();
-            BubinSafety::drive_allowed(*robot_set, continuous, normal || pkg.s2 != S2_UP);
-            const bool was_trigger = robot_set->bubin_shoot.trigger;
-            robot_set->bubin_shoot.update(normal && continuous && robot_set->bubin_shoot_allowed &&
-                                          !robot_set->bubin_fault,
-                                          pkg.s2 == S2_UP, pkg.s1 == S1_UP, pkg.s1 == S1_MIDDLE);
-            if (!was_trigger && robot_set->bubin_shoot.trigger) ++robot_set->bubin_trigger_epoch;
+            const bool continuous = valid && rc.fresh(now_ms, Config::InfantryTunnel::rc_timeout_ms);
+            const bool normal = robot_set->infantry_tunnel_normal_controls();
+            if (!continuous || !normal || !robot_set->infantry_tunnel_armed || robot_set->infantry_tunnel_homing ||
+                robot_set->infantry_tunnel_fault) {
+                rc.unlocked = false;
+            } else if (pkg.s1 == S1_DOWN && pkg.s2 == S2_DOWN && pkg.ch4 == ROLL_UP_MAX) {
+                rc.unlocked = true;
+            }
+            const bool driving = InfantryTunnelSafety::drive_allowed(*robot_set, continuous, normal || pkg.s2 != S2_UP);
+            const bool spin_allowed = Config::InfantryTunnel::chassis_output_enabled && normal && driving &&
+                                      robot_set->infantry_tunnel_yaw_world_control &&
+                                      pkg.s2 != S2_DOWN && pkg.s1 != S1_DOWN;
+            if (!spin_allowed) {
+                robot_set->spin_state = false;
+            } else if (pkg.s1 != rc.s1) {
+                robot_set->spin_state = pkg.s1 == S1_UP;
+            } else if (pkg.s1 == S1_MIDDLE && toggle_spin) {
+                robot_set->spin_state = !robot_set->spin_state;
+            }
+            spin_key_pressed_last = spin_pressed;
+            auto &shoot = robot_set->infantry_tunnel_shoot;
+            if (pkg.s1 != rc.s1) shoot.reset_trigger();
+            const bool manual = pkg.s1 == S1_MIDDLE && !robot_set->spin_state;
+            const bool aiming = pkg.s1 == S1_DOWN && robot_set->is_aiming;
+            shoot.update(normal && continuous && robot_set->infantry_tunnel_shoot_allowed &&
+                         !robot_set->infantry_tunnel_fault, pkg.s2 == S2_UP, manual || aiming,
+                         std::abs(pkg.ch4) <= Config::InfantryTunnel::rc_deadband, pkg.ch4 == ROLL_DOWN_MAX);
             rc.ch0 = pkg.ch0;
             rc.ch1 = pkg.ch1;
             rc.ch2 = pkg.ch2;
@@ -80,30 +98,29 @@ namespace Device
             rc.ch4 = pkg.ch4;
             rc.s1 = pkg.s1;
             rc.s2 = pkg.s2;
-            // 自瞄开关：S2 上位（摩擦轮已起转）且 S1 回中后再上位，正常驾驶时生效。
-            robot_set->auto_aim_status = valid && normal && robot_set->bubin_shoot.trigger;
-            if (!robot_set->auto_aim_status || !continuous) {
-                robot_set->is_aiming = false;
-                robot_set->cv_fire = false;
-            }
-            // 首次使能与复位仍要求 S2 离开上位。
-            rc.stamp(now_ms, valid, pkg.s2 != S2_UP, Config::Bubin::rc_deadband,
-                     Config::Bubin::rc_timeout_ms);
+            robot_set->auto_aim_status = normal && driving && pkg.s1 == S1_DOWN && pkg.s2 == S2_UP;
+            if (!robot_set->auto_aim_status) robot_set->clear_vision();
+            const bool neutral_switches = normal ? pkg.s1 == S1_MIDDLE && pkg.s2 == S2_MIDDLE &&
+                std::abs(pkg.ch4) <= Config::InfantryTunnel::rc_deadband : pkg.s2 != S2_UP;
+            rc.stamp(now_ms, valid, neutral_switches, Config::InfantryTunnel::rc_deadband,
+                     Config::InfantryTunnel::rc_timeout_ms);
 
-            using Config::Bubin::bubin_axis;
+            using Config::InfantryTunnel::infantry_tunnel_axis;
             if (pkg.key & (KEY_W | KEY_A | KEY_S | KEY_D)) {
                 robot_set->vx_set = key_vx * key_speed;
                 robot_set->vy_set = key_vy * key_speed;
             } else {
-                robot_set->vx_set = bubin_axis(pkg.ch3) * CHASSIS_SPEED_SCALE;
-                robot_set->vy_set = bubin_axis(pkg.ch2) * CHASSIS_SPEED_SCALE;
+                const auto speed = [](int channel) {
+                    return std::abs(channel) <= Config::InfantryTunnel::rc_deadband ? 0.f :
+                           channel / RC_SCALE * CHASSIS_SPEED_SCALE;
+                };
+                robot_set->vx_set = speed(pkg.ch3);
+                robot_set->vy_set = speed(pkg.ch2);
             }
 
-            if (toggle_spin) robot_set->spin_state = !robot_set->spin_state;
-            spin_key_pressed_last = spin_pressed;
             robot_set->wz_set = robot_set->spin_state ? spin_speed :
-                (M_PIf / 180.f) * Config::Bubin::yaw_ch0_sign *
-                bubin_axis(pkg.ch0) * Config::Bubin::yaw_rc_speed_deg_s;
+                (M_PIf / 180.f) * Config::InfantryTunnel::yaw_ch0_sign *
+                infantry_tunnel_axis(pkg.ch0) * Config::InfantryTunnel::yaw_rc_speed_deg_s;
         }
 #else
         static bool spin_enabled = false;
@@ -142,7 +159,7 @@ namespace Device
         }
 
         if (shooter_output_enabled) robot_set->friction_open = true;
-        robot_set->auto_aim_status = mouse_aim || (pkg.s1 == S1_DOWN && pkg.s2 == S2_UP);
+        robot_set->auto_aim_status = pkg.mouse_r != 0 || (pkg.s1 == S1_DOWN && pkg.s2 == S2_UP);
 
         if (pkg.mouse_l || pkg.ch4 == ROLL_DOWN_MAX) {
             robot_set->shoot_open = SHOOT_PERMISSION_GIMBAL1;

@@ -1,7 +1,7 @@
 #include "gimbal/yaw_cascade.hpp"
 #include <cassert>
 
-using namespace Gimbal::BubinYaw;
+using namespace Gimbal::InfantryTunnelYaw;
 using namespace std::chrono_literals;
 
 struct Tune {

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "bubin_yaw.hpp"
+#include "infantry_tunnel_yaw.hpp"
 #include "control/ramp.hpp"
 #include <chrono>
 #include <cmath>
@@ -9,7 +9,16 @@
 #include <sstream>
 #include <string>
 
-namespace Gimbal::BubinYaw {
+namespace Gimbal::InfantryTunnelYaw {
+inline float advance_heading(float &goal, float heading, float rate, float dt, float vmax, float kp) {
+    const float lead = wrap(goal - heading);
+    const float span = std::min(vmax / kp, 179.99f);
+    const float advance = std::clamp(rate * dt, std::min(0.f, -span - lead),
+                                    std::max(0.f, span - lead));
+    goal = wrap(goal + advance);
+    return advance;
+}
+
 // Absolute deadlines keep the two rates aligned. A late wakeup processes
 // one sample with the measured dt and skips missed slots.
 struct ControlSchedule {
@@ -86,7 +95,7 @@ struct CascadePid {
 };
 
 // Only the gimbal thread advances the PID. Scope updates the B-mode
-// reference under the same Robot_set::bubin_mtx as the control thread.
+// reference under the same Robot_set::infantry_tunnel_mtx as the control thread.
 struct Cascade : CascadePid {
     WorldRate relative_rate; // A 模式 ID7 速度，切换参考系时随 reset() 清空。
     static constexpr float max_world_rate = 2000.f; // °/s
@@ -237,13 +246,7 @@ struct Cascade : CascadePid {
             stick_rate = x.stick * vmax;
             // Stop winding up a moving reference at the position loop's speed
             // limit. Never wrap a stalled target into the opposite direction.
-            const float lead = wrap(goal - world);
-            const float span = std::min(vmax / kp, 179.99f);
-            const float delta = stick_rate * x.dt;
-            const float advance = std::clamp(delta, std::min(0.f, -span - lead),
-                                                    std::max(0.f, span - lead));
-            goal = wrap(goal + advance);
-            return advance / x.dt;
+            return advance_heading(goal, world, stick_rate, x.dt, vmax, kp) / x.dt;
         } else if (phase == manual) {
             phase = holding;
             stick_rate = 0;
@@ -292,4 +295,4 @@ struct Cascade : CascadePid {
                 phase != turning && phase != oscillating;
     }
 };
-} // namespace Gimbal::BubinYaw
+} // namespace Gimbal::InfantryTunnelYaw

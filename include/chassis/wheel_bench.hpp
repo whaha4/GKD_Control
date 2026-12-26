@@ -7,7 +7,7 @@
 #include <string>
 
 namespace Chassis {
-    // Guarded by Robot_set::bubin_mtx. Only a local startup option can enter bench mode.
+    // Guarded by Robot_set::infantry_tunnel_mtx. Only a local startup option can enter bench mode.
     struct WheelBench {
         using Clock = std::chrono::steady_clock;
         bool enabled = false;

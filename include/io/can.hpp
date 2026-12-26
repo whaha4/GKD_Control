@@ -16,6 +16,7 @@
 #include <shared_mutex>
 
 #include "io_callback.hpp"
+#include "link_log.hpp"
 #include "types.hpp"
 
 namespace IO
@@ -32,7 +33,8 @@ namespace IO
        private:
         bool init_locked(const char *can_channel);
         void close_locked();
-        bool try_reconnect(const char *source, int error_code);
+        bool try_reconnect();
+        void report_error(const char *operation, int error);
         static bool should_reconnect(int error_code);
 
         sockaddr_can *addr;
@@ -42,11 +44,10 @@ namespace IO
         int soket_id;
         std::atomic<bool> init_flag;
         std::string can_channel_;
-        std::atomic<uint32_t> send_fail_count_;
+        LinkLog link;
         std::atomic<bool> reconnect_requested_;
         std::shared_mutex socket_mutex_;
         std::chrono::steady_clock::time_point last_reconnect_attempt_;
-        static constexpr uint32_t kSendRecoverThreshold = 2000;
         static constexpr auto kReconnectInterval = std::chrono::milliseconds(200);
         static constexpr auto kReadTimeout = std::chrono::milliseconds(100);
 

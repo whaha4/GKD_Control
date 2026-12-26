@@ -116,10 +116,10 @@ from pathlib import Path
 import csv,hashlib,socket,subprocess,sys
 root=Path('/home/fish/Desktop/agkd/GKD_Control_bubin/build')
 if socket.gethostname()!='fish-NUC' or root.resolve(strict=True)!=root:sys.exit('HOST')
-if subprocess.run(['pgrep','-x','bubin'],stdout=subprocess.DEVNULL).returncode!=1:
+if subprocess.run(['pgrep','-x','infantry_tunnel|bubin'],stdout=subprocess.DEVNULL).returncode!=1:
     print('ACTIVE')
     sys.exit(0)
-for p in sorted(root.glob('bubin_robot_*.csv'),reverse=True):
+for p in sorted([*root.glob('infantry_tunnel_robot_*.csv'), *root.glob('bubin_robot_*.csv')],key=lambda path: path.name[-19:],reverse=True):
     if not p.is_file() or p.resolve()!=p:continue
     with p.open(encoding='utf-8-sig') as f:r=next(csv.DictReader(f),{})
     if r.get('ys_fine')!='1':continue
@@ -147,7 +147,7 @@ def download():
     if header == b"EMPTY":
         raise ValueError("NUC 上还没有精调 CSV")
     name, _, digest = header.decode("ascii").partition(" ")
-    if not re.fullmatch(r"bubin_robot_\d{8}_\d{6}\.csv", name) or hashlib.sha256(data).hexdigest() != digest:
+    if not re.fullmatch(r"(?:infantry_tunnel|bubin)_robot_\d{8}_\d{6}\.csv", name) or hashlib.sha256(data).hexdigest() != digest:
         raise ValueError("下载文件校验失败")
     CACHE.mkdir(parents=True, exist_ok=True)
     path = CACHE / name
@@ -341,7 +341,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     window = tk.Tk()
     app = Replay(window)
-    cached = sorted(CACHE.glob("bubin_robot_*.csv"), reverse=True)
+    cached = sorted([*CACHE.glob("infantry_tunnel_robot_*.csv"), *CACHE.glob("bubin_robot_*.csv")], key=lambda path: path.name[-19:], reverse=True)
     if args.fetch or args.csv or cached:
         app.load(None if args.fetch else args.csv or cached[0])
     window.mainloop()

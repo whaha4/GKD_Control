@@ -1,3 +1,5 @@
+[过洞步兵 infantry_tunnel：设备命名、开机启动与验收](deploy/README.md) · [遥控和视觉授权](doc/infantry_tunnel_rc.md)
+
 # GKD 电视一体电控部分代码
 - 本项目是为哨兵开发的电视一体代码的衍生泛用版本。
 
@@ -35,6 +37,8 @@ XMake 是一个基于 Lua 的轻量级跨平台构建工具，使用 xmake.lua �
 `curl -fsSL https://xmake.io/shget.text | bash`
 
 ### 1.设置编译选项
+
+过洞步兵首次配置用 `xmake f --type=infantry_tunnel`，再运行 `xmake`。默认编译 Debug，`./run.sh` 默认启动 Debug，开启终端和 CSV 日志。已有 Release 配置时用 `xmake f -m debug --type=infantry_tunnel` 切回 Debug。普通驾驶不启动在线调参服务。
 
 ```bash
 xmake config --type=<type> --mode=<debug/release>

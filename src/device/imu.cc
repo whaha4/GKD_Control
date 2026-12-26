@@ -17,7 +17,7 @@ namespace Device
             LOG_ERR("IMU Error: no serial named %s\n", serial_name.c_str());
             return;
         }
-#ifdef CONFIG_BUBIN
+#ifdef CONFIG_INFANTRY_TUNNEL
         serial_interface->register_callback<Types::ReceivePacket_DmImu>(
             [&](const Types::ReceivePacket_DmImu &rp) { unpack_dm(rp); });
 #else
@@ -26,7 +26,7 @@ namespace Device
 #endif
     }
 
-#ifdef CONFIG_BUBIN
+#ifdef CONFIG_INFANTRY_TUNNEL
     IMU::Sample IMU::snapshot(float max_age_s) const {
         std::lock_guard lock(dm_mutex);
         const auto now = Clock::now();

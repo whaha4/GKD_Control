@@ -161,7 +161,7 @@ class Scope:
         title = box(panel)
         title.pack(fill="x")
         label(title, "底盘电机", 17, bold=True).pack(side="left")
-        label(title, "M3508    /    can0", 13, MUTED).pack(side="right")
+        label(title, "M3508    /    CAN_CHASSIS", 13, MUTED).pack(side="right")
         grid = box(panel)
         grid.pack(fill="x", pady=(8, 0))
         grid.columnconfigure((0, 1), weight=1, uniform="wheel")
@@ -529,7 +529,7 @@ class Scope:
         return bool(self.rows and self.rows[-1].get("yc_continuous"))
 
     def drive_pd(self):
-        return not self.sock or ("follow_turn_limit_mps" in self.wire.all_params and
+        return bool(self.sock) and ("follow_turn_limit_mps" in self.wire.all_params and
                                  not (self.rows and self.rows[-1].get("ys_enabled")))
 
     def proportional_follow(self):
@@ -1646,7 +1646,7 @@ class Scope:
         if not rows:
             self.log("暂无数据可导出", True)
             return
-        name = ("sim" if self.sim else "bubin") + time.strftime("_%Y%m%d_%H%M%S.csv")
+        name = ("sim" if self.sim else "infantry_tunnel") + time.strftime("_%Y%m%d_%H%M%S.csv")
         path = filedialog.asksaveasfilename(defaultextension=".csv", initialfile=name,
                                             filetypes=[("CSV", "*.csv")])
         if path:

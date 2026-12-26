@@ -173,7 +173,7 @@ public:
 
         client_socket = socket(AF_INET, SOCK_DGRAM, 0); 
         if (client_socket < 0) {
-            std::cout << "socket创建失败" << std::endl;
+            std::cout << "Socket creation failed" << std::endl;
         }
 
         sockaddr_in server_addr;
