@@ -115,7 +115,6 @@ namespace Config
         inline constexpr float yaw_angle_ki = .2f; // (deg/s) / (deg·s)
         inline constexpr float yaw_angle_kd = .2f; // (deg/s) / (deg/s)
         inline constexpr float yaw_rate_kp = 1.5f;  // Nm / (rad/s)
-        inline constexpr float yaw_mode_a_rate_kp = 1.0f;  // 仅普通 A 模式，归位期间沿用 yaw_rate_kp
         inline constexpr float yaw_rate_ki = .6f;   // Nm / rad
         inline constexpr float yaw_rate_kd = .008f; // Nm / (rad/s²)
         inline constexpr float yaw_rate_limit = 420.f; // B 模式世界角速度指令上限，deg/s
@@ -125,7 +124,10 @@ namespace Config
         inline constexpr float yaw_bench_torque_nm = 5.f; // 保留旧台架基线
         inline constexpr float yaw_damp_nm_s_per_rad = 0.7f;
         inline constexpr float yaw_rate_ff = 0.6f;
-        // A 模式和归位。编码器环不积分，默认只使用电机内部的 MIT 阻尼。
+        // A 模式独立的编码器串级 PID。归零另用相对角 PD 和 MIT 阻尼。
+        inline constexpr float yaw_mode_a_angle_kp = 4.5f, yaw_mode_a_angle_ki = .2f, yaw_mode_a_angle_kd = .2f;
+        inline constexpr float yaw_mode_a_rate_kp = 1.f, yaw_mode_a_rate_ki = .6f, yaw_mode_a_rate_kd = .008f;
+        inline constexpr float yaw_mode_a_limit_nm = Hardware::DMProtocol::kDM4310.tmax;
         inline constexpr float yaw_home_speed_deg_s = 120.0f;
         inline constexpr float yaw_home_limit_nm = 5.0f; // 仅归零时的 MIT 前馈力矩上限
         inline constexpr float yaw_rel_speed_deg_s = 30.0f; // A 模式及归零前保持

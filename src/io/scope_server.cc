@@ -72,6 +72,13 @@ namespace IO
             {"yaw_rate_kp", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_rate_kp), -kGainMax, kGainMax},
             {"yaw_rate_ki", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_rate_ki), -kGainMax, kGainMax},
             {"yaw_rate_kd", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_rate_kd), -kGainMax, kGainMax},
+            {"yaw_mode_a_angle_kp", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_mode_a_angle_kp), -kGainMax, kGainMax},
+            {"yaw_mode_a_angle_ki", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_mode_a_angle_ki), -kGainMax, kGainMax},
+            {"yaw_mode_a_angle_kd", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_mode_a_angle_kd), -kGainMax, kGainMax},
+            {"yaw_mode_a_rate_kp", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_mode_a_rate_kp), -kGainMax, kGainMax},
+            {"yaw_mode_a_rate_ki", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_mode_a_rate_ki), -kGainMax, kGainMax},
+            {"yaw_mode_a_rate_kd", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_mode_a_rate_kd), -kGainMax, kGainMax},
+            {"yaw_mode_a_limit_nm", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_mode_a_limit_nm), 0.f, kYawMaxNm},
             {"yaw_rate_limit", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_rate_limit), 5.f, YawCascade::max_world_rate},
             {"yaw_tau_limit", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_tau_limit), .1f, kYawMaxNm},
             {"yaw_ki", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_ki), -kGainMax, kGainMax},
@@ -298,6 +305,7 @@ namespace IO
                 addi(rs.lock_count);
                 add(rs.lock_yaw_velocity_deg_s);
                 auto t = rs.infantry_tunnel_tune;
+                if (rs.yaw_cascade.relative_rate.valid) t.use_mode_a_yaw();
                 const auto &sweep = rs.yaw_sweep;
                 sweep.override_gains(t);
                 add(t.yaw_pos_kp);
@@ -370,7 +378,7 @@ namespace IO
                 add(c.rate_error);
                 addi(c.saturated);
                 add(t.yaw_angle_kp);
-                add(c.relative_rate.valid ? Config::InfantryTunnel::yaw_mode_a_rate_kp : t.yaw_rate_kp);
+                add(t.yaw_rate_kp);
                 add(t.yaw_rate_ki);
                 add(t.yaw_rate_limit);
                 add(t.yaw_tau_limit);

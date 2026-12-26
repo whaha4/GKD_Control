@@ -165,6 +165,9 @@ namespace Robot
             float yaw_pos_kp = 20.0f;
             float yaw_angle_kp = 4.5f, yaw_angle_ki = .2f, yaw_angle_kd = .2f;
             float yaw_rate_kp = 1.5f, yaw_rate_ki = .6f, yaw_rate_kd = .008f;
+            float yaw_mode_a_angle_kp = 4.5f, yaw_mode_a_angle_ki = .2f, yaw_mode_a_angle_kd = .2f;
+            float yaw_mode_a_rate_kp = 1.f, yaw_mode_a_rate_ki = .6f, yaw_mode_a_rate_kd = .008f;
+            float yaw_mode_a_limit_nm = 10.f;
             float yaw_rate_limit = 420.f, yaw_tau_limit = 10.f;
             float yaw_ki = 0.0f;
             float yaw_max_torque_nm = 10.f;
@@ -185,6 +188,17 @@ namespace Robot
             float trigger_jam_detect_s = 0.15f;
             float trigger_jam_back_speed_rad_s = 4.0f;
             float trigger_jam_back_time_s = 0.15f;
+
+            // Apply to a local snapshot only, leaving B-mode and homing settings intact.
+            void use_mode_a_yaw() {
+                yaw_angle_kp = yaw_mode_a_angle_kp;
+                yaw_angle_ki = yaw_mode_a_angle_ki;
+                yaw_angle_kd = yaw_mode_a_angle_kd;
+                yaw_rate_kp = yaw_mode_a_rate_kp;
+                yaw_rate_ki = yaw_mode_a_rate_ki;
+                yaw_rate_kd = yaw_mode_a_rate_kd;
+                yaw_rel_limit_nm = yaw_mode_a_limit_nm;
+            }
         };
         InfantryTunnel_tune infantry_tunnel_tune{};
 

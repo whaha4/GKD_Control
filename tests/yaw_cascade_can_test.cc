@@ -149,6 +149,74 @@ static void chassis_gain_test() {
     assert(!set("SET chassis_max_out 16385") && !set("SET chassis_max_iout 16385"));
 }
 
+static void mode_a_gain_test() {
+    using namespace Config::InfantryTunnel;
+    using Gimbal::InfantryTunnelYaw::rad;
+    Gimbal::GimbalT g{Config::gimbal_config};
+    g.robot_set = std::make_shared<Robot::Robot_set>();
+    auto &rs = *g.robot_set;
+    g.yaw_rela = &rs.gimbalT_1_yaw_reletive;
+    auto &c = rs.yaw_cascade;
+    rs.cascade_test = true;
+    const auto &t = rs.infantry_tunnel_tune;
+    assert(t.yaw_mode_a_limit_nm == 10.f && yaw_mode_a_limit_nm == 10.f);
+    assert(t.yaw_mode_a_rate_kp == 1.f && t.yaw_rate_kp == 1.5f);
+    std::string reply;
+    auto command = [&](const std::string &line) {
+        IO::handle_command(line, rs, reply, std::chrono::steady_clock::now());
+    };
+    for (const std::string key : {"yaw_mode_a_angle_kp", "yaw_mode_a_angle_ki", "yaw_mode_a_angle_kd",
+                                  "yaw_mode_a_rate_kp", "yaw_mode_a_rate_ki", "yaw_mode_a_rate_kd"}) {
+        for (const std::string value : {"0", "-10000", "10000"}) {
+            command("SET " + key + " " + value);
+            assert(reply.starts_with("OK SET"));
+            command("GET");
+            assert(reply.find(key + "=" + value + ",") != std::string::npos);
+        }
+    }
+    g.mode = 'A';
+    g.yaw_motor.data_.position = (yaw_zero_deg + 1.f) * rad;
+    auto tick = [&] { g.infantry_tunnel_yaw_tick(.001f, rs.infantry_tunnel_rc); };
+    tick();
+    assert(c.relative_rate.valid && c.output_limit == 10.f && c.torque == -10.f);
+    command("SET yaw_mode_a_limit_nm 10.1");
+    assert(reply.starts_with("ERR"));
+    command("SET yaw_mode_a_limit_nm 7");
+    tick();
+    assert(c.output_limit == 7.f && c.torque == -7.f);
+    command("SET yaw_mode_a_angle_kp 3");
+    command("SET yaw_mode_a_angle_ki 2");
+    command("SET yaw_mode_a_angle_kd 0.5");
+    command("SET yaw_mode_a_rate_kp 2.5");
+    command("SET yaw_mode_a_rate_ki 4");
+    command("SET yaw_mode_a_rate_kd 0.02");
+    c.reset();
+    tick();
+    assert(std::abs(c.rate - 3.002f * c.error) < 1e-5f);
+    assert(std::abs(c.torque - 2.504f * c.rate_error * rad) < 1e-5f);
+    g.yaw_motor.data_.velocity = 13.f * rad;
+    tick();
+    assert(std::abs(c.angle_d + .5f) < 1e-5f);
+    assert(std::abs(c.rate_d_nm + .02f * rad / .021f) < 1e-5f);
+    g.yaw_motor.data_.velocity = 0.f;
+    assert(t.yaw_angle_kp == 4.5f && t.yaw_angle_ki == .2f && t.yaw_angle_kd == .2f);
+    assert(t.yaw_rate_kp == 1.5f && t.yaw_rate_ki == .6f && t.yaw_rate_kd == .008f);
+    assert(t.yaw_rel_limit_nm == 1.2f && t.yaw_tau_limit == 10.f);
+    g.homing = true;
+    g.homing_step = Gimbal::GimbalT::HomingStep::Raise;
+    tick();
+    assert(!c.relative_rate.valid && c.output_limit == 1.2f);
+    g.homing_step = Gimbal::GimbalT::HomingStep::YawZero;
+    tick();
+    assert(c.output_limit == 5.f);
+    g.homing = false;
+    g.mode = 'B';
+    g.neck_state = Gimbal::GimbalT::NeckState::Hold;
+    g.yaw_world_valid = true;
+    tick();
+    assert(c.active && !c.relative_rate.valid && c.output_limit == 10.f);
+}
+
 static void schedule_test() {
     using namespace std::chrono;
     using namespace Config::InfantryTunnel;
@@ -388,7 +456,7 @@ static void follow_position() {
     g.yaw_motor.data_.position=(yaw_zero_deg+12)*rad;
     g.yaw_motor.data_.velocity=0;
     g.infantry_tunnel_yaw_tick(.001f,rc);
-    assert(!m.active && std::abs(m.error+.03f)<.001f && m.output_limit==1.2f);
+    assert(!m.active && std::abs(m.error+.03f)<.001f && m.output_limit==10.f);
     assert(std::abs(m.rate - (yaw_angle_kp + yaw_angle_ki*.001f)*m.error)<.0001f);
     g.yaw_motor.send_frame(mock,steady_clock::now());
     auto expected=DMProtocol::encode_mit(0,0,0,0,m.torque,7,g.yaw_motor.ranges_);
@@ -517,6 +585,7 @@ int main() {
     CAN bus("mock");
     IO::io<CAN>.insert(bus);
     chassis_gain_test();
+    mode_a_gain_test();
     chassis_test();
     schedule_test();
     command_damping(bus);

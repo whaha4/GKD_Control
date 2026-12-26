@@ -42,7 +42,8 @@ class AnalysisTest(unittest.TestCase):
                          ("需求 377°/s、4737°/s²", "超限速"))
         self.assertIn("超起速斜坡", yaw_osc_demand(30, .5, dict(defaults, yaw_accel_deg_s2=350))[1])
         self.assertEqual(yaw_osc_demand(-30, 2, defaults)[1], "")
-        for k in ("yaw_tau_limit", "yaw_max_torque_nm", "yaw_rel_limit_nm"):
+        self.assertEqual(params["yaw_mode_a_limit_nm"][1:], (10, 0, 10))
+        for k in ("yaw_tau_limit", "yaw_max_torque_nm", "yaw_rel_limit_nm", "yaw_mode_a_limit_nm"):
             title, _, low, high = params[k]
             self.assertEqual(number("10", low, high, title), 10)
             for invalid in (10.0001,12,"nan","inf"):
@@ -51,6 +52,8 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual(params['yaw_rate_limit'][1:], (420,5,2000))
         self.assertEqual(params['yaw_rate_kp'][1], 1.5)
         for key in ("yaw_angle_kp", "yaw_angle_ki", "yaw_angle_kd",
+                    "yaw_mode_a_angle_kp", "yaw_mode_a_angle_ki", "yaw_mode_a_angle_kd",
+                    "yaw_mode_a_rate_kp", "yaw_mode_a_rate_ki", "yaw_mode_a_rate_kd",
                     "yaw_rate_kp", "yaw_rate_ki", "yaw_rate_kd", "yaw_pos_kp", "yaw_ki", "yaw_rel_kp"):
             title, _, low, high = params[key]
             for value in (10000, -10000, 0, 1e-11, 1e20):
@@ -718,6 +721,44 @@ class GuiTest(unittest.TestCase):
 
     def tearDown(self):
         self.app.close()
+
+    @patch("chassis_scope_gui.messagebox.askokcancel", return_value=True)
+    def test_mode_a_pid(self, confirm):
+        a = self.app
+        a.sim = None
+        a.clear()
+        a.rx = b""
+        a.sock, peer = socket.socketpair()
+        with peer:
+            a.sock.setblocking(False)
+            peer.settimeout(1)
+            a.cascade_connected = True
+            a.set_module("yaw")
+            params = {f"chassis_{k}": v for k, v in DEFAULTS.items()}
+            params.update({k: spec[1] for k, spec in DM_MODULES["yaw"]["params"].items()
+                           if k != "follow_deadband_deg"})
+            def readback():
+                peer.sendall(("PAR " + ",".join(f"{k}={v}" for k,v in params.items()) + "\n").encode())
+                a.last_rx = time.monotonic()
+                a.receive(a.last_rx)
+            readback()
+            a.yaw_tabs.select(1)
+            self.root.update()
+            self.assertTrue(a.dm_entries["yaw_mode_a_limit_nm"].winfo_ismapped())
+            gains = dict(yaw_mode_a_angle_kp=10000, yaw_mode_a_angle_ki=-200, yaw_mode_a_angle_kd=400,
+                         yaw_mode_a_rate_kp=12345, yaw_mode_a_rate_ki=10000, yaw_mode_a_rate_kd=10000)
+            for k, value in gains.items():
+                self.assertTrue(a.dm_entries[k].winfo_ismapped(), k)
+                a.yaw_range_hint(k)
+                set_text(a.dm_entries[k], value)
+            a.apply()
+            expected = "".join(f"SET {k} {v}\n" for k,v in gains.items()) + "GET\n"
+            self.assertEqual(peer.recv(1024), expected.encode())
+            params.update(gains)
+            readback()
+            self.assertIn("核对 6 项", a.status["text"])
+            self.assertEqual(a.dm_entries["yaw_mode_a_rate_kp"].get(), "12345")
+            self.assertEqual(a.dm_entries["yaw_rate_kp"].get(), "1.5")
 
     @patch("chassis_scope_gui.messagebox.askokcancel", return_value=True)
     def test_drive_write_and_readback(self, confirm):

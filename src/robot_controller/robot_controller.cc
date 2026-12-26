@@ -86,6 +86,13 @@ namespace Robot
         t.yaw_rate_kp = InfantryTunnelCfg::yaw_rate_kp;
         t.yaw_rate_ki = InfantryTunnelCfg::yaw_rate_ki;
         t.yaw_rate_kd = InfantryTunnelCfg::yaw_rate_kd;
+        t.yaw_mode_a_angle_kp = InfantryTunnelCfg::yaw_mode_a_angle_kp;
+        t.yaw_mode_a_angle_ki = InfantryTunnelCfg::yaw_mode_a_angle_ki;
+        t.yaw_mode_a_angle_kd = InfantryTunnelCfg::yaw_mode_a_angle_kd;
+        t.yaw_mode_a_rate_kp = InfantryTunnelCfg::yaw_mode_a_rate_kp;
+        t.yaw_mode_a_rate_ki = InfantryTunnelCfg::yaw_mode_a_rate_ki;
+        t.yaw_mode_a_rate_kd = InfantryTunnelCfg::yaw_mode_a_rate_kd;
+        t.yaw_mode_a_limit_nm = InfantryTunnelCfg::yaw_mode_a_limit_nm;
         t.yaw_rate_limit = InfantryTunnelCfg::yaw_rate_limit;
         t.yaw_tau_limit = InfantryTunnelCfg::yaw_tau_limit;
         t.yaw_ki = InfantryTunnelCfg::yaw_ki;

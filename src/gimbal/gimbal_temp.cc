@@ -970,10 +970,15 @@ namespace Gimbal
                 else if (zeroing)
                     yaw_target_deg = UserLib::Ramp::advance(yaw_target_deg, 0.f, step);
                 yaw_cmd_deg = UserLib::Ramp::advance(yaw_cmd_deg, yaw_target_deg, step);
-                const float limit = std::min({zeroing ? yaw_home_limit_nm : tune.yaw_rel_limit_nm,
+                auto relative_tune = tune;
+                if (mode == 'A' && !homing) {
+                    c.relative_rate.update(fb.data.velocity, dt);
+                    relative_tune.use_mode_a_yaw();
+                } else {
+                    c.relative_rate = {};
+                }
+                const float limit = std::min({zeroing ? yaw_home_limit_nm : relative_tune.yaw_rel_limit_nm,
                                               tune.yaw_max_torque_nm, tune.yaw_tau_limit});
-                if (mode == 'A' && !homing) c.relative_rate.update(fb.data.velocity, dt);
-                else c.relative_rate = {};
                 if (zeroing) {
                     // 归零用多圈相对角 PD，零速阻尼由 ID7 的 MIT Kd 提供。
                     c.clear_pid();
@@ -985,8 +990,6 @@ namespace Gimbal
                     c.saturated = std::abs(pd) >= limit;
                 } else {
                     const float velocity = c.relative_rate.valid ? c.relative_rate.filtered : fb.data.velocity;
-                    auto relative_tune = tune;
-                    if (c.relative_rate.valid) relative_tune.yaw_rate_kp = yaw_mode_a_rate_kp;
                     c.control(relative_tune, yaw_cmd_deg - rel, velocity, dt,
                               std::min(yaw_rel_speed_deg_s, tune.yaw_rate_limit), limit);
                 }
@@ -1754,7 +1757,7 @@ namespace Gimbal
             tune = robot_set->infantry_tunnel_tune;
             sweep = robot_set->yaw_sweep;
             cascade = robot_set->yaw_cascade;
-            if (cascade.relative_rate.valid) tune.yaw_rate_kp = Config::InfantryTunnel::yaw_mode_a_rate_kp;
+            if (cascade.relative_rate.valid) tune.use_mode_a_yaw();
             sweep.override_gains(tune);
         }
         const auto nfb = neck_motor.feedback();
