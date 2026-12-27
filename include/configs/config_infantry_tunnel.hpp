@@ -104,7 +104,7 @@ namespace Config
         inline constexpr float neck_pos_kp = 50.0f;   // N·m/rad
         inline constexpr float neck_default_gravity_nm = 2.45f;  // 没有有效基准时的保守重力力矩
 
-        inline constexpr float yaw_zero_deg = -17.781f;
+        inline constexpr float yaw_zero_deg = -20.19f;
         // CAN_CHASSIS ID7 DM4310. B 模式世界角跟踪；松杆后立即停止推进世界目标。
         inline constexpr float yaw_speed_deg_s = 200.0f;
         inline constexpr float yaw_accel_deg_s2 = 5000.0f;
