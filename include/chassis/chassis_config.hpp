@@ -11,7 +11,7 @@ namespace Chassis
 {
     inline constexpr fp32 max_wheel_speed = 2.5f;
     inline constexpr Pid::PidConfig infantry_follow_pid{2.f, 0.f, 10.f, 6.f, .2f};
-    inline constexpr Pid::PidConfig infantry_wheel_pid{15000.f, 10.f, 0.f, 14000.f, 2000.f};
+    inline constexpr Pid::PidConfig infantry_wheel_pid{15000.f, 10.f, 0.f, 14000.f, 10000.f};
 
     struct ChassisConfig
     {
