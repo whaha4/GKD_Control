@@ -43,6 +43,8 @@ class AnalysisTest(unittest.TestCase):
         self.assertIn("超起速斜坡", yaw_osc_demand(30, .5, dict(defaults, yaw_accel_deg_s2=350))[1])
         self.assertEqual(yaw_osc_demand(-30, 2, defaults)[1], "")
         self.assertEqual(params["yaw_mode_a_limit_nm"][1:], (10, 0, 10))
+        self.assertEqual([defaults["yaw_mode_a_angle_k" + k] for k in "pid"], [.1, .2, .1])
+        self.assertEqual([defaults["yaw_mode_a_rate_k" + k] for k in "pid"], [.1, .6, 0])
         for k in ("yaw_tau_limit", "yaw_max_torque_nm", "yaw_rel_limit_nm", "yaw_mode_a_limit_nm"):
             title, _, low, high = params[k]
             self.assertEqual(number("10", low, high, title), 10)

@@ -126,8 +126,8 @@ namespace Config
         inline constexpr float yaw_rate_ff = 0.6f;
         // A 模式独立的编码器串级 PID。归零另用相对角 PD 和 MIT 阻尼。
         inline constexpr float chassis_heading_kp = 4.5f; // A 模式底盘航向目标的超前量限制
-        inline constexpr float yaw_mode_a_angle_kp = 4.5f, yaw_mode_a_angle_ki = .2f, yaw_mode_a_angle_kd = .2f;
-        inline constexpr float yaw_mode_a_rate_kp = 1.f, yaw_mode_a_rate_ki = .6f, yaw_mode_a_rate_kd = .008f;
+        inline constexpr float yaw_mode_a_angle_kp = .1f, yaw_mode_a_angle_ki = .2f, yaw_mode_a_angle_kd = .1f;
+        inline constexpr float yaw_mode_a_rate_kp = .1f, yaw_mode_a_rate_ki = .6f, yaw_mode_a_rate_kd = 0.f;
         inline constexpr float yaw_mode_a_limit_nm = Hardware::DMProtocol::kDM4310.tmax;
         inline constexpr float yaw_home_speed_deg_s = 120.0f;
         inline constexpr float yaw_home_limit_nm = 5.0f; // 仅归零时的 MIT 前馈力矩上限

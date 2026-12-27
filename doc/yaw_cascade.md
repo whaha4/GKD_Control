@@ -61,8 +61,8 @@ Debug 版用 `GKD_YAW_TEST=cascade ./run.sh debug` 启动。GUI 连接 TCP 9001�
 | 速度指令加速度上限 | `yaw_accel_deg_s2` | 5000°/s² | 10–5000 |
 | 串级限矩 | `yaw_tau_limit` | 10 N·m | 0.1–10 |
 | 共用限矩 | `yaw_max_torque_nm` | 普通程序 10 N·m，台架 5 N·m | 0–10 |
-| A 位置 Kp / Ki / Kd | `yaw_mode_a_angle_kp` / `ki` / `kd` | 4.5 / 0.2 / 0.2 | 有限 float |
-| A 速度 Kp / Ki / Kd | `yaw_mode_a_rate_kp` / `ki` / `kd` | 1 / 0.6 / 0.008 | 有限 float |
+| A 位置 Kp / Ki / Kd | `yaw_mode_a_angle_kp` / `ki` / `kd` | 0.1 / 0.2 / 0.1 | 有限 float |
+| A 速度 Kp / Ki / Kd | `yaw_mode_a_rate_kp` / `ki` / `kd` | 0.1 / 0.6 / 0 | 有限 float |
 | A 限矩 | `yaw_mode_a_limit_nm` | 10 N·m | 0–10，与串级、共用限矩取最小值 |
 | 归零前保持及旧台架限矩 | `yaw_rel_limit_nm` | 1.2 N·m | 0–10 |
 
