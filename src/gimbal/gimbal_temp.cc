@@ -972,7 +972,7 @@ namespace Gimbal
                 yaw_cmd_deg = UserLib::Ramp::advance(yaw_cmd_deg, yaw_target_deg, step);
                 auto relative_tune = tune;
                 c.mode_a_yaw = mode == 'A' && !homing;
-                if (c.mode_a_yaw) relative_tune.use_mode_a_yaw();
+                relative_tune.use_relative_yaw(c.mode_a_yaw);
                 const float limit = std::min({zeroing ? yaw_home_limit_nm : relative_tune.yaw_rel_limit_nm,
                                               tune.yaw_max_torque_nm, tune.yaw_tau_limit});
                 if (zeroing) {
@@ -1752,7 +1752,8 @@ namespace Gimbal
             tune = robot_set->infantry_tunnel_tune;
             sweep = robot_set->yaw_sweep;
             cascade = robot_set->yaw_cascade;
-            if (cascade.mode_a_yaw) tune.use_mode_a_yaw();
+            if (cascade.mode_a_yaw || (armed_snap && !yaw_world_control))
+                tune.use_relative_yaw(cascade.mode_a_yaw);
             sweep.override_gains(tune);
         }
         const auto nfb = neck_motor.feedback();

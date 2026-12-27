@@ -50,7 +50,8 @@ class AnalysisTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     number(invalid, low, high, title)
         self.assertEqual(params['yaw_rate_limit'][1:], (420,5,2000))
-        self.assertEqual(params['yaw_rate_kp'][1], 1.5)
+        self.assertEqual(params['yaw_angle_kp'][1], 6.5)
+        self.assertEqual(params['yaw_rate_kp'][1], 2.5)
         for key in ("yaw_angle_kp", "yaw_angle_ki", "yaw_angle_kd",
                     "yaw_mode_a_angle_kp", "yaw_mode_a_angle_ki", "yaw_mode_a_angle_kd",
                     "yaw_mode_a_rate_kp", "yaw_mode_a_rate_ki", "yaw_mode_a_rate_kd",
@@ -758,7 +759,7 @@ class GuiTest(unittest.TestCase):
             readback()
             self.assertIn("核对 6 项", a.status["text"])
             self.assertEqual(a.dm_entries["yaw_mode_a_rate_kp"].get(), "12345")
-            self.assertEqual(a.dm_entries["yaw_rate_kp"].get(), "1.5")
+            self.assertEqual(a.dm_entries["yaw_rate_kp"].get(), "2.5")
 
     @patch("chassis_scope_gui.messagebox.askokcancel", return_value=True)
     def test_drive_write_and_readback(self, confirm):

@@ -305,7 +305,8 @@ namespace IO
                 addi(rs.lock_count);
                 add(rs.lock_yaw_velocity_deg_s);
                 auto t = rs.infantry_tunnel_tune;
-                if (rs.yaw_cascade.mode_a_yaw) t.use_mode_a_yaw();
+                if (rs.yaw_cascade.mode_a_yaw || (rs.infantry_tunnel_armed && !rs.infantry_tunnel_yaw_world_control))
+                    t.use_relative_yaw(rs.yaw_cascade.mode_a_yaw);
                 const auto &sweep = rs.yaw_sweep;
                 sweep.override_gains(t);
                 add(t.yaw_pos_kp);

@@ -160,7 +160,9 @@ static void mode_a_gain_test() {
     rs.cascade_test = true;
     const auto &t = rs.infantry_tunnel_tune;
     assert(t.yaw_mode_a_limit_nm == 10.f && yaw_mode_a_limit_nm == 10.f);
-    assert(t.yaw_mode_a_rate_kp == 1.f && t.yaw_rate_kp == 1.5f);
+    assert(t.yaw_mode_a_angle_kp == 4.5f && t.yaw_mode_a_rate_kp == 1.f);
+    assert(t.yaw_angle_kp == yaw_angle_kp && t.yaw_rate_kp == yaw_rate_kp);
+    assert(chassis_heading_kp == 4.5f);
     std::string reply;
     auto command = [&](const std::string &line) {
         IO::handle_command(line, rs, reply, std::chrono::steady_clock::now());
@@ -200,8 +202,8 @@ static void mode_a_gain_test() {
     assert(std::abs(c.angle_d + 6.5f) < 1e-5f);
     assert(std::abs(c.rate_d_nm + .02f * 13.f * rad / .021f) < 1e-5f);
     g.yaw_motor.data_.velocity = 0.f;
-    assert(t.yaw_angle_kp == 4.5f && t.yaw_angle_ki == .2f && t.yaw_angle_kd == .2f);
-    assert(t.yaw_rate_kp == 1.5f && t.yaw_rate_ki == .6f && t.yaw_rate_kd == .008f);
+    assert(t.yaw_angle_kp == 6.5f && t.yaw_angle_ki == .2f && t.yaw_angle_kd == .2f);
+    assert(t.yaw_rate_kp == 2.5f && t.yaw_rate_ki == .6f && t.yaw_rate_kd == .008f);
     assert(t.yaw_rel_limit_nm == 1.2f && t.yaw_tau_limit == 10.f);
     g.homing = true;
     g.homing_step = Gimbal::GimbalT::HomingStep::Raise;
@@ -458,7 +460,7 @@ static void follow_position() {
     g.yaw_motor.data_.velocity=0;
     g.infantry_tunnel_yaw_tick(.001f,rc);
     assert(!m.active && std::abs(m.error+.03f)<.001f && m.output_limit==10.f);
-    assert(std::abs(m.rate - (yaw_angle_kp + yaw_angle_ki*.001f)*m.error)<.0001f);
+    assert(std::abs(m.rate - (yaw_mode_a_angle_kp + yaw_mode_a_angle_ki*.001f)*m.error)<.0001f);
     g.yaw_motor.send_frame(mock,steady_clock::now());
     auto expected=DMProtocol::encode_mit(0,0,0,0,m.torque,7,g.yaw_motor.ranges_);
     assert(!std::memcmp(frames.back().data,expected.data,8));
@@ -467,7 +469,7 @@ static void follow_position() {
     g.infantry_tunnel_yaw_tick(.001f, rc);
     assert(std::abs(m.rate - m.rate_error - 13.f) < .0001f);
     assert(std::abs(m.torque - (1.f * m.rate_error * rad + m.rate_d_nm + m.integral)) < 1e-6f);
-    assert(rs.infantry_tunnel_tune.yaw_rate_kp == 1.5f);
+    assert(rs.infantry_tunnel_tune.yaw_rate_kp == yaw_rate_kp);
     assert(rs.follow_rotor_rad_s == 13.f*rad);
     g.infantry_tunnel_yaw_tick(.002f, rc);
     assert(std::abs(m.rate - m.rate_error - 13.f) < .0001f);

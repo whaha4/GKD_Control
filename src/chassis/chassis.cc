@@ -324,7 +324,7 @@ namespace Chassis
                 const float heading = wrap(world_deg - rel_rad / rad);
                 if (!chassis_goal_deg) chassis_goal_deg = heading;
                 const float rate = tune.yaw_ch0_sign * infantry_tunnel_axis(rc.ch0) * tune.yaw_rate_limit;
-                advance_heading(*chassis_goal_deg, heading, rate, follow_dt, tune.yaw_rate_limit, tune.yaw_angle_kp);
+                advance_heading(*chassis_goal_deg, heading, rate, follow_dt, tune.yaw_rate_limit, chassis_heading_kp);
                 rel_rad = wrap(*chassis_goal_deg - heading) * rad;
             } else {
                 chassis_goal_deg.reset();

@@ -111,10 +111,10 @@ namespace Config
         inline constexpr float yaw_bench_accel_deg_s2 = 350.f; // 旧整定和单轮台架使用原斜坡
         inline constexpr float yaw_pos_kp = 20.0f;
         // B 模式世界角 PID → 世界角速度 PID → ID7 MIT 纯力矩。原世界角参数仅供旧整定模式。
-        inline constexpr float yaw_angle_kp = 4.5f; // (deg/s) / deg
+        inline constexpr float yaw_angle_kp = 6.5f; // (deg/s) / deg
         inline constexpr float yaw_angle_ki = .2f; // (deg/s) / (deg·s)
         inline constexpr float yaw_angle_kd = .2f; // (deg/s) / (deg/s)
-        inline constexpr float yaw_rate_kp = 1.5f;  // Nm / (rad/s)
+        inline constexpr float yaw_rate_kp = 2.5f;  // Nm / (rad/s)
         inline constexpr float yaw_rate_ki = .6f;   // Nm / rad
         inline constexpr float yaw_rate_kd = .008f; // Nm / (rad/s²)
         inline constexpr float yaw_rate_limit = 420.f; // B 模式世界角速度指令上限，deg/s
@@ -125,6 +125,7 @@ namespace Config
         inline constexpr float yaw_damp_nm_s_per_rad = 0.7f;
         inline constexpr float yaw_rate_ff = 0.6f;
         // A 模式独立的编码器串级 PID。归零另用相对角 PD 和 MIT 阻尼。
+        inline constexpr float chassis_heading_kp = 4.5f; // A 模式底盘航向目标的超前量限制
         inline constexpr float yaw_mode_a_angle_kp = 4.5f, yaw_mode_a_angle_ki = .2f, yaw_mode_a_angle_kd = .2f;
         inline constexpr float yaw_mode_a_rate_kp = 1.f, yaw_mode_a_rate_ki = .6f, yaw_mode_a_rate_kd = .008f;
         inline constexpr float yaw_mode_a_limit_nm = Hardware::DMProtocol::kDM4310.tmax;

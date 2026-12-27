@@ -163,8 +163,8 @@ namespace Robot
             float neck_default_gravity_nm = 2.45f;
 
             float yaw_pos_kp = 20.0f;
-            float yaw_angle_kp = 4.5f, yaw_angle_ki = .2f, yaw_angle_kd = .2f;
-            float yaw_rate_kp = 1.5f, yaw_rate_ki = .6f, yaw_rate_kd = .008f;
+            float yaw_angle_kp = 6.5f, yaw_angle_ki = .2f, yaw_angle_kd = .2f;
+            float yaw_rate_kp = 2.5f, yaw_rate_ki = .6f, yaw_rate_kd = .008f;
             float yaw_mode_a_angle_kp = 4.5f, yaw_mode_a_angle_ki = .2f, yaw_mode_a_angle_kd = .2f;
             float yaw_mode_a_rate_kp = 1.f, yaw_mode_a_rate_ki = .6f, yaw_mode_a_rate_kd = .008f;
             float yaw_mode_a_limit_nm = 10.f;
@@ -189,8 +189,13 @@ namespace Robot
             float trigger_jam_back_speed_rad_s = 4.0f;
             float trigger_jam_back_time_s = 0.15f;
 
-            // Apply to a local snapshot only, leaving B-mode and homing settings intact.
-            void use_mode_a_yaw() {
+            // Only change a local snapshot. Keep the original gains during relative hold.
+            void use_relative_yaw(bool mode_a) {
+                if (!mode_a) {
+                    yaw_angle_kp = 4.5f;
+                    yaw_rate_kp = 1.5f;
+                    return;
+                }
                 yaw_angle_kp = yaw_mode_a_angle_kp;
                 yaw_angle_ki = yaw_mode_a_angle_ki;
                 yaw_angle_kd = yaw_mode_a_angle_kd;

@@ -186,10 +186,10 @@ DM_MODULES = {
         ],
         "params": {
             "yaw_pos_kp": ("世界角 Kp", 20, -FLOAT32_MAX, None),
-            "yaw_angle_kp": ("位置环 Kp", 4.5, -FLOAT32_MAX, None),
+            "yaw_angle_kp": ("位置环 Kp", 6.5, -FLOAT32_MAX, None),
             "yaw_angle_ki": ("位置环 Ki", .2, -FLOAT32_MAX, None),
             "yaw_angle_kd": ("位置环 Kd", .2, -FLOAT32_MAX, None),
-            "yaw_rate_kp": ("速度环 Kp", 1.5, -FLOAT32_MAX, None),
+            "yaw_rate_kp": ("速度环 Kp", 2.5, -FLOAT32_MAX, None),
             "yaw_rate_ki": ("速度环 Ki", .6, -FLOAT32_MAX, None),
             "yaw_rate_kd": ("速度环 Kd", .008, -FLOAT32_MAX, None),
             "yaw_mode_a_angle_kp": ("A 位置 Kp", 4.5, -FLOAT32_MAX, None),
