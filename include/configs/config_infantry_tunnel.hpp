@@ -159,7 +159,6 @@ namespace Config
         // 两侧摩擦轮都达到目标速度的该比例后，才启动拨弹；达标后本次开火期间锁存
         inline constexpr float friction_ready_ratio = 0.95f;
         inline constexpr float trigger_speed_rad_s = 10.0f;
-        inline constexpr int friction_temp_limit = 80;
         inline constexpr float trigger_speed = 10.0f;
         inline constexpr float trigger_sign = -1.0f;
         inline constexpr float trigger_max_speed = 10.0f;

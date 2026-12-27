@@ -187,8 +187,8 @@ int main() {
     frame(S1_MIDDLE, S2_MIDDLE);
     frame(S1_MIDDLE, S2_MIDDLE);
     frame(S1_MIDDLE, S2_UP);
-    step(0, 0, friction_temp_limit + 1);
-    assert(r.infantry_tunnel_fault && !r.infantry_tunnel_shoot.friction && !r.infantry_tunnel_fric_cur[0]);
+    step(0, 0, 120);
+    assert(!r.infantry_tunnel_fault && r.infantry_tunnel_shoot.friction && r.infantry_tunnel_fric_cur[0] > 0);
     stopped();
-    std::puts("PASS: InfantryTunnel S2 preheat, S1 sequence, speed gate, DM4310, bench, RC timeout and heat");
+    std::puts("PASS: InfantryTunnel S2 preheat, S1 sequence, speed gate, DM4310, bench, RC timeout and friction heat ignored");
 }

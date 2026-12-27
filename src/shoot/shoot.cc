@@ -369,7 +369,7 @@ namespace Shoot
                                         0.f, Config::FRICTION_MAX_SPEED);
         float speed[2];
         int temp[2];
-        bool online, at_speed, overtemperature;
+        bool online, at_speed;
         {
             std::scoped_lock lock(left_friction.feedback_mutex, right_friction.feedback_mutex);
             speed[0] = left_friction.data_.rotor_angular_velocity;
@@ -380,8 +380,7 @@ namespace Shoot
             const float right = right_friction.data_.output_linear_velocity;
             online = !left_friction.offline() && !right_friction.offline() &&
                      std::isfinite(left) && std::isfinite(right);
-            overtemperature = std::max(temp[0], temp[1]) > friction_temp_limit;
-            if (!armed || !online || overtemperature || !std::isfinite(target)) {
+            if (!armed || !online || !std::isfinite(target)) {
                 friction_ramp.clear();
                 left_friction.controller.clean();
                 right_friction.controller.clean();
@@ -390,12 +389,8 @@ namespace Shoot
             } else {
                 update_friction(spin ? target : 0.f);
             }
-            at_speed = spin && online && !overtemperature &&
+            at_speed = spin && online &&
                        InfantryTunnelSafety::friction_at_speed(target, tune.friction_ready_ratio, left, right);
-        }
-        if (spin && overtemperature) {
-            set_infantry_tunnel_fault("Friction wheel overtemperature");
-            standby = fire = false;
         }
         shot_friction_ready = fire && online && std::isfinite(target) && target > 0.f &&
                               (shot_friction_ready || at_speed);
