@@ -97,7 +97,7 @@ struct CascadePid {
 // Only the gimbal thread advances the PID. Scope updates the B-mode
 // reference under the same Robot_set::infantry_tunnel_mtx as the control thread.
 struct Cascade : CascadePid {
-    WorldRate relative_rate; // A 模式 ID7 速度，切换参考系时随 reset() 清空。
+    bool mode_a_yaw = false; // Scope 和 CSV 按实际启用的 PID 参数组显示。
     static constexpr float max_world_rate = 2000.f; // °/s
     static constexpr float max_accel = 5000.f;      // °/s²
     using Clock = std::chrono::steady_clock;

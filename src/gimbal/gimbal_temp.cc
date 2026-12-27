@@ -971,12 +971,8 @@ namespace Gimbal
                     yaw_target_deg = UserLib::Ramp::advance(yaw_target_deg, 0.f, step);
                 yaw_cmd_deg = UserLib::Ramp::advance(yaw_cmd_deg, yaw_target_deg, step);
                 auto relative_tune = tune;
-                if (mode == 'A' && !homing) {
-                    c.relative_rate.update(fb.data.velocity, dt);
-                    relative_tune.use_mode_a_yaw();
-                } else {
-                    c.relative_rate = {};
-                }
+                c.mode_a_yaw = mode == 'A' && !homing;
+                if (c.mode_a_yaw) relative_tune.use_mode_a_yaw();
                 const float limit = std::min({zeroing ? yaw_home_limit_nm : relative_tune.yaw_rel_limit_nm,
                                               tune.yaw_max_torque_nm, tune.yaw_tau_limit});
                 if (zeroing) {
@@ -989,8 +985,7 @@ namespace Gimbal
                     c.torque = std::clamp(pd, -limit, limit);
                     c.saturated = std::abs(pd) >= limit;
                 } else {
-                    const float velocity = c.relative_rate.valid ? c.relative_rate.filtered : fb.data.velocity;
-                    c.control(relative_tune, yaw_cmd_deg - rel, velocity, dt,
+                    c.control(relative_tune, yaw_cmd_deg - rel, fb.data.velocity, dt,
                               std::min(yaw_rel_speed_deg_s, tune.yaw_rate_limit), limit);
                 }
             }
@@ -1757,7 +1752,7 @@ namespace Gimbal
             tune = robot_set->infantry_tunnel_tune;
             sweep = robot_set->yaw_sweep;
             cascade = robot_set->yaw_cascade;
-            if (cascade.relative_rate.valid) tune.use_mode_a_yaw();
+            if (cascade.mode_a_yaw) tune.use_mode_a_yaw();
             sweep.override_gains(tune);
         }
         const auto nfb = neck_motor.feedback();

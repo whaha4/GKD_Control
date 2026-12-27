@@ -10,7 +10,7 @@ namespace Gimbal::InfantryTunnelYaw {
         return std::remainder(deg, 360.0f);
     }
 
-    // IMU 世界角速度与 ID7 相对角速度复用一阶低通，各自保存历史。
+    // IMU 世界角速度一阶低通。
     struct WorldRate {
         float raw = 0, filtered = 0;
         bool valid = false;
