@@ -187,8 +187,9 @@ namespace Chassis
                  longitudinal + transverse + turn, -longitudinal + transverse + turn};
     }
 
-    void infantry_tunnel_wheel_control(Pid::PidPosition &loop, fp32 target, bool enabled) {
-        if (enabled) loop.set(target);
+    void infantry_tunnel_wheel_control(Pid::PidPosition &loop, fp32 target, bool enabled, fp32 friction) {
+        // Smooth the friction sign through zero for small follow corrections (target in m/s).
+        if (enabled) loop.set_with_feedforward(target, friction * std::tanh(target / 0.10f));
         else loop.clean();
     }
 
@@ -357,7 +358,7 @@ namespace Chassis
                 loop.max_iout = tune.chassis_max_iout;
                 const bool enabled = active && (!bench.enabled || bench.wheel == i) &&
                                      (!yaw_test || std::abs(wheel_speed[i]) >= .01f);
-                infantry_tunnel_wheel_control(loop, wheel_speed[i], enabled);
+                infantry_tunnel_wheel_control(loop, wheel_speed[i], enabled, tune.chassis_ff[i]);
                 motors[i].give_current = static_cast<int16_t>(loop.out);
             }
             {

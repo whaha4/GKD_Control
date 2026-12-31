@@ -1,11 +1,12 @@
 """Data and analysis for the infantry_tunnel chassis oscilloscope. Python 3.10+, no dependencies."""
 from collections import deque
 from dataclasses import dataclass
-from math import cos, isfinite, pi, sin, sqrt
+from math import cos, isfinite, pi, sin, sqrt, tanh
 from statistics import fmean
 
 FLOAT32_MAX = float.fromhex("0x1.fffffep+127")
 WHEELS = ("左前  ID 4", "右前  ID 1", "右后  ID 2", "左后  ID 3")
+WHEEL_FF = ("ff_id4", "ff_id1", "ff_id2", "ff_id3")
 # label, axis unit, trace colour
 TRACES = {
     "tgt": ("目标速度", "m/s", "#ffbc62"),
@@ -25,6 +26,8 @@ PARAMS = {
     "max_iout": ("积分限幅", 2000, 0, 16384),
     "accel_mps2": ("加速度 m/s²", 2.5, 0, 50),
     "max_wheel_mps": ("轮速上限 m/s", 0.7, 0.05, 2.5),
+    **{key: (name, value, -FLOAT32_MAX, None)
+       for key, name, value in zip(WHEEL_FF, WHEELS, (730, 360, 640, 420))},
 }
 DEFAULTS = {k: v[1] for k, v in PARAMS.items()}
 REQUIRED = {f"chassis_{name}{i}" for name in ("tgt", "meas", "cur") for i in range(4)}
@@ -304,7 +307,8 @@ class Protocol:
                         pass
             self.all_params = raw
             self.params = {k: number(raw.get("chassis_" + k), low, high, label)
-                           for k, (label, _, low, high) in PARAMS.items()}
+                           for k, (label, _, low, high) in PARAMS.items()
+                           if k not in WHEEL_FF or "chassis_" + k in raw}
         elif key == "LOCK":
             seq, _, reason = text.partition(" ")
             self.last_lock = (int(seq), reason)
@@ -459,7 +463,8 @@ class Demo:
                                                           self.integral[i] + p["ki"] * err))
                 if abs(target) < 0.01:
                     prop = self.integral[i] = 0
-                cmd = int(max(-p["max_out"], min(p["max_out"], prop+self.integral[i])))
+                ff = p[WHEEL_FF[i]] * tanh(target / .10)
+                cmd = int(max(-p["max_out"], min(p["max_out"], prop+self.integral[i]+ff)))
                 self.delay[i].append(cmd)
                 fb = self.delay[i].popleft()
                 self.velocity[i] += (fb * 0.00032 - self.velocity[i]) * 0.002 / (0.09 + i*0.005)

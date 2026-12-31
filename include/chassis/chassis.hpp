@@ -18,7 +18,7 @@ namespace Chassis
     fp32 infantry_tunnel_follow(Pid::PidRad &pid, const Robot::Robot_set::InfantryTunnel_tune &tune,
                                 bool world, int8_t direction);
     std::array<fp32, 4> infantry_tunnel_mix(fp32 heading, fp32 forward, fp32 lateral, fp32 turn);
-    void infantry_tunnel_wheel_control(Pid::PidPosition &loop, fp32 target, bool enabled);
+    void infantry_tunnel_wheel_control(Pid::PidPosition &loop, fp32 target, bool enabled, fp32 friction = 0.f);
     void infantry_tunnel_wheel_targets(std::array<fp32, 4> request, fp32 limit, fp32 accel, fp32 dt,
                              std::array<fp32, 4> &target);
 #endif

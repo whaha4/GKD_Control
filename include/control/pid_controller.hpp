@@ -33,6 +33,7 @@ namespace Pid
         ~PidPosition() override = default;
         explicit PidPosition(const PidConfig &config, fp32 &ref) : PidConfig(config), ref(ref) {}
         void set(fp32 set_v) override;
+        void set_with_feedforward(fp32 set_v, fp32 feedforward);
         void clean() override;
 
     public:

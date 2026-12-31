@@ -136,6 +136,8 @@ namespace Robot
         struct InfantryTunnel_tune {
             float chassis_kp = Chassis::infantry_wheel_pid.kp;
             float chassis_ki = Chassis::infantry_wheel_pid.ki;
+            // Friction feedforward in raw current units, motor order FL4, FR1, RR2, RL3.
+            float chassis_ff[4] = {730.f, 360.f, 640.f, 420.f};
             float chassis_max_out = Chassis::infantry_wheel_pid.max_out;
             float chassis_max_iout = Chassis::infantry_wheel_pid.max_iout;
             float chassis_accel_mps2 = 0.f;

@@ -43,6 +43,10 @@ namespace IO
         constexpr TuneField kTuneFields[] = {
             {"chassis_kp", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_kp), 0.0f, kGainMax},
             {"chassis_ki", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_ki), 0.0f, kGainMax},
+            {"chassis_ff_id4", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_ff[0]), -kGainMax, kGainMax},
+            {"chassis_ff_id1", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_ff[1]), -kGainMax, kGainMax},
+            {"chassis_ff_id2", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_ff[2]), -kGainMax, kGainMax},
+            {"chassis_ff_id3", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_ff[3]), -kGainMax, kGainMax},
             {"chassis_max_out", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_max_out), 0.0f, 16384.0f},
             {"chassis_max_iout", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_max_iout), 0.0f, 16384.0f},
             {"chassis_accel_mps2", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_accel_mps2), 0.0f, 50.0f},

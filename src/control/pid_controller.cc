@@ -5,6 +5,10 @@
 namespace Pid
 {
     void PidPosition::set(const fp32 set_v) {
+        set_with_feedforward(set_v, 0.f);
+    }
+
+    void PidPosition::set_with_feedforward(const fp32 set_v, const fp32 feedforward) {
         error[1] = error[0];
         error[0] = (set_v - ref);
 
@@ -14,7 +18,7 @@ namespace Pid
         Dout = kd * Dbuf;
 
         Iout = std::clamp(Iout, -max_iout, max_iout);
-        out = Pout + Iout + Dout;
+        out = Pout + Iout + Dout + feedforward;
         out = std::clamp(out, -max_out, max_out);
     }
 

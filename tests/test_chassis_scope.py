@@ -795,6 +795,17 @@ class GuiTest(unittest.TestCase):
             readback()
             self.assertEqual(a.params["kp"], 100000)
             self.assertEqual(a.params["ki"], 10000)
+            for key, value in (("ff_id4", -25000), ("ff_id1", 0), ("ff_id2", 123.25), ("ff_id3", 50000)):
+                set_text(a.entries[key], value)
+                params["chassis_" + key] = value
+            a.apply()
+            self.assertEqual(peer.recv(1024), b"SET chassis_ff_id4 -25000\nSET chassis_ff_id1 0\n"
+                                              b"SET chassis_ff_id2 123.25\nSET chassis_ff_id3 50000\nGET\n")
+            readback()
+            self.assertEqual(a.entries["ff_id2"].get(), "123.25")
+            del params["chassis_ff_id2"]
+            readback()
+            self.assertEqual(str(a.entries["ff_id2"]["state"]), "disabled")
             a.cascade_connected = True
             a.set_module("yaw")
             set_text(a.dm_entries["follow_deadband_deg"], .6)
@@ -851,6 +862,8 @@ class GuiTest(unittest.TestCase):
         self.root.geometry("1070x712")
         self.root.update()
         self.assertTrue(a.apply_btn.winfo_ismapped())
+        for motor in (4, 1, 2, 3):
+            self.assertTrue(a.entries[f"ff_id{motor}"].winfo_ismapped())
         a.select(3)
         for k in TRACES:
             a.toggles[k].set(True)

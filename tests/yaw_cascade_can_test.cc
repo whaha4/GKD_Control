@@ -141,6 +141,24 @@ static void chassis_gain_test() {
     };
     assert(set("SET chassis_kp 100000") && t.chassis_kp == 100000.f);
     assert(set("SET chassis_ki 10000") && t.chassis_ki == 10000.f);
+    assert(set("SET chassis_ff_id4 -25000") && set("SET chassis_ff_id1 0"));
+    assert(set("SET chassis_ff_id2 123.25") && set("SET chassis_ff_id3 50000"));
+    assert(t.chassis_ff[0] == -25000.f && t.chassis_ff[1] == 0.f &&
+           t.chassis_ff[2] == 123.25f && t.chassis_ff[3] == 50000.f);
+    IO::handle_command("GET", rs, reply, std::chrono::steady_clock::now());
+    assert(reply.find("chassis_ff_id2=123.25") != std::string::npos);
+    float measured = 0.f;
+    Pid::PidPosition wheel({1000.f, 0.f, 0.f, 1000.f, 500.f}, measured);
+    auto drive = [&](float target, float friction, bool enabled = true) {
+        Chassis::infantry_tunnel_wheel_control(wheel, target, enabled, friction);
+        return wheel.out;
+    };
+    const float expected = 200.f + 640.f * std::tanh(2.f);
+    assert(std::abs(drive(.2f, 640.f) - expected) < .001f);
+    assert(std::abs(drive(-.2f, 640.f) + expected) < .001f);
+    assert(drive(.2f, 0.f) == 200.f && drive(0.f, 730.f) == 0.f);
+    assert(drive(1.5f, -750.f) == 750.f && drive(.2f, 50000.f) == 1000.f);
+    assert(drive(.2f, 640.f, false) == 0.f && wheel.Iout == 0.f);
     assert(set("SET follow_kp 10000") && t.follow_kp == 10000.f);
     assert(set("SET follow_ki 10000") && t.follow_ki == 10000.f);
     assert(set("SET follow_kd 10000") && t.follow_kd == 10000.f);
