@@ -32,9 +32,9 @@ CASCADE_KEYS = {"yaw_angle_kp", "yaw_angle_ki", "yaw_angle_kd",
                 "yaw_rate_kp", "yaw_rate_ki", "yaw_rate_kd", "yaw_rate_limit", "yaw_tau_limit"}
 UNUSED_CONTINUOUS = {"yaw_accel_deg_s2", "yaw_rel_kp", "yaw_rel_damp",
                      "follow_ki", "follow_max_iout", "follow_rate_ff"}
-MODE_A_PID_KEYS = {f"yaw_mode_a_{loop}_k{term}" for loop in ("angle", "rate") for term in "pid"}
-PID_KEYS = {f"yaw_{loop}_k{term}" for loop in ("angle", "rate") for term in "pid"} | MODE_A_PID_KEYS
-CASCADE_KEYS |= MODE_A_PID_KEYS | {"yaw_mode_a_limit_nm"}
+MODE_A_MIT_KEYS = {"yaw_mode_a_mit_kp", "yaw_mode_a_mit_kd"}
+PID_KEYS = {f"yaw_{loop}_k{term}" for loop in ("angle", "rate") for term in "pid"}
+CASCADE_KEYS |= MODE_A_MIT_KEYS
 PD_FOLLOW_KEYS = {"follow_ki", "follow_kd", "follow_max_out", "follow_max_iout", "follow_rate_ff"}
 LEGACY_KEYS = {"yaw_pos_kp", "yaw_ki", "yaw_damp_nm_s_per_rad", "yaw_speed_deg_s", "yaw_rate_ff"}
 MODULE_LABELS = {"chassis": "底盘", "neck": "颈部", "head": "头部",
@@ -319,7 +319,6 @@ class Scope:
                 return grid
 
             self.pid_grid = pid_grid(pages[0], "yaw", "B 世界角")
-            self.mode_a_grid = pid_grid(pages[1], "yaw_mode_a", "A 编码器")
             target = pages[5]
             self.goal_status = label(target, "", 13, TEAL, True, wraplength=242, justify="left")
             self.goal_status.pack(anchor="w", pady=(3, 1))
@@ -425,12 +424,12 @@ class Scope:
             return
         title, _, low, high = DM_MODULES["yaw"]["params"][key]
         note = "可输入范围不代表实车稳定范围"
-        if key in MODE_A_PID_KEYS:
-            note = "仅用于 A 模式 ID7 编码器回正"
-        elif key in ("yaw_tau_limit", "yaw_mode_a_limit_nm", "yaw_max_torque_nm"):
-            note = "A 模式取 A 限矩、串级限矩和共用限矩中的最小值"
+        if key in MODE_A_MIT_KEYS:
+            note = "A 模式 ID7 内置位置 PD，Kp 为刚度，Kd 为阻尼"
+        elif key in ("yaw_tau_limit", "yaw_max_torque_nm"):
+            note = "软件限矩不限制 A 模式电调内部 PD 输出"
         elif key == "yaw_rel_limit_nm":
-            note = "归零前保持及旧台架使用，独立于 A 模式限矩"
+            note = "用于归零前保持及旧台架"
         elif key == "yaw_rate_kp":
             note = "已有速度 Kp 为 4 时的超速记录，请小步调节"
         elif key == "yaw_accel_deg_s2":
@@ -1125,9 +1124,8 @@ class Scope:
             if self.module == "yaw" and self.cascade_connected:
                 params = {**self.wire.all_params, **requested}
                 cap = yaw_cap(params)
-                if cap is not None and any(k.startswith("yaw_mode_a_") for k in requested):
-                    cap = min(cap, params.get("yaw_mode_a_limit_nm", cap))
-                    detail += f"\nA 模式有效限矩 {cap:g} N·m。"
+                if requested.keys() & MODE_A_MIT_KEYS:
+                    detail += "\nA 模式使用 ID7 内置位置 PD，软件限矩不限制内部 PD 输出。"
                 elif cap is not None:
                     detail += f"\n串级有效限矩 {cap:g} N·m，取串级和共用限矩中的较小值。"
                 if self.continuous_yaw():
@@ -1477,10 +1475,8 @@ class Scope:
         self.yaw_tabs.tab(0, text="B 串级" if cascade else "旧环")
         self.yaw_tabs.tab(1, text="A / 归位" if cascade else "归位")
         self.pid_grid.pack_forget()
-        self.mode_a_grid.pack_forget()
         if cascade:
             self.pid_grid.pack(fill="x", pady=3)
-            self.mode_a_grid.pack(fill="x", pady=3)
         for name, entry in self.dm_entries.items():
             if name in PID_KEYS:
                 continue
@@ -1817,9 +1813,12 @@ class Scope:
                 self.yaw_layout(bool(live.get("yc_enabled")))
             if self.cascade_connected and not locked:
                 if self.continuous_yaw() and live.get("mode") == ord("A") and not live.get("homing"):
-                    self.dm_hint.configure(text=(
-                        f"A 模式 · 编码器回正 · 1 ms\n"
-                        f"当前限矩 {live.get('yc_output_limit_nm', 0):g} N·m"))
+                    if MODE_A_MIT_KEYS <= live.keys():
+                        self.dm_hint.configure(text=(
+                            f"A 模式 · MIT 位置 PD · 1 ms\n"
+                            f"Kp {live['yaw_mode_a_mit_kp']:g}   Kd {live['yaw_mode_a_mit_kd']:g}"))
+                    else:
+                        self.dm_hint.configure(text="A 模式 · 编码器回正")
                 elif self.continuous_yaw():
                     self.dm_hint.configure(text=(
                         f"连续串级 PID  ·  1 ms  ·  上限 {live['yaw_rate_limit']:.0f}°/s\n"

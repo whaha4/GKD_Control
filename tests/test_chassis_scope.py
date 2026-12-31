@@ -35,6 +35,8 @@ class AnalysisTest(unittest.TestCase):
         params = DM_MODULES["yaw"]["params"]
         defaults = {k: spec[1] for k, spec in params.items()}
         self.assertEqual(yaw_cap(defaults), 10)
+        self.assertIsNone(yaw_cap(dict(defaults, yc_continuous=1, mode=ord("A"), homing=0)))
+        self.assertEqual(yaw_cap(dict(defaults, yc_continuous=1, mode=ord("B"), homing=0)), 10)
         self.assertEqual(yaw_cap(dict(defaults, yaw_max_torque_nm=3)), 3)
         self.assertEqual(yaw_osc_demand(30, .5, defaults),
                          ("需求 377°/s、4737°/s²", ""))
@@ -42,10 +44,9 @@ class AnalysisTest(unittest.TestCase):
                          ("需求 377°/s、4737°/s²", "超限速"))
         self.assertIn("超起速斜坡", yaw_osc_demand(30, .5, dict(defaults, yaw_accel_deg_s2=350))[1])
         self.assertEqual(yaw_osc_demand(-30, 2, defaults)[1], "")
-        self.assertEqual(params["yaw_mode_a_limit_nm"][1:], (10, 0, 10))
-        self.assertEqual([defaults["yaw_mode_a_angle_k" + k] for k in "pid"], [.1, .2, .1])
-        self.assertEqual([defaults["yaw_mode_a_rate_k" + k] for k in "pid"], [.1, .6, 0])
-        for k in ("yaw_tau_limit", "yaw_max_torque_nm", "yaw_rel_limit_nm", "yaw_mode_a_limit_nm"):
+        self.assertEqual(params["yaw_mode_a_mit_kp"][1:], (4.5, 0, 500))
+        self.assertEqual(params["yaw_mode_a_mit_kd"][1:], (1.2, 0, 5))
+        for k in ("yaw_tau_limit", "yaw_max_torque_nm", "yaw_rel_limit_nm"):
             title, _, low, high = params[k]
             self.assertEqual(number("10", low, high, title), 10)
             for invalid in (10.0001,12,"nan","inf"):
@@ -55,8 +56,6 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual(params['yaw_angle_kp'][1], 6.5)
         self.assertEqual(params['yaw_rate_kp'][1], 2.5)
         for key in ("yaw_angle_kp", "yaw_angle_ki", "yaw_angle_kd",
-                    "yaw_mode_a_angle_kp", "yaw_mode_a_angle_ki", "yaw_mode_a_angle_kd",
-                    "yaw_mode_a_rate_kp", "yaw_mode_a_rate_ki", "yaw_mode_a_rate_kd",
                     "yaw_rate_kp", "yaw_rate_ki", "yaw_rate_kd", "yaw_pos_kp", "yaw_ki", "yaw_rel_kp"):
             title, _, low, high = params[key]
             for value in (10000, -10000, 0, 1e-11, 1e20):
@@ -726,7 +725,7 @@ class GuiTest(unittest.TestCase):
         self.app.close()
 
     @patch("chassis_scope_gui.messagebox.askokcancel", return_value=True)
-    def test_mode_a_pid(self, confirm):
+    def test_mode_a_mit_pd(self, confirm):
         a = self.app
         a.sim = None
         a.clear()
@@ -747,9 +746,8 @@ class GuiTest(unittest.TestCase):
             readback()
             a.yaw_tabs.select(1)
             self.root.update()
-            self.assertTrue(a.dm_entries["yaw_mode_a_limit_nm"].winfo_ismapped())
-            gains = dict(yaw_mode_a_angle_kp=10000, yaw_mode_a_angle_ki=-200, yaw_mode_a_angle_kd=400,
-                         yaw_mode_a_rate_kp=12345, yaw_mode_a_rate_ki=10000, yaw_mode_a_rate_kd=10000)
+            gains = dict(yaw_mode_a_mit_kp=6, yaw_mode_a_mit_kd=1.5)
+            self.assertEqual({k for k in a.dm_entries if k.startswith("yaw_mode_a_")}, set(gains))
             for k, value in gains.items():
                 self.assertTrue(a.dm_entries[k].winfo_ismapped(), k)
                 a.yaw_range_hint(k)
@@ -759,8 +757,9 @@ class GuiTest(unittest.TestCase):
             self.assertEqual(peer.recv(1024), expected.encode())
             params.update(gains)
             readback()
-            self.assertIn("核对 6 项", a.status["text"])
-            self.assertEqual(a.dm_entries["yaw_mode_a_rate_kp"].get(), "12345")
+            self.assertIn("核对 2 项", a.status["text"])
+            self.assertEqual(a.dm_entries["yaw_mode_a_mit_kp"].get(), "6")
+            self.assertEqual(a.dm_entries["yaw_mode_a_mit_kd"].get(), "1.5")
             self.assertEqual(a.dm_entries["yaw_rate_kp"].get(), "2.5")
 
     @patch("chassis_scope_gui.messagebox.askokcancel", return_value=True)

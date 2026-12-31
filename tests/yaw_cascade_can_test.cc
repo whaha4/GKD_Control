@@ -159,57 +159,35 @@ static void mode_a_gain_test() {
     auto &c = rs.yaw_cascade;
     rs.cascade_test = true;
     const auto &t = rs.infantry_tunnel_tune;
-    assert(t.yaw_mode_a_limit_nm == 10.f && yaw_mode_a_limit_nm == 10.f);
-    assert(t.yaw_mode_a_angle_kp == .1f && t.yaw_mode_a_angle_ki == .2f && t.yaw_mode_a_angle_kd == .1f);
-    assert(t.yaw_mode_a_rate_kp == .1f && t.yaw_mode_a_rate_ki == .6f && t.yaw_mode_a_rate_kd == 0.f);
+    assert(t.yaw_mode_a_mit_kp == 4.5f && yaw_mode_a_mit_kp == 4.5f);
+    assert(t.yaw_mode_a_mit_kd == 1.2f && yaw_mode_a_mit_kd == 1.2f);
     assert(t.yaw_angle_kp == yaw_angle_kp && t.yaw_rate_kp == yaw_rate_kp);
     assert(chassis_heading_kp == 4.5f);
     std::string reply;
     auto command = [&](const std::string &line) {
         IO::handle_command(line, rs, reply, std::chrono::steady_clock::now());
     };
-    for (const std::string key : {"yaw_mode_a_angle_kp", "yaw_mode_a_angle_ki", "yaw_mode_a_angle_kd",
-                                  "yaw_mode_a_rate_kp", "yaw_mode_a_rate_ki", "yaw_mode_a_rate_kd"}) {
-        for (const std::string value : {"0", "-10000", "10000"}) {
-            command("SET " + key + " " + value);
-            assert(reply.starts_with("OK SET"));
-            command("GET");
-            assert(reply.find(key + "=" + value + ",") != std::string::npos);
-        }
-    }
+    command("SET yaw_mode_a_mit_kp 6");
+    assert(reply.starts_with("OK SET"));
+    command("SET yaw_mode_a_mit_kd 1.5");
+    assert(reply.starts_with("OK SET"));
+    command("GET");
+    assert(reply.find("yaw_mode_a_mit_kp=6,") != std::string::npos);
+    assert(reply.find("yaw_mode_a_mit_kd=1.5,") != std::string::npos);
     g.mode = 'A';
     g.yaw_motor.data_.position = (yaw_zero_deg + 1.f) * rad;
     auto tick = [&] { g.infantry_tunnel_yaw_tick(.001f, rs.infantry_tunnel_rc); };
     tick();
-    assert(c.mode_a_yaw && c.output_limit == 10.f && c.torque == -10.f);
-    command("SET yaw_mode_a_limit_nm 10.1");
-    assert(reply.starts_with("ERR"));
-    command("SET yaw_mode_a_limit_nm 7");
-    tick();
-    assert(c.output_limit == 7.f && c.torque == -7.f);
-    command("SET yaw_mode_a_angle_kp 3");
-    command("SET yaw_mode_a_angle_ki 2");
-    command("SET yaw_mode_a_angle_kd 0.5");
-    command("SET yaw_mode_a_rate_kp 2.5");
-    command("SET yaw_mode_a_rate_ki 4");
-    command("SET yaw_mode_a_rate_kd 0.02");
-    c.reset();
-    tick();
-    assert(std::abs(c.rate - 3.002f * c.error) < 1e-5f);
-    assert(std::abs(c.torque - 2.504f * c.rate_error * rad) < 1e-5f);
-    g.yaw_motor.data_.velocity = 13.f * rad;
-    tick();
-    assert(std::abs(c.rate - c.rate_error - 13.f) < 1e-5f);
-    assert(std::abs(c.angle_d + 6.5f) < 1e-5f);
-    assert(std::abs(c.rate_d_nm + .02f * 13.f * rad / .021f) < 1e-5f);
-    g.yaw_motor.data_.velocity = 0.f;
+    assert(c.mode_a_mit && !c.active && c.rate == 0 && c.torque == 0);
+    assert(std::abs(c.error - (g.yaw_cmd_deg - 1.f)) < 1e-5f);
+    assert(t.yaw_mode_a_mit_kp == 6.f && t.yaw_mode_a_mit_kd == 1.5f);
     assert(t.yaw_angle_kp == 6.5f && t.yaw_angle_ki == .2f && t.yaw_angle_kd == .2f);
     assert(t.yaw_rate_kp == 2.5f && t.yaw_rate_ki == .6f && t.yaw_rate_kd == .008f);
     assert(t.yaw_rel_limit_nm == 1.2f && t.yaw_tau_limit == 10.f);
     g.homing = true;
     g.homing_step = Gimbal::GimbalT::HomingStep::Raise;
     tick();
-    assert(!c.mode_a_yaw && c.output_limit == 1.2f);
+    assert(!c.mode_a_mit && c.output_limit == 1.2f);
     g.homing_step = Gimbal::GimbalT::HomingStep::YawZero;
     tick();
     assert(c.output_limit == 5.f);
@@ -218,7 +196,7 @@ static void mode_a_gain_test() {
     g.neck_state = Gimbal::GimbalT::NeckState::Hold;
     g.yaw_world_valid = true;
     tick();
-    assert(c.active && !c.mode_a_yaw && c.output_limit == 10.f);
+    assert(c.active && !c.mode_a_mit && c.output_limit == 10.f);
 }
 
 static void schedule_test() {
@@ -460,46 +438,47 @@ static void follow_position() {
     g.yaw_motor.data_.position=(yaw_zero_deg+12)*rad;
     g.yaw_motor.data_.velocity=0;
     g.infantry_tunnel_yaw_tick(.001f,rc);
-    assert(!m.active && std::abs(m.error+.03f)<.001f && m.output_limit==10.f);
-    assert(std::abs(m.rate - (yaw_mode_a_angle_kp + yaw_mode_a_angle_ki*.001f)*m.error)<.0001f);
-    g.yaw_motor.send_frame(mock,steady_clock::now());
-    auto expected=DMProtocol::encode_mit(0,0,0,0,m.torque,7,g.yaw_motor.ranges_);
-    assert(!std::memcmp(frames.back().data,expected.data,8));
-    // A uses the current ID7 speed directly at both sample intervals.
+    auto expect_yaw_frame = [&](float kd, float torque, float pos = 0.f, float kp = 0.f) {
+        const auto count = frames.size();
+        g.yaw_motor.send_frame(mock, steady_clock::now());
+        const auto frame = DMProtocol::encode_mit(pos,0,kp,kd,torque,7,g.yaw_motor.ranges_);
+        assert(frames.size() == count+1 && frames.back().can_id == 7);
+        assert(!std::memcmp(frames.back().data,frame.data,8));
+    };
+    assert(!m.active && m.mode_a_mit && std::abs(m.error+.03f)<.001f);
+    assert(!m.rate && !m.torque && !m.integral && !m.output_limit);
+    expect_yaw_frame(1.2f, 0, (yaw_zero_deg + 11.97f)*rad, 4.5f);
+    // ID7 applies both gains internally, including after an online change.
+    IO::handle_command("SET yaw_mode_a_mit_kp 6", rs, reply, steady_clock::now());
+    IO::handle_command("SET yaw_mode_a_mit_kd 0.8", rs, reply, steady_clock::now());
     g.yaw_motor.data_.velocity = 13.f*rad;
-    g.infantry_tunnel_yaw_tick(.001f, rc);
-    assert(std::abs(m.rate - m.rate_error - 13.f) < .0001f);
-    assert(m.rate_d_nm == 0.f);
-    assert(std::abs(m.torque - (yaw_mode_a_rate_kp * m.rate_error * rad + m.integral)) < 1e-6f);
-    assert(rs.infantry_tunnel_tune.yaw_rate_kp == yaw_rate_kp);
-    assert(rs.follow_rotor_rad_s == 13.f*rad);
     g.infantry_tunnel_yaw_tick(.002f, rc);
-    assert(std::abs(m.rate - m.rate_error - 13.f) < .0001f);
-    // B uses its own IMU history. Re-entering A starts at the current ID7 speed.
+    assert(!m.rate && !m.torque && rs.follow_rotor_rad_s == 13.f*rad);
+    expect_yaw_frame(.8f, 0, (yaw_zero_deg + 11.91f)*rad, 6.f);
+    // At zero relative angle the MIT position must still include the encoder offset.
+    g.yaw_cmd_deg = -.02f;
+    g.infantry_tunnel_yaw_tick(.001f, rc);
+    assert(g.yaw_cmd_deg == 0);
+    expect_yaw_frame(.8f, 0, yaw_zero_deg*rad, 6.f);
     g.mode = 'B';
     g.infantry_tunnel_yaw_tick(.001f, rc);
-    assert(m.active && !m.mode_a_yaw && m.rate_error == 0.f);
+    assert(m.active && !m.mode_a_mit && m.rate_error == 0.f);
+    expect_yaw_frame(0, m.torque);
     g.mode = 'A';
     g.yaw_motor.data_.velocity = -3.f*rad;
     g.infantry_tunnel_yaw_tick(.001f, rc);
-    assert(std::abs(m.rate - m.rate_error + 3.f) < .0001f);
+    expect_yaw_frame(.8f, 0, (yaw_zero_deg + 11.97f)*rad, 6.f);
     g.homing = true;
     g.homing_step = G::HomingStep::Raise;
     g.yaw_motor.data_.velocity = 2.f*rad;
     g.infantry_tunnel_yaw_tick(.001f, rc);
-    assert(!m.mode_a_yaw && std::abs(m.rate - m.rate_error - 2.f) < .0001f);
+    assert(!m.mode_a_mit && std::abs(m.rate - m.rate_error - 2.f) < .0001f);
     assert(std::abs(m.torque - (1.5f * m.rate_error * rad + m.rate_d_nm + m.integral)) < 1e-6f);
+    expect_yaw_frame(0, m.torque);
     g.yaw_motor.data_.velocity = 0;
     g.homing_step=G::HomingStep::YawZero;
     g.yaw_target_deg=g.yaw_cmd_deg=12;
     g.mode='B'; // Neck is already in Hold, but Yaw still owns the homing command.
-    auto expect_yaw_frame = [&](float kd, float torque) {
-        const auto count = frames.size();
-        g.yaw_motor.send_frame(mock, steady_clock::now());
-        const auto frame = DMProtocol::encode_mit(0,0,0,kd,torque,7,g.yaw_motor.ranges_);
-        assert(frames.size() == count+1 && frames.back().can_id == 7);
-        assert(!std::memcmp(frames.back().data,frame.data,8));
-    };
     for (int j=1;j<=5;++j) {
         g.infantry_tunnel_yaw_tick(.001f,rc);
         assert(std::abs(g.yaw_cmd_deg-(12-.12f*j))<.0001f);
@@ -739,7 +718,8 @@ int main() {
     ch = IO::build_channels_line();
     data = IO::build_data_line(rs,0,locks);
     assert(ch.find("yc_osc_period") != std::string::npos);
-    for (auto key : {"s2_friction_mode","friction_on","yc_simple","yc_continuous","yc_osc_center_deg", "yc_osc_ff_deg_s", "yc_rel_limited", "yc_id7_diff_deg_s",
+    for (auto key : {"yaw_mode_a_mit_kp","yaw_mode_a_mit_kd",
+                     "s2_friction_mode","friction_on","yc_simple","yc_continuous","yc_osc_center_deg", "yc_osc_ff_deg_s", "yc_rel_limited", "yc_id7_diff_deg_s",
                      "yc_id7_diff_valid", "yc_id7_pred_deg_s", "yc_rel_budget_deg_s", "yc_torque_scale",
                      "yc_output_limit_nm", "yc_reverse_brake", "yc_follow_scale", "lock_yaw_trip_deg_s",
                      "lock_yaw_world_deg_s","lock_yaw_pred_deg_s","lock_yaw_diff_deg_s","lock_yaw_diff_valid"})

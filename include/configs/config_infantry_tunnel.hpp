@@ -124,11 +124,10 @@ namespace Config
         inline constexpr float yaw_bench_torque_nm = 5.f; // 保留旧台架基线
         inline constexpr float yaw_damp_nm_s_per_rad = 0.7f;
         inline constexpr float yaw_rate_ff = 0.6f;
-        // A 模式独立的编码器串级 PID。归零另用相对角 PD 和 MIT 阻尼。
         inline constexpr float chassis_heading_kp = 4.5f; // A 模式底盘航向目标的超前量限制
-        inline constexpr float yaw_mode_a_angle_kp = .1f, yaw_mode_a_angle_ki = .2f, yaw_mode_a_angle_kd = .1f;
-        inline constexpr float yaw_mode_a_rate_kp = .1f, yaw_mode_a_rate_ki = .6f, yaw_mode_a_rate_kd = 0.f;
-        inline constexpr float yaw_mode_a_limit_nm = Hardware::DMProtocol::kDM4310.tmax;
+        // A 模式由 ID7 电调执行位置 PD，归零仍用外部相对角 PD 和 MIT 阻尼。
+        inline constexpr float yaw_mode_a_mit_kp = 4.5f; // N·m/rad
+        inline constexpr float yaw_mode_a_mit_kd = 1.2f; // N·m·s/rad
         inline constexpr float yaw_home_speed_deg_s = 120.0f;
         inline constexpr float yaw_home_limit_nm = 5.0f; // 仅归零时的 MIT 前馈力矩上限
         inline constexpr float yaw_rel_speed_deg_s = 30.0f; // A 模式及归零前保持

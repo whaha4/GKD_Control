@@ -132,7 +132,7 @@ namespace Hardware {
     }
 
     void DMMotor::set_pos_vel(float position, float velocity, const float torque_feedforward,
-                              std::optional<float> command_kd) {
+                              std::optional<float> command_kd, std::optional<float> command_kp) {
         std::lock_guard lock(state_mutex_);
         if (!enabled_) return;
         torque_only_ = false;
@@ -144,6 +144,7 @@ namespace Hardware {
             return;
         }
         command_kd_ = command_kd;
+        command_kp_ = command_kp;
         target_ = std::clamp(position, -ranges_.pmax, ranges_.pmax);
         target_velocity_ = std::isfinite(velocity) ? std::clamp(velocity, -ranges_.vmax, ranges_.vmax) : 0.f;
         target_torque_ = std::isfinite(torque_feedforward) ? std::clamp(torque_feedforward, -ranges_.tmax, ranges_.tmax) : 0.f;
@@ -154,6 +155,7 @@ namespace Hardware {
         std::lock_guard lock(state_mutex_);
         if (!enabled_ || mode_ != DMControlMode::MIT) return;
         command_kd_.reset();
+        command_kp_.reset();
         torque_only_ = has_target_ = true;
         torque_sent_ = false;
         target_ = target_velocity_ = 0;
@@ -177,6 +179,7 @@ namespace Hardware {
 
     void DMMotor::clear_target_locked() {
         command_kd_.reset();
+        command_kp_.reset();
         torque_only_ = false;
         has_target_ = false;
         target_ = 0.f;
@@ -231,8 +234,9 @@ namespace Hardware {
                     0, 0, 0, 0, target_torque_, can_info.can_id_, ranges_));
             }
         } else if (command) {
+            const float kp = command_kp_.value_or(kp_);
             const float kd = command_kd_.value_or(kd_);
-            can.send(DMProtocol::encode_mit(target_, target_velocity_, kp_, kd, target_torque_, can_info.can_id_, ranges_));
+            can.send(DMProtocol::encode_mit(target_, target_velocity_, kp, kd, target_torque_, can_info.can_id_, ranges_));
         } else {
             can.send(DMProtocol::encode_mit(0.f, 0.f, 0.f, 0.f, 0.f, can_info.can_id_, ranges_));
         }

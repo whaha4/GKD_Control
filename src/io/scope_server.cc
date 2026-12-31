@@ -72,13 +72,8 @@ namespace IO
             {"yaw_rate_kp", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_rate_kp), -kGainMax, kGainMax},
             {"yaw_rate_ki", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_rate_ki), -kGainMax, kGainMax},
             {"yaw_rate_kd", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_rate_kd), -kGainMax, kGainMax},
-            {"yaw_mode_a_angle_kp", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_mode_a_angle_kp), -kGainMax, kGainMax},
-            {"yaw_mode_a_angle_ki", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_mode_a_angle_ki), -kGainMax, kGainMax},
-            {"yaw_mode_a_angle_kd", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_mode_a_angle_kd), -kGainMax, kGainMax},
-            {"yaw_mode_a_rate_kp", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_mode_a_rate_kp), -kGainMax, kGainMax},
-            {"yaw_mode_a_rate_ki", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_mode_a_rate_ki), -kGainMax, kGainMax},
-            {"yaw_mode_a_rate_kd", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_mode_a_rate_kd), -kGainMax, kGainMax},
-            {"yaw_mode_a_limit_nm", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_mode_a_limit_nm), 0.f, kYawMaxNm},
+            {"yaw_mode_a_mit_kp", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_mode_a_mit_kp), 0.f, Hardware::DMProtocol::kDM4310.kp_max},
+            {"yaw_mode_a_mit_kd", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_mode_a_mit_kd), 0.f, Hardware::DMProtocol::kDM4310.kd_max},
             {"yaw_rate_limit", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_rate_limit), 5.f, YawCascade::max_world_rate},
             {"yaw_tau_limit", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_tau_limit), .1f, kYawMaxNm},
             {"yaw_ki", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_ki), -kGainMax, kGainMax},
@@ -161,7 +156,7 @@ namespace IO
             "lock_yaw_trip_deg_s", "lock_yaw_world_deg_s", "lock_yaw_pred_deg_s",
             "lock_yaw_diff_deg_s", "lock_yaw_diff_valid",
             "pitch_plan_deg_s", "head_mit_vel_deg_s", "yc_simple", "pitch_target_deg", "yc_continuous",
-            "s2_friction_mode", "friction_on",
+            "s2_friction_mode", "friction_on", "yaw_mode_a_mit_kp", "yaw_mode_a_mit_kd",
         };
 
         bool send_all(int fd, const std::string &data) {
@@ -305,8 +300,8 @@ namespace IO
                 addi(rs.lock_count);
                 add(rs.lock_yaw_velocity_deg_s);
                 auto t = rs.infantry_tunnel_tune;
-                if (rs.yaw_cascade.mode_a_yaw || (rs.infantry_tunnel_armed && !rs.infantry_tunnel_yaw_world_control))
-                    t.use_relative_yaw(rs.yaw_cascade.mode_a_yaw);
+                if (rs.yaw_cascade.mode_a_mit || (rs.infantry_tunnel_armed && !rs.infantry_tunnel_yaw_world_control))
+                    t.use_relative_yaw(rs.yaw_cascade.mode_a_mit);
                 const auto &sweep = rs.yaw_sweep;
                 sweep.override_gains(t);
                 add(t.yaw_pos_kp);
@@ -419,6 +414,8 @@ namespace IO
                 addi(!rs.yaw_sweep.enabled && !rs.wheel_bench.enabled); // yc_continuous
                 addi(rs.infantry_tunnel_normal_controls());
                 addi(rs.infantry_tunnel_shoot.friction);
+                add(t.yaw_mode_a_mit_kp);
+                add(t.yaw_mode_a_mit_kd);
             }
             if (event) {
                 for (char &c : line) if (c == '\n' || c == '\r') c = ' ';

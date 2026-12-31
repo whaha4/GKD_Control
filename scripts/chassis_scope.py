@@ -165,7 +165,7 @@ DM_MODULES = {
             "stick_rate": ("摇杆角速度", "°/s", "#67befc", "yc_stick_deg_s"),
             "tau_limit": ("力矩饱和 0/1", "raw", "#f67985", "yc_saturated"),
             "effective_tau": ("有效限矩", "N·m", "#ffbc62", "yc_effective_tau_nm"),
-            "tff": ("指令力矩", "N·m", "#ce98ff", "yaw_tff_nm"),
+            "tff": ("前馈力矩", "N·m", "#ce98ff", "yaw_tff_nm"),
             "integral": ("积分力矩", "N·m", "#f9dc84", "yaw_integral_nm"),
             "angle_i": ("位置 I 输出", "°/s", "#8df2ba", "yc_angle_i_deg_s"),
             "angle_d": ("位置 D 输出", "°/s", "#fea4d0", "yc_angle_d_deg_s"),
@@ -192,13 +192,8 @@ DM_MODULES = {
             "yaw_rate_kp": ("速度环 Kp", 2.5, -FLOAT32_MAX, None),
             "yaw_rate_ki": ("速度环 Ki", .6, -FLOAT32_MAX, None),
             "yaw_rate_kd": ("速度环 Kd", .008, -FLOAT32_MAX, None),
-            "yaw_mode_a_angle_kp": ("A 位置 Kp", .1, -FLOAT32_MAX, None),
-            "yaw_mode_a_angle_ki": ("A 位置 Ki", .2, -FLOAT32_MAX, None),
-            "yaw_mode_a_angle_kd": ("A 位置 Kd", .1, -FLOAT32_MAX, None),
-            "yaw_mode_a_rate_kp": ("A 速度 Kp", .1, -FLOAT32_MAX, None),
-            "yaw_mode_a_rate_ki": ("A 速度 Ki", .6, -FLOAT32_MAX, None),
-            "yaw_mode_a_rate_kd": ("A 速度 Kd", 0, -FLOAT32_MAX, None),
-            "yaw_mode_a_limit_nm": ("A 限矩 N·m", 10, 0, 10),
+            "yaw_mode_a_mit_kp": ("A MIT Kp", 4.5, 0, 500),
+            "yaw_mode_a_mit_kd": ("A MIT Kd", 1.2, 0, 5),
             "yaw_rate_limit": ("世界限速 °/s", 420, 5, 2000),
             "yaw_tau_limit": ("串级限矩 N·m", 10, .1, 10),
             "yaw_ki": ("世界角 Ki", 0, -FLOAT32_MAX, None),
@@ -262,6 +257,9 @@ def yaw_osc_demand(amplitude, period, limits):
 
 
 def yaw_cap(values):
+    if (values.get("yc_continuous") and values.get("mode") == ord("A")
+            and not values.get("homing") and "yaw_mode_a_mit_kp" in values):
+        return None  # 电调内置 PD 的实际力矩上限不由软件串级限矩决定。
     if "yaw_tau_limit" in values and "yaw_max_torque_nm" in values:
         cap = min(values["yaw_tau_limit"], values["yaw_max_torque_nm"])
         return min(cap, values.get("yc_output_limit_nm", cap)) if values.get("yc_active") else cap

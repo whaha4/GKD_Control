@@ -934,6 +934,8 @@ namespace Gimbal
             return;
         }
 
+        const bool mode_a_mit = mode == 'A' && !homing;
+        float mit_kp = 0.f, mit_kd = 0.f;
         {
             std::lock_guard lock(robot_set->infantry_tunnel_mtx);
             if (robot_set->infantry_tunnel_fault) return;
@@ -946,6 +948,7 @@ namespace Gimbal
                 pitch_target_delta_pending = 0;
                 yaw_world_control = world;
             }
+            c.mode_a_mit = mode_a_mit;
             c.rotor.observe(fb.received, rel);
             if (world) {
                 const bool neutral = rc.s1 == S1_MIDDLE && std::abs(rc.ch1) <= rc_deadband &&
@@ -970,23 +973,29 @@ namespace Gimbal
                 else if (zeroing)
                     yaw_target_deg = UserLib::Ramp::advance(yaw_target_deg, 0.f, step);
                 yaw_cmd_deg = UserLib::Ramp::advance(yaw_cmd_deg, yaw_target_deg, step);
-                auto relative_tune = tune;
-                c.mode_a_yaw = mode == 'A' && !homing;
-                relative_tune.use_relative_yaw(c.mode_a_yaw);
-                const float limit = std::min({zeroing ? yaw_home_limit_nm : relative_tune.yaw_rel_limit_nm,
-                                              tune.yaw_max_torque_nm, tune.yaw_tau_limit});
-                if (zeroing) {
-                    // 归零用多圈相对角 PD，零速阻尼由 ID7 的 MIT Kd 提供。
+                if (mode_a_mit) {
                     c.clear_pid();
-                    c.output_limit = limit;
                     c.error = yaw_cmd_deg - rel;
-                    const float pd = tune.yaw_rel_kp * (c.error * InfantryTunnelYaw::rad)
-                                     - tune.yaw_rel_damp * fb.data.velocity;
-                    c.torque = std::clamp(pd, -limit, limit);
-                    c.saturated = std::abs(pd) >= limit;
+                    mit_kp = tune.yaw_mode_a_mit_kp;
+                    mit_kd = tune.yaw_mode_a_mit_kd;
                 } else {
-                    c.control(relative_tune, yaw_cmd_deg - rel, fb.data.velocity, dt,
-                              std::min(yaw_rel_speed_deg_s, tune.yaw_rate_limit), limit);
+                    auto relative_tune = tune;
+                    relative_tune.use_relative_yaw(false);
+                    const float limit = std::min({zeroing ? yaw_home_limit_nm : relative_tune.yaw_rel_limit_nm,
+                                                  tune.yaw_max_torque_nm, tune.yaw_tau_limit});
+                    if (zeroing) {
+                        // 归零用多圈相对角 PD，零速阻尼由 ID7 的 MIT Kd 提供。
+                        c.clear_pid();
+                        c.output_limit = limit;
+                        c.error = yaw_cmd_deg - rel;
+                        const float pd = tune.yaw_rel_kp * (c.error * InfantryTunnelYaw::rad)
+                                         - tune.yaw_rel_damp * fb.data.velocity;
+                        c.torque = std::clamp(pd, -limit, limit);
+                        c.saturated = std::abs(pd) >= limit;
+                    } else {
+                        c.control(relative_tune, yaw_cmd_deg - rel, fb.data.velocity, dt,
+                                  std::min(yaw_rel_speed_deg_s, tune.yaw_rate_limit), limit);
+                    }
                 }
             }
             yaw_loop.rate = c.rate;
@@ -1000,7 +1009,9 @@ namespace Gimbal
             robot_set->yaw_target_rate_deg_s = c.rate;
             robot_set->infantry_tunnel_yaw_world_control = world;
         }
-        if (zeroing)
+        if (mode_a_mit)
+            yaw_motor.set_pos_vel((yaw_zero_deg + yaw_cmd_deg) * InfantryTunnelYaw::rad, 0.f, 0.f, mit_kd, mit_kp);
+        else if (zeroing)
             yaw_motor.set_pos_vel(0.f, 0.f, yaw_loop.tff, yaw_motor_kd);
         else
             yaw_motor.set_mit_torque(yaw_loop.tff);
@@ -1752,8 +1763,8 @@ namespace Gimbal
             tune = robot_set->infantry_tunnel_tune;
             sweep = robot_set->yaw_sweep;
             cascade = robot_set->yaw_cascade;
-            if (cascade.mode_a_yaw || (armed_snap && !yaw_world_control))
-                tune.use_relative_yaw(cascade.mode_a_yaw);
+            if (cascade.mode_a_mit || (armed_snap && !yaw_world_control))
+                tune.use_relative_yaw(cascade.mode_a_mit);
             sweep.override_gains(tune);
         }
         const auto nfb = neck_motor.feedback();
@@ -1858,6 +1869,7 @@ namespace Gimbal
                   << "," << head_command_kd << "," << pitch_slow
                   << ",1," << pitch_target.integral_deg_s << "," << tune.head_pos_ki
                   << "," << (!sweep.enabled && !robot_set->wheel_bench.enabled)
+                  << "," << tune.yaw_mode_a_mit_kp << "," << tune.yaw_mode_a_mit_kd
                   << "," << std::quoted(last_lock, '"', '"') << "\n";
         csv_log.push(std::move(infantry_tunnel_csv).str());
     }
@@ -1931,7 +1943,7 @@ namespace Gimbal
                              "lock_yaw_trip_deg_s,lock_yaw_world_deg_s,lock_yaw_pred_deg_s,"
                              "lock_yaw_diff_deg_s,lock_yaw_diff_valid,lock_count,pitch_request_deg_s,"
                              "head_jog_speed_deg_s,head_accel_deg_s2,head_decel_deg_s2,head_command_kd,"
-                             "pitch_slow,yc_simple,pitch_i_deg_s,head_pos_ki,yc_continuous,last_lock_reason\n";
+                             "pitch_slow,yc_simple,pitch_i_deg_s,head_pos_ki,yc_continuous,yaw_mode_a_mit_kp,yaw_mode_a_mit_kd,last_lock_reason\n";
                 csv_log.push(std::move(infantry_tunnel_csv).str());
             }
         }
