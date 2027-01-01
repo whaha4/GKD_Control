@@ -54,6 +54,9 @@ namespace Robot
             LOG_INFO("GKD_WHEEL_TEST: chassis RC mixing disabled, waiting for timed wheel tests\n");
 #endif
         auto &t = robot_set->infantry_tunnel_tune;
+#ifdef GKD_MATCH
+        constexpr bool bench_mode = false;
+#else
         const bool bench_mode = robot_set->wheel_bench.enabled || robot_set->yaw_sweep.enabled;
         if (bench_mode) {
             t.chassis_accel_mps2 = InfantryTunnelCfg::bench_accel_mps2;
@@ -65,6 +68,7 @@ namespace Robot
             t.follow_kd = sweep_base.kd;
             t.follow_rate_ff = sweep_base.lead;
         }
+#endif
         t.yaw_rate_ff = InfantryTunnelCfg::yaw_rate_ff;
         t.head_pos_kp = InfantryTunnelCfg::head_pos_kp;
         t.head_pos_ki = InfantryTunnelCfg::head_pos_ki;

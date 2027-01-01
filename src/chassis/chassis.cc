@@ -223,8 +223,10 @@ namespace Chassis
     void Chassis::infantry_tunnel_task() {
         using namespace Config::InfantryTunnel;
         const fp32 dt = static_cast<fp32>(config.ControlTime) * 0.001f;
+#ifndef GKD_MATCH
         int last_test = -1;
         InfantryTunnelFollow sweep_follow;
+#endif
         std::optional<fp32> chassis_goal_deg;
         fp32 rel_rad = 0.f;
         Pid::PidRad follow(config.chassis_follow_gimbal_pid_config, rel_rad);
@@ -239,30 +241,41 @@ namespace Chassis
         while (true) {
             const auto tic = std::chrono::steady_clock::now();
             Robot::Robot_set::InfantryTunnel_rc_snapshot rc{};
+#ifdef GKD_MATCH
+            const auto &tune = robot_set->infantry_tunnel_tune;
+#else
             Robot::Robot_set::InfantryTunnel_tune tune{};
-            bool wheels_ok = true;
             Hardware::DJIMotor::Message feedback[4];
+            WheelBench bench;
+            fp32 rotor_rad_s = 0, target_deg_s = 0;
+            const bool yaw_test = robot_set->yaw_sweep.enabled;
+#endif
+            bool wheels_ok = true;
             for (int i = 0; i < 4; ++i) {
                 std::lock_guard lock(motors[i].feedback_mutex);
                 wheels_ok &= !motors[i].offline();
+#ifndef GKD_MATCH
                 feedback[i] = motors[i].motor_measure_;
+#endif
                 measured[i] = motors[i].data_.output_linear_velocity;
             }
             bool active;
-            WheelBench bench;
             bool yaw_world_follow = false;
             bool normal_controls = false;
             bool follow_gimbal = false;
             fp32 world_deg = 0.f;
             bool spin = false;
-            fp32 rotor_rad_s = 0, target_deg_s = 0;
             const float follow_dt = std::chrono::duration<float>(tic - previous).count();
             previous = tic;
-            const bool yaw_test = robot_set->yaw_sweep.enabled;
             {
                 std::lock_guard lock(robot_set->infantry_tunnel_mtx);
                 rc = robot_set->infantry_tunnel_rc;
+#ifdef GKD_MATCH
+                // Pitch uses measured wheel speeds to detect standstill.
+                std::copy_n(measured, 4, robot_set->infantry_tunnel_chassis_meas);
+#else
                 tune = robot_set->infantry_tunnel_tune;
+#endif
                 rel_rad = robot_set->gimbalT_1_yaw_reletive;
                 yaw_world_follow = robot_set->infantry_tunnel_yaw_world_control;
                 normal_controls = robot_set->infantry_tunnel_normal_controls();
@@ -273,13 +286,14 @@ namespace Chassis
                 vy_set = robot_set->vy_set;
                 wz_set = robot_set->wz_set;
                 robot_set->infantry_tunnel_chassis_ok = wheels_ok;
-                const auto now = WheelBench::Clock::now();
+                const auto now = std::chrono::steady_clock::now();
                 const auto ms = static_cast<uint64_t>(std::chrono::duration_cast<
                     std::chrono::milliseconds>(now.time_since_epoch()).count());
                 const bool rc_ok = rc.fresh(ms, rc_timeout_ms);
                 const bool drive_switch = normal_controls || rc.s2 != S2_UP;
                 active = InfantryTunnelSafety::drive_allowed(*robot_set, rc_ok, drive_switch) &&
                          wheels_ok && robot_set->mode != Types::ROBOT_MODE::ROBOT_NO_FORCE;
+#ifndef GKD_MATCH
                 const bool neutral = rc_ok && rc.s1 != S1_UP && rc.s2 != S2_UP &&
                                      rc.centered(rc_deadband);
                 robot_set->wheel_bench.update(now, active && neutral && robot_set->infantry_tunnel_armed &&
@@ -307,8 +321,12 @@ namespace Chassis
                     robot_set->wheel_rpm[i] = feedback[i].speed_rpm;
                     robot_set->wheel_temp[i] = feedback[i].temperate;
                 }
+#endif
             }
             active = active && Config::InfantryTunnel::chassis_output_enabled;
+#ifdef GKD_MATCH
+            const bool following = active && !spin;
+#else
             if (bench.wheel != last_test) {
                 wheel_speed.fill(0.f);
                 for (auto &loop : wheel) loop.clean();
@@ -316,6 +334,7 @@ namespace Chassis
             }
             const bool following = active && !spin && !bench.enabled && !yaw_test &&
                                    (normal_controls || yaw_world_follow);
+#endif
             const bool chassis_follow = following && !follow_gimbal;
             if (chassis_follow != chassis_goal_deg.has_value()) {
                 follow.err = follow.Iout = 0.f;
@@ -333,16 +352,21 @@ namespace Chassis
             fp32 w_follow = infantry_tunnel_follow(follow, tune, following, config.follow_dir);
             if (!active) {
                 wheel_speed.fill(0.f);
+#ifndef GKD_MATCH
                 sweep_follow.reset();
+#endif
             } else {
                 std::array<fp32, 4> request{};
+#ifndef GKD_MATCH
                 if (bench.enabled) {
                     request[bench.wheel] = bench.speed;
                 } else if (yaw_test) {
                     w_follow = sweep_follow.step(tune, UserLib::rad_format(rel_rad), rotor_rad_s,
                                                  target_deg_s, follow_dt, config.follow_dir, true);
                     request.fill(w_follow);
-                } else {
+                } else
+#endif
+                {
                     const fp32 turn = following ? w_follow :
                         spin && !yaw_world_follow ? 0.f : wz_set / yaw_rate_per_mps;
                     request = infantry_tunnel_mix(follow_gimbal ? rel_rad : 0.f, vx_set, vy_set, turn);
@@ -356,11 +380,16 @@ namespace Chassis
                 loop.ki = tune.chassis_ki;
                 loop.max_out = tune.chassis_max_out;
                 loop.max_iout = tune.chassis_max_iout;
+#ifdef GKD_MATCH
+                const bool enabled = active;
+#else
                 const bool enabled = active && (!bench.enabled || bench.wheel == i) &&
                                      (!yaw_test || std::abs(wheel_speed[i]) >= .01f);
+#endif
                 infantry_tunnel_wheel_control(loop, wheel_speed[i], enabled, tune.chassis_ff[i]);
                 motors[i].give_current = static_cast<int16_t>(loop.out);
             }
+#ifndef GKD_MATCH
             {
                 std::lock_guard lock(robot_set->infantry_tunnel_mtx);
                 for (int i = 0; i < 4; ++i) {
@@ -374,6 +403,7 @@ namespace Chassis
                 robot_set->infantry_tunnel_follow_w_mps = w_follow;
                 robot_set->follow_ff_mps = sweep_follow.ff_mps;
             }
+#endif
             const auto elapsed = std::chrono::steady_clock::now() - tic;
             const auto period = std::chrono::milliseconds(config.ControlTime);
             if (elapsed < period) {

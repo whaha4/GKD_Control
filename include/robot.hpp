@@ -110,12 +110,16 @@ namespace Robot
         float infantry_tunnel_chassis_tgt[4] = {};
         float infantry_tunnel_chassis_meas[4] = {};
         int16_t infantry_tunnel_chassis_cur[4] = {};
+#ifdef GKD_MATCH
+        static constexpr bool infantry_tunnel_normal_controls() { return true; }
+#else
         Chassis::WheelBench wheel_bench{};
         Gimbal::InfantryTunnelYaw::Sweep yaw_sweep{};
         bool cascade_test = false; // 串级整定沿用 1 ms Yaw，S2 上位仍是保持档
         bool infantry_tunnel_normal_controls() const {
             return !yaw_sweep.enabled && !wheel_bench.enabled && !cascade_test;
         }
+#endif
         Gimbal::InfantryTunnelYaw::Cascade yaw_cascade{};
         int16_t wheel_feedback[4] = {}, wheel_rpm[4] = {};
         int wheel_temp[4] = {};
@@ -165,7 +169,7 @@ namespace Robot
             float neck_default_gravity_nm = 2.45f;
 
             float yaw_pos_kp = 20.0f;
-            float yaw_angle_kp = 6.5f, yaw_angle_ki = .2f, yaw_angle_kd = .2f;
+            float yaw_angle_kp = 8.0f, yaw_angle_ki = .2f, yaw_angle_kd = .2f;
             float yaw_rate_kp = 2.0f, yaw_rate_ki = .6f, yaw_rate_kd = .008f;
             float yaw_mode_a_mit_kp = 4.5f, yaw_mode_a_mit_kd = 1.2f;
             float yaw_rate_limit = 420.f, yaw_tau_limit = 10.f;

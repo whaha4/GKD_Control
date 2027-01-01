@@ -107,6 +107,7 @@ struct Cascade : CascadePid {
     static constexpr float max_accel = 5000.f;      // °/s²
     using Clock = std::chrono::steady_clock;
     using Time = Clock::time_point;
+#ifndef GKD_MATCH
     // Encoder difference is diagnostic only.
     struct EncoderDifference {
         Time anchor{};
@@ -123,6 +124,7 @@ struct Cascade : CascadePid {
             position = angle;
         }
     } rotor;
+#endif
     // Keep the original wire values for existing log readers.
     enum Phase { holding = 0, turning = 2, settled, manual, cancelled, oscillating };
     enum class Kind { absolute, relative };
@@ -136,11 +138,12 @@ struct Cascade : CascadePid {
     Time osc_start{};
     struct Input {
         float angle, gyro_rad_s, stick, dt;
-        bool up, middle, neutral, still;
+        bool up = false, middle = false, neutral = false, still = false;
         bool auto_aim = false;
         float auto_target = 0.f;
     };
     void reset() { *this = {}; }
+#ifndef GKD_MATCH
     void hold() { stop = active; ready = false; }
     void disconnect() {
         if (from_tcp && (phase == turning || phase == oscillating)) hold();
@@ -210,6 +213,7 @@ struct Cascade : CascadePid {
         return request(kind == "ABS" ? Kind::absolute : Kind::relative, degrees, true)
             ? "OK YGO\n" : "ERR yaw cascade not ready\n";
     }
+#endif
     void capture(Phase next) {
         phase = next;
         tracking_goal = false;
@@ -223,7 +227,7 @@ struct Cascade : CascadePid {
 
     // Only transitions capture the current angle. Holding and settled keep
     // their reference even when the chassis rotates underneath the gimbal.
-    float update_target(Time now, const Input &x, float vmax, float kp) {
+    float update_target([[maybe_unused]] Time now, const Input &x, float vmax, float kp) {
         using namespace std::chrono;
         if (x.auto_aim) {
             // 自瞄直接写世界角目标，忽略摇杆和其他接管条件。
@@ -236,6 +240,7 @@ struct Cascade : CascadePid {
             tracking_goal = true;
             return 0.f;
         }
+#ifndef GKD_MATCH
         const bool takeover = (phase == turning || phase == oscillating) &&
             (!x.middle || !x.neutral || x.stick != 0);
         if (stop || takeover || (x.up && !was_up)) {
@@ -245,6 +250,7 @@ struct Cascade : CascadePid {
         }
         if (x.stick == 0) inhibit = false;
         was_up = x.up;
+#endif
         if (!x.up && !inhibit && x.stick != 0) {
             phase = manual;
             tracking_goal = false;
@@ -256,6 +262,7 @@ struct Cascade : CascadePid {
             phase = holding;
             stick_rate = 0;
         }
+#ifndef GKD_MATCH
         if (phase == oscillating) {
             const double omega = 2 * std::numbers::pi / osc_period;
             const double theta = omega * duration<double>(now - osc_start).count();
@@ -263,6 +270,7 @@ struct Cascade : CascadePid {
             // Analytic reference velocity, no preview or extra motor torque.
             osc_ff = now == osc_start ? 0.f : static_cast<float>(osc_amp * omega * std::cos(theta));
         }
+#endif
         return osc_ff;
     }
 
@@ -276,14 +284,17 @@ struct Cascade : CascadePid {
             was_up = x.up;
             capture(holding);
         }
-        const bool still = x.neutral && x.still && x.stick == 0 && std::abs(x.gyro_rad_s) < 4 * rad;
         const float reference_rate = update_target(now, x, vmax, p.yaw_angle_kp);
         float delta = wrap(goal - world);
+#ifndef GKD_MATCH
         if (phase == turning && std::abs(delta) > 175 && delta * direction < 0)
             delta += std::copysign(360.f, direction);
+#endif
         control(p, delta, x.gyro_rad_s, x.dt, vmax, std::min(p.yaw_tau_limit, p.yaw_max_torque_nm),
                 reference_rate, osc_ff, p.yaw_accel_deg_s2 * x.dt, /*clear_reverse_i=*/true);
 
+#ifndef GKD_MATCH
+        const bool still = x.neutral && x.still && x.stick == 0 && std::abs(x.gyro_rad_s) < 4 * rad;
         const bool at_rest = still && std::abs(error) <= .5f && std::abs(rate) < 1.f;
         if (phase == turning || (phase == holding && tracking_goal)) {
             if (!at_rest) quiet = {};
@@ -298,6 +309,7 @@ struct Cascade : CascadePid {
         }
         ready = x.middle && x.neutral && x.stick == 0 && !stop &&
                 phase != turning && phase != oscillating;
+#endif
     }
 };
 } // namespace Gimbal::InfantryTunnelYaw

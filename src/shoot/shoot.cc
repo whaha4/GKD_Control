@@ -343,7 +343,11 @@ namespace Shoot
         using namespace Config::InfantryTunnel;
         const fp32 dt = control_period_s;
         bool standby, armed, spin, fire;
+#ifdef GKD_MATCH
+        const auto &tune = robot_set->infantry_tunnel_tune;
+#else
         Robot::Robot_set::InfantryTunnel_tune tune{};
+#endif
         {
             std::lock_guard lock(robot_set->infantry_tunnel_mtx);
             const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -362,20 +366,26 @@ namespace Shoot
                 shot_friction_ready = false;
                 robot_set->infantry_tunnel_shoot.check_speed = false;
             }
+#ifndef GKD_MATCH
             tune = robot_set->infantry_tunnel_tune;
+#endif
         }
 
         const float target = std::clamp(tune.friction_speed_rad_s * left_friction.data_.radius,
                                         0.f, Config::FRICTION_MAX_SPEED);
+#ifndef GKD_MATCH
         float speed[2];
         int temp[2];
+#endif
         bool online, at_speed;
         {
             std::scoped_lock lock(left_friction.feedback_mutex, right_friction.feedback_mutex);
+#ifndef GKD_MATCH
             speed[0] = left_friction.data_.rotor_angular_velocity;
             speed[1] = right_friction.data_.rotor_angular_velocity;
             temp[0] = left_friction.motor_measure_.temperate;
             temp[1] = right_friction.motor_measure_.temperate;
+#endif
             const float left = left_friction.data_.output_linear_velocity;
             const float right = right_friction.data_.output_linear_velocity;
             online = !left_friction.offline() && !right_friction.offline() &&
@@ -397,7 +407,7 @@ namespace Shoot
 
         // ---- 拨弹 DM4310 速度模式 ----
         bool trigger_faulted = false;
-        float pub_target = 0.0f;
+        [[maybe_unused]] float pub_target = 0.0f;
         const bool enable_trigger = feeder_output_enabled && standby;
         if (enable_trigger) {
             if (!trigger_ready) {
@@ -498,6 +508,8 @@ namespace Shoot
         {
             const auto tfb = dm_trigger.feedback();
             std::lock_guard lock(robot_set->infantry_tunnel_mtx);
+            robot_set->infantry_tunnel_trigger_torque = tfb.data.torque;
+#ifndef GKD_MATCH
             robot_set->infantry_tunnel_fric_meas[0] = speed[0];
             robot_set->infantry_tunnel_fric_meas[1] = speed[1];
             robot_set->infantry_tunnel_fric_temp[0] = temp[0];
@@ -506,13 +518,13 @@ namespace Shoot
             robot_set->infantry_tunnel_fric_cur[1] = right_friction.give_current.load();
             robot_set->infantry_tunnel_trigger_target = pub_target;
             robot_set->infantry_tunnel_trigger_vel = tfb.data.velocity;
-            robot_set->infantry_tunnel_trigger_torque = tfb.data.torque;
             robot_set->infantry_tunnel_trigger_status = tfb.raw.status;
             robot_set->infantry_tunnel_trigger_temp_mos = tfb.raw.tmos;
             robot_set->infantry_tunnel_trigger_temp_rot = tfb.raw.trot;
             robot_set->infantry_tunnel_trigger_jam_state = static_cast<int>(trigger_jam.state);
             robot_set->infantry_tunnel_trigger_jam_retries = trigger_jam.retries;
             robot_set->infantry_tunnel_friction_ready = at_speed && !trigger_faulted;
+#endif
         }
     }
 

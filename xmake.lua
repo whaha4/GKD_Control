@@ -39,6 +39,9 @@ add_options("type")
 set_basename(get_config("type"))
 
 if get_config("type") == "infantry_tunnel" then
+    if is_mode("release") then
+        add_defines("GKD_MATCH")
+    end
 	before_run(function ()
 		import("core.base.signal")
 		signal.register(signal.SIGINT, function () end)

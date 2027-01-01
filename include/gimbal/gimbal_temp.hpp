@@ -13,7 +13,9 @@
 #include "gimbal/gimbal_config.hpp"
 #ifdef CONFIG_INFANTRY_TUNNEL
 #include "gimbal/infantry_tunnel_pitch.hpp"
+#ifndef GKD_MATCH
 #include "gimbal/infantry_tunnel_csv.hpp"
+#endif
 #include "gimbal/infantry_tunnel_yaw.hpp"
 #endif
 #include "robot.hpp"
@@ -96,14 +98,18 @@ namespace Gimbal
         InfantryTunnelSafety::NeutralHold neutral_hold;
         double enable_deadline_s = -1.0;
         double now_s = 0.0;
+#ifndef GKD_MATCH
         double last_show_s = -1e9;
         int last_sweep_state = -1;
+#endif
         unsigned arm_error = 0;
         enum class HeadPosition { Unknown, Up, Down };
         HeadPosition last_position = HeadPosition::Unknown;
         void infantry_tunnel_report_position(HeadPosition position);
+#ifndef GKD_MATCH
         double last_csv_s = -1e9;
         InfantryTunnelCsv csv_log;
+#endif
 
         char mode = 'A';
         bool neck_frozen = false;
@@ -164,10 +170,14 @@ namespace Gimbal
         void infantry_tunnel_park();
         void infantry_tunnel_pitch_tick(float dt, const Robot::Robot_set::InfantryTunnel_tune &tune);
         void infantry_tunnel_lock(const char *reason, float trip_yaw_deg_s = NAN, float trip_limit = 0);
+#ifndef GKD_MATCH
         void infantry_tunnel_show();
         void infantry_tunnel_write_csv();
+#endif
         void infantry_tunnel_publish_shared();
+#ifndef GKD_MATCH
         void infantry_tunnel_publish_telemetry();
+#endif
         void infantry_tunnel_reset_bias_accum();
         void infantry_tunnel_collect_bias();
         void infantry_tunnel_finish_bias();

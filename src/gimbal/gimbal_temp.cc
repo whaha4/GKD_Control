@@ -514,10 +514,13 @@ namespace Gimbal
         pitch_rate_deg_s = raw_rate_deg;
     }
 
-    void GimbalT::infantry_tunnel_lock(const char *reason, float trip_yaw_deg_s, float trip_limit) {
+    void GimbalT::infantry_tunnel_lock(const char *reason, [[maybe_unused]] float trip_yaw_deg_s,
+                                      [[maybe_unused]] float trip_limit) {
+#ifndef GKD_MATCH
         const float world_rate = yaw_rate_sensor.filtered * kInfantryTunnelRad2Deg;
         if (!std::isfinite(trip_yaw_deg_s))
             trip_yaw_deg_s = yaw_motor.feedback().data.velocity * kInfantryTunnelRad2Deg;
+#endif
         last_position = HeadPosition::Unknown;
         bottom_dwell = {};
         rearm.trip();
@@ -578,6 +581,7 @@ namespace Gimbal
             vision_ready = false;
             robot_set->clear_vision();
             robot_set->rearm_blocked = true;
+#ifndef GKD_MATCH
             // A later shutdown must not overwrite the cause of a latched sweep trip.
             if (robot_set->yaw_sweep.phase != InfantryTunnelYaw::Sweep::aborted) {
                 ++robot_set->lock_count;
@@ -591,6 +595,7 @@ namespace Gimbal
                 robot_set->lock_yaw_diff_valid = motion.diff_valid;
             }
             robot_set->yaw_sweep.locked();
+#endif
             robot_set->yaw_cascade.reset();
             robot_set->yaw_tff_nm = 0;
             robot_set->yaw_target_rate_deg_s = 0;
@@ -718,7 +723,7 @@ namespace Gimbal
         infantry_tunnel_publish_shared();
     }
 
-    void GimbalT::infantry_tunnel_homing_step(float dt) {
+    void GimbalT::infantry_tunnel_homing_step([[maybe_unused]] float dt) {
         using namespace Config::InfantryTunnel;
         pitch_request_deg_s = 0.0f;
         yaw_world_control = false;
@@ -747,8 +752,10 @@ namespace Gimbal
             }
         } else if (homing_step == HomingStep::YawZero) {
             neck_key_dir = 0;
+#ifndef GKD_MATCH
             if (robot_set->yaw_sweep.enabled || robot_set->wheel_bench.enabled)
                 yaw_target_deg = UserLib::Ramp::advance(yaw_target_deg, 0.f, yaw_home_speed_deg_s * dt);
+#endif
             const auto feedback = yaw_motor.feedback();
             const float rel = infantry_tunnel_yaw_rel_deg(feedback.data.position);
             const float velocity = feedback.data.velocity * kInfantryTunnelRad2Deg;
@@ -801,7 +808,7 @@ namespace Gimbal
         pitch_request_deg = pitch_deg;
     }
 
-    void GimbalT::infantry_tunnel_apply_controls(float ch0, float ch1, int s1, int s2, float dt,
+    void GimbalT::infantry_tunnel_apply_controls([[maybe_unused]] float ch0, float ch1, int s1, int s2, float dt,
                                        const Robot::Robot_set::InfantryTunnel_tune &tune) {
         using namespace Config::InfantryTunnel;
         if (!armed) {
@@ -862,6 +869,7 @@ namespace Gimbal
             ? infantry_tunnel_axis(ch1) * (pitch_slow ? std::min(head_filtered_speed_deg_s, tune.head_jog_speed_deg_s)
                                              : tune.head_jog_speed_deg_s) : 0.f;
 
+#ifndef GKD_MATCH
         // 专用整定和单轮台架保留原来的 5 ms 控制链。
         if (!robot_set->yaw_sweep.enabled && !robot_set->wheel_bench.enabled) return;
         yaw_world_control = is_mode_b_ready;
@@ -875,18 +883,25 @@ namespace Gimbal
             yaw_world_target_deg = yaw_loop.advance(yaw_world_target_deg, request,
                                                     tune.yaw_accel_deg_s2, dt);
         }
+#endif
     }
 
     void GimbalT::infantry_tunnel_yaw_tick(float dt, const Robot::Robot_set::InfantryTunnel_rc_snapshot &rc,
-                                 const Robot::Robot_set::InfantryTunnel_tune *bench_tune) {
+                                 [[maybe_unused]] const Robot::Robot_set::InfantryTunnel_tune *bench_tune) {
         using namespace Config::InfantryTunnel;
-        if (!bench_tune && enable_deadline_s >= 0) return;
+#ifdef GKD_MATCH
+        constexpr bool bench = false;
+#else
+        const bool bench = bench_tune != nullptr;
+#endif
+        if (!bench && enable_deadline_s >= 0) return;
         const auto fb = yaw_motor.feedback();
         const float rel = infantry_tunnel_yaw_rel_deg(fb.data.position);
         const bool world = mode == 'B' && neck_state == NeckState::Hold && !homing &&
-                           yaw_world_valid && (!bench_tune || yaw_world_control);
+                           yaw_world_valid && (!bench || yaw_world_control);
         const bool zeroing = homing && homing_step == HomingStep::YawZero;
 
+#ifndef GKD_MATCH
         // 台架在 Pitch 完成后使用 5 ms 控制器，整定和归零只修改本拍参数。
         if (bench_tune) {
             auto tune = *bench_tune;
@@ -934,6 +949,7 @@ namespace Gimbal
             yaw_motor.set_pos_vel(0.0f, 0.0f, yaw_tff);
             return;
         }
+#endif
 
         const bool mode_a_mit = mode == 'A' && !homing;
         float mit_kp = 0.f, mit_kd = 0.f;
@@ -949,24 +965,35 @@ namespace Gimbal
                 pitch_target_delta_pending = 0;
                 yaw_world_control = world;
             }
+#ifndef GKD_MATCH
             c.mode_a_mit = mode_a_mit;
             c.rotor.observe(fb.received, rel);
+#endif
             if (world) {
-                const bool neutral = rc.s1 == S1_MIDDLE && std::abs(rc.ch1) <= rc_deadband &&
-                    std::abs(rc.ch2) <= rc_deadband && std::abs(rc.ch3) <= rc_deadband;
+                InfantryTunnelYaw::Cascade::Time now{};
+                InfantryTunnelYaw::Cascade::Input input{
+                    .angle = yaw_world_deg, .gyro_rad_s = yaw_rate_sensor.filtered,
+                    .stick = auto_aim_active ? 0.f : tune.yaw_ch0_sign * infantry_tunnel_axis(rc.ch0),
+                    .dt = dt, .auto_aim = auto_aim_active, .auto_target = auto_aim_yaw_deg};
+#ifndef GKD_MATCH
+                input.up = robot_set->cascade_test && rc.s2 == S2_UP;
+                input.middle = rc.s2 == S2_MIDDLE;
+                input.neutral = rc.s1 == S1_MIDDLE && std::abs(rc.ch1) <= rc_deadband &&
+                                std::abs(rc.ch2) <= rc_deadband && std::abs(rc.ch3) <= rc_deadband;
                 bool still = robot_set->infantry_tunnel_chassis_ok &&
                     std::abs(fb.data.velocity) < 4 * InfantryTunnelYaw::rad && std::abs(rel) < 2.f;
                 for (float speed : robot_set->infantry_tunnel_chassis_meas)
                     still = still && std::abs(speed) < .035f;
-                c.step(tune, InfantryTunnelYaw::Cascade::Clock::now(), {
-                    yaw_world_deg, yaw_rate_sensor.filtered,
-                    auto_aim_active ? 0.f : tune.yaw_ch0_sign * infantry_tunnel_axis(rc.ch0), dt,
-                    robot_set->cascade_test && rc.s2 == S2_UP, rc.s2 == S2_MIDDLE, neutral, still,
-                    auto_aim_active, auto_aim_yaw_deg});
+                input.still = still;
+                now = InfantryTunnelYaw::Cascade::Clock::now();
+#endif
+                c.step(tune, now, input);
                 yaw_world_target_deg = c.goal;
+#ifndef GKD_MATCH
                 if (c.phase == c.cancelled || c.phase == c.manual) pitch_target_delta_pending = 0;
                 pitch_target_delta_pending += c.head_pitch_delta;
                 c.head_pitch_delta = 0;
+#endif
             } else {
                 const float speed = zeroing ? yaw_home_speed_deg_s : yaw_rel_speed_deg_s;
                 const float step = speed * dt;
@@ -980,9 +1007,7 @@ namespace Gimbal
                     mit_kp = tune.yaw_mode_a_mit_kp;
                     mit_kd = tune.yaw_mode_a_mit_kd;
                 } else {
-                    auto relative_tune = tune;
-                    relative_tune.use_relative_yaw(false);
-                    const float limit = std::min({zeroing ? yaw_home_limit_nm : relative_tune.yaw_rel_limit_nm,
+                    const float limit = std::min({zeroing ? yaw_home_limit_nm : tune.yaw_rel_limit_nm,
                                                   tune.yaw_max_torque_nm, tune.yaw_tau_limit});
                     if (zeroing) {
                         // 归零用多圈相对角 PD，零速阻尼由 ID7 的 MIT Kd 提供。
@@ -994,20 +1019,24 @@ namespace Gimbal
                         c.torque = std::clamp(pd, -limit, limit);
                         c.saturated = std::abs(pd) >= limit;
                     } else {
+                        auto relative_tune = tune;
+                        relative_tune.use_relative_yaw(false);
                         c.control(relative_tune, yaw_cmd_deg - rel, fb.data.velocity, dt,
                                   std::min(yaw_rel_speed_deg_s, tune.yaw_rate_limit), limit);
                     }
                 }
             }
+            yaw_loop.tff = c.torque;
+#ifndef GKD_MATCH
             yaw_loop.rate = c.rate;
             yaw_loop.error_deg = c.error;
             yaw_loop.integral = c.integral;
-            yaw_loop.tff = c.torque;
             yaw_loop.rate_ff_nm = 0;
-            *yaw_rela = fb.data.position - yaw_zero_deg * InfantryTunnelYaw::rad;
-            robot_set->infantry_tunnel_yaw_world_deg = yaw_world_deg;
             robot_set->follow_rotor_rad_s = fb.data.velocity;
             robot_set->yaw_target_rate_deg_s = c.rate;
+#endif
+            *yaw_rela = fb.data.position - yaw_zero_deg * InfantryTunnelYaw::rad;
+            robot_set->infantry_tunnel_yaw_world_deg = yaw_world_deg;
             robot_set->infantry_tunnel_yaw_world_control = world;
         }
         if (mode_a_mit)
@@ -1301,7 +1330,9 @@ namespace Gimbal
         const bool approaching = neck_state == NeckState::Approach;
         if (was_approaching || approaching) neck_vel_deg_s = approach_plan;
         neck_plan_deg_s = neck_vel_deg_s;
+#ifndef GKD_MATCH
         neck_plan_accel = (neck_plan_deg_s - previous_plan) / dt;
+#endif
         // DM4340 的 MIT 位置和速度目标恒为 0，驱动器 Kd 只提供阻尼。
         InfantryTunnelPitch::MitCommand neck_out;
         if (neck_state == NeckState::Hold || neck_state == NeckState::Release) {
@@ -1391,6 +1422,7 @@ namespace Gimbal
         head_motor.set_pos_vel(0.f, head_mit_vel_rad_s, head_tff_log, head_command_kd);
     }
 
+#ifndef GKD_MATCH
     void GimbalT::infantry_tunnel_publish_telemetry() {
         const auto nfb = neck_motor.feedback();
         const auto hfb = head_motor.feedback();
@@ -1465,22 +1497,28 @@ namespace Gimbal
             robot_set->infantry_tunnel_level_paused = level_paused;
         }
     }
+#endif
 
     void GimbalT::infantry_tunnel_publish_shared() {
-        const auto rc = infantry_tunnel_read_rc();
-        const bool rc_ok = rc.fresh(RefereeRuntime::now_ms(), Config::InfantryTunnel::rc_timeout_ms);
-        const bool normal = robot_set->infantry_tunnel_normal_controls();
-        const bool drive = !robot_set->yaw_sweep.enabled && rc_ok && (normal || rc.s2 != S2_UP) &&
-                           infantry_tunnel_state == InfantryTunnelState::Drive && armed && !homing;
         const auto yaw_sample = yaw_motor.feedback();
         const float rel_rad = yaw_sample.data.position - Config::InfantryTunnel::yaw_zero_deg * InfantryTunnelYaw::rad;
         {
             std::lock_guard lock(robot_set->infantry_tunnel_mtx);
+            const auto &rc = robot_set->infantry_tunnel_rc;
+            const bool rc_ok = rc.fresh(RefereeRuntime::now_ms(), Config::InfantryTunnel::rc_timeout_ms);
+            const bool normal = robot_set->infantry_tunnel_normal_controls();
+            const bool drive = rc_ok && (normal || rc.s2 != S2_UP) &&
+                               infantry_tunnel_state == InfantryTunnelState::Drive && armed && !homing;
             robot_set->infantry_tunnel_armed = armed;
             robot_set->infantry_tunnel_homing = homing;
+#ifdef GKD_MATCH
+            robot_set->infantry_tunnel_drive = !robot_set->infantry_tunnel_fault && drive;
+#else
             const bool sweep_drive = rc_ok && rc.s2 == S2_MIDDLE && armed && !homing &&
                 yaw_world_control && robot_set->yaw_sweep.allow_follow(InfantryTunnelYaw::Sweep::Clock::now());
-            robot_set->infantry_tunnel_drive = !robot_set->infantry_tunnel_fault && (drive || sweep_drive);
+            robot_set->infantry_tunnel_drive = !robot_set->infantry_tunnel_fault &&
+                ((!robot_set->yaw_sweep.enabled && drive) || sweep_drive);
+#endif
             robot_set->infantry_tunnel_shoot_allowed = normal && drive && !robot_set->infantry_tunnel_fault;
             if (!robot_set->infantry_tunnel_shoot_allowed) {
                 robot_set->infantry_tunnel_shoot = {};
@@ -1491,27 +1529,41 @@ namespace Gimbal
             *yaw_rela = rel_rad;
             robot_set->infantry_tunnel_mode = mode;
             robot_set->infantry_tunnel_yaw_world_control = yaw_world_control;
+#ifndef GKD_MATCH
             robot_set->follow_rotor_rad_s = yaw_sample.data.velocity;
             robot_set->yaw_target_rate_deg_s = yaw_loop.rate;
+#endif
         }
     }
 
     void GimbalT::infantry_tunnel_control_tick(
         float dt, const Robot::Robot_set::InfantryTunnel_rc_snapshot &rc) {
+#ifdef GKD_MATCH
+        const auto &tune = robot_set->infantry_tunnel_tune;
+#else
         Robot::Robot_set::InfantryTunnel_tune tune;
+#endif
         {
             std::lock_guard lock(robot_set->infantry_tunnel_mtx);
             if (robot_set->infantry_tunnel_fault) return;
+#ifndef GKD_MATCH
             tune = robot_set->infantry_tunnel_tune;
+#endif
         }
         infantry_tunnel_apply_controls(rc.ch0, rc.ch1, rc.s1, rc.s2, dt, tune);
         if (!armed) {
             return;
         }
+#ifdef GKD_MATCH
+        infantry_tunnel_yaw_tick(dt, rc);
+#else
         const bool bench = robot_set->yaw_sweep.enabled || robot_set->wheel_bench.enabled;
         if (!bench) infantry_tunnel_yaw_tick(dt, rc);
+#endif
         infantry_tunnel_pitch_tick(dt, tune);
+#ifndef GKD_MATCH
         if (bench && armed) infantry_tunnel_yaw_tick(dt, rc, &tune);
+#endif
     }
 
     void GimbalT::infantry_tunnel_tick(float state_dt, float dt) {
@@ -1554,6 +1606,7 @@ namespace Gimbal
             if (park_deadline_s < 0.) infantry_tunnel_park();
             if (!armed) return;
         }
+#ifndef GKD_MATCH
         if (robot_set->yaw_sweep.enabled) {
             const auto fb = yaw_motor.feedback();
             if (robot_set->yaw_sweep.local && armed &&
@@ -1605,6 +1658,7 @@ namespace Gimbal
             // Never fall back to stick-driven yaw or pitch in this process.
             rc.ch0 = rc.ch1 = 0;
         }
+#endif
         if (rearm.blocked) {
             if (!rearm.allow(now_s, rc_ok && centered && s1 == S1_MIDDLE,
                              s2 == S2_UP, s2 == S2_MIDDLE)) {
@@ -1684,6 +1738,7 @@ namespace Gimbal
 #endif
     }
 
+#ifndef GKD_MATCH
     void GimbalT::infantry_tunnel_show() {
         using namespace Config::InfantryTunnel;
         if (now_s - last_show_s < show_period_s) {
@@ -1879,11 +1934,12 @@ namespace Gimbal
                   << "," << std::quoted(last_lock, '"', '"') << "\n";
         csv_log.push(std::move(infantry_tunnel_csv).str());
     }
+#endif
 
 #endif  // CONFIG_INFANTRY_TUNNEL
 
     [[noreturn]] void GimbalT::task() {
-#ifdef CONFIG_INFANTRY_TUNNEL
+#if defined(CONFIG_INFANTRY_TUNNEL) && !defined(GKD_MATCH)
         if (robot_set->yaw_sweep.enabled) rearm.trip();
 #endif
         std::jthread shoot_thread(&Shoot::Shoot::task, &shoot);
@@ -1891,9 +1947,9 @@ namespace Gimbal
 #ifdef CONFIG_INFANTRY_TUNNEL
         const auto t0 = std::chrono::steady_clock::now();
         now_s = 0.0;
+#ifdef __DEBUG__
         last_show_s = -1e9;
         last_csv_s = -1e9;
-#ifdef __DEBUG__
         {
             ::mkdir("build", 0755);
             char fname[96];
@@ -1956,7 +2012,11 @@ namespace Gimbal
 #endif
         using Clock = std::chrono::steady_clock;
         using namespace Config::InfantryTunnel;
+#ifdef GKD_MATCH
+        constexpr bool bench = false;
+#else
         const bool bench = robot_set->yaw_sweep.enabled || robot_set->wheel_bench.enabled;
+#endif
         static_assert(pitch_period == yaw_period);
         InfantryTunnelYaw::ControlSchedule schedule(Clock::now(), bench ? state_period : yaw_period, state_period);
 #ifdef __DEBUG__
@@ -2004,9 +2064,16 @@ namespace Gimbal
                 InfantryTunnelSafety::stopped.store(true);
                 for (;;) std::this_thread::sleep_for(std::chrono::seconds(1));
             }
+#ifndef GKD_MATCH
             infantry_tunnel_publish_telemetry();
+#endif
             {
                 std::lock_guard lock(robot_set->infantry_tunnel_mtx);
+#ifdef GKD_MATCH
+                // The chassis and RC still need these when the yaw step returns early.
+                robot_set->infantry_tunnel_yaw_world_deg = yaw_world_deg;
+                robot_set->infantry_tunnel_yaw_world_control = yaw_world_control;
+#endif
                 if (!robot_set->infantry_tunnel_rc.fresh(RefereeRuntime::now_ms(), rc_timeout_ms))
                     robot_set->auto_aim_status = false;
                 if (!robot_set->auto_aim_status || robot_set->infantry_tunnel_fault) robot_set->clear_vision();
