@@ -571,7 +571,6 @@ namespace Gimbal
         static_lp_valid = false;
         yaw_world_valid = false;
         auto_aim_active = false;
-        auto_aim_yaw_deg = 0.f;
         pitch_request_deg = 0.f;
         if (robot_set) {
             std::lock_guard lock(robot_set->infantry_tunnel_mtx);
@@ -775,20 +774,23 @@ namespace Gimbal
         }
     }
 
+    // 调用方持有 infantry_tunnel_mtx。收包、Yaw 和 Pitch 共用接管条件。
+    bool GimbalT::infantry_tunnel_vision_requested_locked() const {
+        return armed && !homing && mode == 'B' && neck_state == NeckState::Hold &&
+               robot_set->infantry_tunnel_normal_controls() && !robot_set->infantry_tunnel_fault &&
+               !InfantryTunnelSafety::stop_requested.load() && robot_set->auto_aim_status &&
+               robot_set->infantry_tunnel_rc.fresh(RefereeRuntime::now_ms(), Config::InfantryTunnel::rc_timeout_ms);
+    }
+
     void GimbalT::infantry_tunnel_update_auto_aim(bool is_mode_b_ready) {
         using namespace Config::InfantryTunnel;
         bool active = false;
-        float yaw_deg = 0.f;
         float pitch_deg = 0.f;
         {
             std::lock_guard lock(robot_set->infantry_tunnel_mtx);
             robot_set->expire_vision(std::chrono::steady_clock::now());
-            if (armed && !homing && is_mode_b_ready && robot_set->infantry_tunnel_normal_controls() &&
-                !robot_set->infantry_tunnel_fault && robot_set->auto_aim_status &&
-                robot_set->infantry_tunnel_rc.fresh(RefereeRuntime::now_ms(), rc_timeout_ms) &&
-                robot_set->is_aiming) {
+            if (is_mode_b_ready && infantry_tunnel_vision_requested_locked() && robot_set->is_aiming) {
                 active = true;
-                yaw_deg = robot_set->gimbalT_1_yaw_set * kInfantryTunnelRad2Deg;
                 pitch_deg = std::clamp(robot_set->gimbalT_1_pitch_set * kInfantryTunnelRad2Deg,
                                        imu_pitch_min_deg, imu_pitch_max_deg);
             }
@@ -796,7 +798,6 @@ namespace Gimbal
         }
         if (auto_aim_active && !active) pitch_target.integral_deg_s = 0.f;
         auto_aim_active = active;
-        auto_aim_yaw_deg = yaw_deg;
         pitch_request_deg = pitch_deg;
     }
 
@@ -957,11 +958,16 @@ namespace Gimbal
                     std::abs(fb.data.velocity) < 4 * InfantryTunnelYaw::rad && std::abs(rel) < 2.f;
                 for (float speed : robot_set->infantry_tunnel_chassis_meas)
                     still = still && std::abs(speed) < .035f;
-                c.step(tune, InfantryTunnelYaw::Cascade::Clock::now(), {
+                // 每个 Yaw 周期读取最新有效目标，不等待 5 ms 的 Pitch 更新。
+                const auto now = InfantryTunnelYaw::Cascade::Clock::now();
+                robot_set->expire_vision(now);
+                const bool aim_yaw = robot_set->is_aiming && infantry_tunnel_vision_requested_locked();
+                const float target = aim_yaw ? robot_set->gimbalT_1_yaw_set * kInfantryTunnelRad2Deg : 0.f;
+                c.step(tune, now, {
                     yaw_world_deg, yaw_rate_sensor.filtered,
-                    auto_aim_active ? 0.f : tune.yaw_ch0_sign * infantry_tunnel_axis(rc.ch0), dt,
+                    aim_yaw ? 0.f : tune.yaw_ch0_sign * infantry_tunnel_axis(rc.ch0), dt,
                     robot_set->cascade_test && rc.s2 == S2_UP, rc.s2 == S2_MIDDLE, neutral, still,
-                    auto_aim_active, auto_aim_yaw_deg});
+                    aim_yaw, target});
                 yaw_world_target_deg = c.goal;
                 if (c.phase == c.cancelled || c.phase == c.manual) pitch_target_delta_pending = 0;
                 pitch_target_delta_pending += c.head_pitch_delta;
@@ -1964,22 +1970,20 @@ namespace Gimbal
             std::this_thread::sleep_until(schedule.next);
             const auto tic = Clock::now();
             const bool full_tick = schedule.advance(tic);
+            // 先轮询 UDP，包含每 5 ms 与 Pitch 同拍的 Yaw 周期。
+            bool vision_requested;
+            {
+                std::lock_guard lock(robot_set->infantry_tunnel_mtx);
+                vision_requested = infantry_tunnel_vision_requested_locked();
+                if (!vision_requested) robot_set->clear_vision();
+            }
+            socket->task(vision_requested);
             if (full_tick) {
                 now_s = std::chrono::duration<double>(tic - t0).count();
                 infantry_tunnel_tick(schedule.pitch_dt, schedule.yaw_dt);
             } else {
                 update_data();
             }
-            bool vision_requested;
-            {
-                std::lock_guard lock(robot_set->infantry_tunnel_mtx);
-                vision_requested = robot_set->auto_aim_status && armed && !homing && mode == 'B' &&
-                                   neck_state == NeckState::Hold && !robot_set->infantry_tunnel_fault &&
-                                   !InfantryTunnelSafety::stop_requested.load() &&
-                                   robot_set->infantry_tunnel_rc.fresh(RefereeRuntime::now_ms(), rc_timeout_ms);
-                if (!vision_requested) robot_set->clear_vision();
-            }
-            socket->task(vision_requested);
             if (sample.has_euler && std::isfinite(sample.yaw) && std::isfinite(sample.pitch) &&
                 std::isfinite(sample.roll)) {
                 const Robot::SendAutoAimInfo pose{config.header, sample.yaw, sample.pitch, sample.roll, auto_aim_red};
