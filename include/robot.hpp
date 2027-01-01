@@ -165,8 +165,8 @@ namespace Robot
             float neck_default_gravity_nm = 2.45f;
 
             float yaw_pos_kp = 20.0f;
-            float yaw_angle_kp = 4.5f, yaw_angle_ki = .2f, yaw_angle_kd = .2f;
-            float yaw_rate_kp = 1.5f, yaw_rate_ki = .6f, yaw_rate_kd = .008f;
+            float yaw_angle_kp = 6.5f, yaw_angle_ki = .2f, yaw_angle_kd = .2f;
+            float yaw_rate_kp = 2.0f, yaw_rate_ki = .6f, yaw_rate_kd = .008f;
             float yaw_mode_a_mit_kp = 4.5f, yaw_mode_a_mit_kd = 1.2f;
             float yaw_rate_limit = 420.f, yaw_tau_limit = 10.f;
             float yaw_ki = 0.0f;

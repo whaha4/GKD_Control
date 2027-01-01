@@ -11,8 +11,54 @@ struct Tune {
     float yaw_tau_limit = 10.f, yaw_max_torque_nm = 10.f;
 };
 
+static void reverse_integral_test(float sign, bool auto_aim) {
+    Tune p;
+    p.yaw_angle_kp = 6.5f;
+    p.yaw_rate_kp = 2.f;
+    Cascade c;
+    Cascade::Time now{1s};
+    Cascade::Input x{0, 0, 0, .001f, false, true, true, true, auto_aim, 0};
+    auto tick = [&] { c.step(p, now += 1ms, x); };
+    tick();
+    c.angle_integral = sign;
+    c.integral = .1f * sign;
+
+    // 速度误差已反向，但角度误差仍同向。只清内环。
+    x.angle = -sign;
+    x.gyro_rad_s = sign * 10 * rad;
+    tick();
+    assert(c.angle_integral * sign >= 1 && c.rate_error * sign < 0 && c.integral == 0);
+    tick();
+    assert(c.integral * sign < 0);
+    // 位置过零时速度指令仍受斜坡限制。清外环，内环继续同向积分。
+    x.angle = sign * 10;
+    tick();
+    assert(c.angle_integral == 0 && c.rate_error * sign < 0 && c.integral * sign < 0);
+    x.angle = sign * .25f;
+    tick();
+    assert(c.angle_integral * sign < 0);
+
+    // 恰好零误差保留两环原积分。归零调用保持原来的积分方式。
+    c.integral = .1f * sign;
+    x.angle = x.gyro_rad_s = 0;
+    c.angle_integral = 0;
+    c.rate = 0;
+    tick();
+    assert(c.rate_error == 0 && c.integral == .1f * sign);
+    c.angle_integral = sign;
+    tick();
+    assert(c.error == 0 && c.angle_integral == sign);
+    CascadePid relative;
+    relative.angle_integral = sign;
+    relative.integral = sign * .1f;
+    relative.control(p, -sign, 0, .001f, 90, 1.2f);
+    assert(relative.angle_integral * sign > 0 && relative.integral * sign > 0);
+}
+
 int main() {
     for (float sign : {-1.f, 1.f}) {
+        reverse_integral_test(sign, false);
+        reverse_integral_test(sign, true);
         // Vary the actual period mid-ramp, then reverse without resetting the rate.
         CascadePid pid;
         const Tune tune;
