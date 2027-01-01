@@ -146,7 +146,8 @@ namespace Config
         inline constexpr float imu_timeout_s = 0.20f;
         inline constexpr float enable_timeout_s = 0.50f;
         inline constexpr auto yaw_period = std::chrono::milliseconds(1);
-        inline constexpr auto pitch_period = std::chrono::milliseconds(5);
+        inline constexpr auto pitch_period = yaw_period;
+        inline constexpr auto state_period = std::chrono::milliseconds(5);
         inline constexpr float control_period_s = 0.005f; // Shoot
         // CAN1 上颈部/头部/拨弹 DM 电机的指令发送周期（ms），降低 CAN1 总线占用
         inline constexpr int dm_can1_send_period_ms = 2;

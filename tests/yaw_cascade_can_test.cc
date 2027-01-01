@@ -222,22 +222,22 @@ static void schedule_test() {
     using namespace Config::InfantryTunnel;
     using Schedule = Gimbal::InfantryTunnelYaw::ControlSchedule;
     const Schedule::Time start{1s};
-    Schedule schedule(start, yaw_period, pitch_period);
-    int pitch = 0, yaw = 0;
+    Schedule schedule(start, yaw_period, state_period);
+    int states = 0, ticks = 0;
     while (schedule.next < start + 1s) {
         if (schedule.advance(schedule.next)) {
-            assert(schedule.pitch_dt == .005f && yaw % 5 == 0);
-            ++pitch;
+            assert(schedule.state_dt == .005f && ticks % 5 == 0);
+            ++states;
         }
-        assert(schedule.yaw_dt == .001f);
-        ++yaw;
+        assert(schedule.gimbal_dt == .001f);
+        ++ticks;
     }
-    assert(yaw == 1000 && pitch == 200);
+    assert(ticks == 1000 && states == 200);
     assert(schedule.advance(start + 1012ms));
-    assert(schedule.next == start + 1013ms && schedule.next_pitch == start + 1015ms);
-    assert(schedule.yaw_dt == .013f && schedule.pitch_dt == .017f);
+    assert(schedule.next == start + 1013ms && schedule.next_state == start + 1015ms);
+    assert(schedule.gimbal_dt == .013f && schedule.state_dt == .017f);
     assert(!schedule.advance(start + 1013ms));
-    Schedule bench(start, pitch_period, pitch_period);
+    Schedule bench(start, state_period, state_period);
     assert(bench.advance(start) && bench.next == start + 5ms);
 }
 
@@ -630,7 +630,8 @@ int main() {
     rs.wheel_bench.enabled = false;
     static_assert(Config::InfantryTunnel::yaw_rate_limit == 420.f);
     static_assert(Config::InfantryTunnel::yaw_period == std::chrono::milliseconds(1));
-    static_assert(Config::InfantryTunnel::pitch_period == std::chrono::milliseconds(5));
+    static_assert(Config::InfantryTunnel::pitch_period == std::chrono::milliseconds(1));
+    static_assert(Config::InfantryTunnel::state_period == std::chrono::milliseconds(5));
     static_assert(Config::InfantryTunnel::yaw_accel_deg_s2 == 5000);
     static_assert(Config::InfantryTunnel::yaw_bench_accel_deg_s2 == 350);
     assert(rs.infantry_tunnel_tune.yaw_accel_deg_s2 == Config::InfantryTunnel::yaw_accel_deg_s2);

@@ -38,7 +38,7 @@ int main() {
     Types::ReceivePacket_RC_CTRL input{};
     input.s1 = S1_MIDDLE;
     input.s2 = S2_MIDDLE;
-    for (const auto &name : Config::SocketInitList) IO::io<SOCKET>.insert(name);
+    for (const auto &name : Config::SocketInitList) IO::io<SOCKET>.create(name);
     g.init(robot);
     assert(g.yaw_rela == &r.gimbalT_1_yaw_reletive);
     assert(g.yaw_set == &r.gimbalT_1_yaw_set && g.pitch_set == &r.gimbalT_1_pitch_set);
@@ -47,10 +47,9 @@ int main() {
     const auto send_frame = [&](const Robot::Auto_aim_control &p, size_t n = 14) {
         assert(sendto(client, &p, n, 0, reinterpret_cast<sockaddr*>(&addr), size) == ssize_t(n));
     };
-    auto *socket = IO::io<SOCKET>["AUTO_AIM_CONTROL"];
+    IO::io<SOCKET>.start(*IO::io<SOCKET>["AUTO_AIM_CONTROL"]);
     const auto wait_for_rx = [&](auto before) {
         for (int i = 0; i < 100; ++i) {
-            socket->task(true); // 整车线程启动前，由测试模拟每拍的 UDP 轮询。
             {
                 std::lock_guard lock(r.infantry_tunnel_mtx);
                 if (r.vision_rx > before) return;
@@ -61,7 +60,7 @@ int main() {
     };
     Robot::Auto_aim_control cmd{0x6a, .75f, -.125f, true};
     send_frame(cmd);
-    socket->task(false);
+    std::this_thread::sleep_for(5ms);
     {
         std::lock_guard lock(r.infantry_tunnel_mtx);
         assert(r.vision_rx == std::chrono::steady_clock::time_point{});
@@ -85,24 +84,9 @@ int main() {
     rc.unpack(input);
     assert(r.infantry_tunnel_shoot.friction && !r.infantry_tunnel_shoot.trigger && r.auto_aim_status);
 
-    const auto first = r.vision_rx;
-    send_frame(cmd);
-    wait_for_rx(first);
-    assert(r.is_aiming && r.cv_fire && r.gimbalT_1_yaw_set == cmd.yaw_set &&
-           r.gimbalT_1_pitch_set == cmd.pitch_set);
-    // 未使能时只记录视觉字段，不接管控制。
-    g.infantry_tunnel_apply_controls(0, 0, S1_DOWN, S2_UP, 0.005f, r.infantry_tunnel_tune);
+    // 未使能不接管。
+    g.infantry_tunnel_apply_controls(0, 0, S1_DOWN, S2_UP, .001f, r.infantry_tunnel_tune);
     assert(!g.auto_aim_active && !r.infantry_tunnel_auto_aim_active);
-
-    const auto good = r.vision_rx;
-    send_frame(cmd, 6);
-    send_frame({0x37, 0, 0, false});
-    send_frame({0x6a, NAN, 0, false});
-    socket->task(true);
-    {
-        std::lock_guard lock(r.infantry_tunnel_mtx);
-        assert(r.vision_rx == good && r.cv_fire);
-    }
 
     // 使能并进入 B 模式 / 颈部 Hold，验证 Yaw 和 Pitch 目标接管。
     const auto feedback = [](Hardware::DMMotor &m, float angle_deg) {
@@ -130,35 +114,63 @@ int main() {
     g.sample.has_euler = true;
     g.sample.pitch = 0.f;
     g.pitch_rate_deg_s = 0.f;
-
-    g.infantry_tunnel_apply_controls(0, 0, S1_DOWN, S2_UP, 0.005f, r.infantry_tunnel_tune);
-    assert(g.auto_aim_active && r.infantry_tunnel_auto_aim_active);
-    assert(!g.pitch_slow);
-    g.infantry_tunnel_yaw_tick(0.001f, g.infantry_tunnel_read_rc());
-    const float expect_yaw = Gimbal::InfantryTunnelYaw::wrap(cmd.yaw_set * kInfantryTunnelRad2Deg);
-    assert(std::abs(g.yaw_world_target_deg - expect_yaw) < 0.01f);
-    assert(r.yaw_cascade.goal == g.yaw_world_target_deg);
-    refresh_feedback();
-    g.infantry_tunnel_pitch_tick(0.005f, r.infantry_tunnel_tune);
-    assert(std::abs(g.pitch_target.deg - cmd.pitch_set * kInfantryTunnelRad2Deg) < 0.001f);
-
-    // 两个 5 ms 整机周期之间，连续四个 1 ms 周期只更新 Yaw。
-    const float last_pitch = g.pitch_request_deg;
-    for (float yaw : {-.20f, .10f, -.15f, cmd.yaw_set}) {
-        send_frame({0x6a, yaw, .1f, false});
-        socket->task(true);
-        g.infantry_tunnel_yaw_tick(.001f, g.infantry_tunnel_read_rc());
-        assert(std::abs(g.yaw_world_target_deg - yaw * kInfantryTunnelRad2Deg) < .001f);
-        assert(g.pitch_request_deg == last_pitch);
+    const auto tick = [&] {
+        refresh_feedback();
+        g.infantry_tunnel_control_tick(.001f, g.infantry_tunnel_read_rc());
+        assert(g.armed);
+    };
+    const auto receive = [&](const Robot::Auto_aim_control &p) {
+        const auto before = r.vision_rx;
+        send_frame(p);
+        wait_for_rx(before);
+    };
+    tick();
+    assert(!g.auto_aim_active);
+    receive(cmd);
+    assert(r.is_aiming && r.cv_fire && r.gimbalT_1_yaw_set == cmd.yaw_set &&
+           r.gimbalT_1_pitch_set == cmd.pitch_set);
+    const auto good = r.vision_rx;
+    send_frame(cmd, 6);
+    send_frame({0x37, 0, 0, false});
+    send_frame({0x6a, NAN, 0, false});
+    std::this_thread::sleep_for(5ms);
+    {
+        std::lock_guard lock(r.infantry_tunnel_mtx);
+        assert(r.vision_rx == good && r.cv_fire);
     }
-    // 没有新包时继续使用最近的有效目标。
+    const auto check = [&](float yaw, float pitch) {
+        assert(std::abs(g.yaw_world_target_deg - yaw * kInfantryTunnelRad2Deg) < .001f);
+        assert(r.yaw_cascade.goal == g.yaw_world_target_deg);
+        assert(std::abs(g.pitch_target.deg - pitch * kInfantryTunnelRad2Deg) < .001f);
+    };
+    tick();
+    assert(g.auto_aim_active && r.infantry_tunnel_auto_aim_active && !g.pitch_slow);
+    const float expect_yaw = Gimbal::InfantryTunnelYaw::wrap(cmd.yaw_set * kInfantryTunnelRad2Deg);
+    check(cmd.yaw_set, cmd.pitch_set);
+
+    // 读完目标后、新一帧在本拍计算前到达，两轴仍使用原来的同一帧。
+    g.infantry_tunnel_apply_controls(0, 0, S1_DOWN, S2_UP, .001f, r.infantry_tunnel_tune);
+    receive({0x6a, -.2f, .1f, false});
+    refresh_feedback();
     g.infantry_tunnel_yaw_tick(.001f, g.infantry_tunnel_read_rc());
-    assert(std::abs(g.yaw_world_target_deg - expect_yaw) < .001f);
+    g.infantry_tunnel_pitch_tick(.001f, r.infantry_tunnel_tune);
+    check(cmd.yaw_set, cmd.pitch_set);
+    tick();
+    check(-.2f, .1f);
+    for (float yaw : {.1f, -.15f, .2f}) {
+        receive({0x6a, yaw, -yaw, false});
+        tick();
+        check(yaw, -yaw);
+    }
+    receive(cmd);
+    tick();
+    tick(); // 没有新包时保持最近的有效目标。
+    check(cmd.yaw_set, cmd.pitch_set);
 
     // 自瞄接管时摇杆无效。
     input.ch0 = 660;
     rc.unpack(input);
-    g.infantry_tunnel_apply_controls(660, 660, S1_DOWN, S2_UP, 0.005f, r.infantry_tunnel_tune);
+    g.infantry_tunnel_apply_controls(660, 660, S1_DOWN, S2_UP, 0.001f, r.infantry_tunnel_tune);
     assert(g.pitch_request_deg_s == 0.f && g.auto_aim_active);
     g.infantry_tunnel_yaw_tick(0.001f, g.infantry_tunnel_read_rc());
     assert(std::abs(g.yaw_world_target_deg - expect_yaw) < 0.001f);
@@ -170,15 +182,15 @@ int main() {
     const auto before_clamp = r.vision_rx;
     send_frame(cmd);
     wait_for_rx(before_clamp);
-    g.infantry_tunnel_apply_controls(0, 0, S1_DOWN, S2_UP, 0.005f, r.infantry_tunnel_tune);
+    g.infantry_tunnel_apply_controls(0, 0, S1_DOWN, S2_UP, 0.001f, r.infantry_tunnel_tune);
     assert(std::abs(g.pitch_request_deg - Config::InfantryTunnel::imu_pitch_max_deg) < 1e-4f);
     refresh_feedback();
-    g.infantry_tunnel_pitch_tick(0.005f, r.infantry_tunnel_tune);
+    g.infantry_tunnel_pitch_tick(0.001f, r.infantry_tunnel_tune);
     assert(g.pitch_target.deg == Config::InfantryTunnel::imu_pitch_max_deg);
 
     // 台架模式不接管。
     r.cascade_test = true;
-    g.infantry_tunnel_apply_controls(0, 0, S1_DOWN, S2_UP, 0.005f, r.infantry_tunnel_tune);
+    g.infantry_tunnel_apply_controls(0, 0, S1_DOWN, S2_UP, 0.001f, r.infantry_tunnel_tune);
     assert(!g.auto_aim_active && !r.infantry_tunnel_auto_aim_active);
     r.cascade_test = false;
 
@@ -186,35 +198,31 @@ int main() {
     input.s1 = S1_MIDDLE;
     rc.unpack(input);
     assert(!r.auto_aim_status && !r.cv_fire && !r.is_aiming);
-    g.infantry_tunnel_apply_controls(0, 0, S1_MIDDLE, S2_UP, 0.005f, r.infantry_tunnel_tune);
+    g.infantry_tunnel_apply_controls(0, 0, S1_MIDDLE, S2_UP, 0.001f, r.infantry_tunnel_tune);
     assert(!g.auto_aim_active && !r.infantry_tunnel_auto_aim_active);
     g.infantry_tunnel_yaw_tick(0.001f, g.infantry_tunnel_read_rc());
     assert(std::abs(g.yaw_world_target_deg - held_yaw) < 1e-3f);
     refresh_feedback();
-    g.infantry_tunnel_pitch_tick(0.005f, r.infantry_tunnel_tune);
+    g.infantry_tunnel_pitch_tick(0.001f, r.infantry_tunnel_tune);
     assert(g.pitch_target.deg == 0.f);
 
-    // 首包无需等待 Pitch 周期，超时也在 Yaw 快速周期内生效。
+    // 两轴在同一控制周期接管，并在视觉超时后退出。
     input.s1 = S1_DOWN;
     rc.unpack(input);
     assert(r.auto_aim_status);
     g.infantry_tunnel_update_auto_aim(true);
     assert(!g.auto_aim_active && !r.infantry_tunnel_auto_aim_active);
     cmd.yaw_set = -.3f;
-    const auto before_timeout = r.vision_rx;
-    send_frame(cmd);
-    wait_for_rx(before_timeout);
-    g.infantry_tunnel_yaw_tick(.001f, g.infantry_tunnel_read_rc());
-    assert(std::abs(g.yaw_world_target_deg - cmd.yaw_set * kInfantryTunnelRad2Deg) < .001f);
-    assert(g.pitch_request_deg == 0.f);
+    cmd.pitch_set = -.1f;
+    receive(cmd);
+    tick();
+    check(cmd.yaw_set, cmd.pitch_set);
     {
         std::lock_guard lock(r.infantry_tunnel_mtx);
         r.vision_rx -= 301ms;
         assert(r.is_aiming && r.cv_fire);
     }
-    g.infantry_tunnel_yaw_tick(.001f, g.infantry_tunnel_read_rc());
-    assert(!r.cv_fire && !r.is_aiming);
-    g.infantry_tunnel_apply_controls(0, 0, S1_DOWN, S2_UP, 0.005f, r.infantry_tunnel_tune);
+    tick();
     assert(!g.auto_aim_active && !r.infantry_tunnel_auto_aim_active);
     assert(!r.cv_fire && !r.is_aiming);
     rc.unpack(input);

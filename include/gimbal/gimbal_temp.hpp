@@ -138,7 +138,9 @@ namespace Gimbal
 
         float pitch_request_deg_s = 0.f;
         bool pitch_slow = false;
+        bool vision_ready = false; // 接收线程只在持有 infantry_tunnel_mtx 时读取
         bool auto_aim_active = false;
+        float auto_aim_yaw_deg = 0.f;
         float pitch_request_deg = 0.f;
         InfantryTunnelPitch::Target pitch_target;
         float pitch_target_delta_pending = 0.f; // 来自 yaw 联动命令的头部 pitch 相对变化（°）
@@ -149,14 +151,14 @@ namespace Gimbal
         InfantryTunnelYaw::Rearm rearm;
         double yaw_settled_s = -1;
 
-        void infantry_tunnel_tick(float dt, float yaw_dt);
+        void infantry_tunnel_tick(float state_dt, float dt);
+        void infantry_tunnel_control_tick(float dt, const Robot::Robot_set::InfantryTunnel_rc_snapshot &rc);
         void infantry_tunnel_yaw_tick(float dt, const Robot::Robot_set::InfantryTunnel_rc_snapshot &rc,
                             const Robot::Robot_set::InfantryTunnel_tune *bench_tune = nullptr);
         bool infantry_tunnel_try_arm();
         Robot::Robot_set::InfantryTunnel_rc_snapshot infantry_tunnel_read_rc() const;
         void infantry_tunnel_apply_controls(float ch0, float ch1, int s1, int s2, float dt,
                                   const Robot::Robot_set::InfantryTunnel_tune &tune);
-        bool infantry_tunnel_vision_requested_locked() const;
         void infantry_tunnel_update_auto_aim(bool is_mode_b_ready);
         void infantry_tunnel_homing_step(float dt);
         void infantry_tunnel_park();

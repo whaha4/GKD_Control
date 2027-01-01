@@ -140,11 +140,9 @@ namespace Robot
         gimbal.init(robot_set);
         IFDEF(CONFIG_SENTRY, gimbal_sentry.init(robot_set));
 
-#ifndef CONFIG_INFANTRY_TUNNEL
         for (const auto &name : Config::SocketInitList) {
             IO::io<SOCKET>.start(*IO::io<SOCKET>[name]);
         }
-#endif
 
         // start DJIMotorManager thread
         Hardware::DJIMotorManager::start();

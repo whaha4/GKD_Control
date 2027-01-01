@@ -21,7 +21,7 @@ namespace IO
        public:
         Server_socket_interface(std::string name);
         ~Server_socket_interface();
-        void task(bool accept_control = true);
+        void task();
         void add_client(uint8_t header, std::string ip, int port);
 
         template<typename T>

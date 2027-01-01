@@ -10,30 +10,23 @@
 
 namespace IO
 {
-    void Server_socket_interface::task(bool accept_control) {
+    void Server_socket_interface::task() {
         if (sockfd < 0) return;
-#ifdef CONFIG_INFANTRY_TUNNEL
-        for (int remaining = 4; remaining > 0; --remaining) {
-            constexpr int flags = MSG_DONTWAIT;
-#else
         while (true) {
-            constexpr int flags = MSG_WAITALL;
-#endif
             memset(buffer, 0, sizeof(buffer));
             sockaddr_in cli_addr;
             socklen_t cli_addr_len = sizeof(cli_addr);
             auto n =
-                recvfrom(sockfd, buffer, sizeof(buffer), flags, (sockaddr *)&cli_addr, &cli_addr_len);
+                recvfrom(sockfd, buffer, sizeof(buffer), MSG_WAITALL, (sockaddr *)&cli_addr, &cli_addr_len);
             if (n < 0) {
-                if (errno == EAGAIN || errno == EWOULDBLOCK) return;
-                if (errno == EINTR) continue;
+                if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
                 std::perror("UDP recvfrom");
                 return;
             }
             if (n > 0) {
                 uint8_t header = buffer[0];
 #ifdef CONFIG_INFANTRY_TUNNEL
-                if (!accept_control || !clients.contains(header) ||
+                if (!clients.contains(header) ||
                     n != sizeof(Robot::Auto_aim_control) ||
                     static_cast<unsigned char>(buffer[offsetof(Robot::Auto_aim_control, fire)]) > 1)
                     continue;

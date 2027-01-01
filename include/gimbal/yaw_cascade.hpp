@@ -25,22 +25,22 @@ struct ControlSchedule {
     using Clock = std::chrono::steady_clock;
     using Time = Clock::time_point;
     using Period = std::chrono::milliseconds;
-    Period yaw_period, pitch_period;
-    Time next, next_pitch, last_yaw, last_pitch;
-    float yaw_dt = 0, pitch_dt = 0;
+    Period gimbal_period, state_period;
+    Time next, next_state, last_gimbal, last_state;
+    float gimbal_dt = 0, state_dt = 0;
 
-    ControlSchedule(Time start, Period yaw, Period pitch)
-        : yaw_period(yaw), pitch_period(pitch), next(start), next_pitch(start),
-          last_yaw(start - yaw), last_pitch(start - pitch) {}
+    ControlSchedule(Time start, Period gimbal, Period state)
+        : gimbal_period(gimbal), state_period(state), next(start), next_state(start),
+          last_gimbal(start - gimbal), last_state(start - state) {}
 
     bool advance(Time now) {
-        next += yaw_period * (1 + (now - next) / yaw_period);
-        yaw_dt = std::chrono::duration<float>(now - last_yaw).count();
-        last_yaw = now;
-        if (now < next_pitch) return false;
-        next_pitch += pitch_period * (1 + (now - next_pitch) / pitch_period);
-        pitch_dt = std::chrono::duration<float>(now - last_pitch).count();
-        last_pitch = now;
+        next += gimbal_period * (1 + (now - next) / gimbal_period);
+        gimbal_dt = std::chrono::duration<float>(now - last_gimbal).count();
+        last_gimbal = now;
+        if (now < next_state) return false;
+        next_state += state_period * (1 + (now - next_state) / state_period);
+        state_dt = std::chrono::duration<float>(now - last_state).count();
+        last_state = now;
         return true;
     }
 };
