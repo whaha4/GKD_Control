@@ -131,6 +131,45 @@ static void test_head_kd() {
     assert(std::abs(g.head_tau_est_nm - (g.head_tff_log + g.head_command_kd*g.head_mit_vel_rad_s)) < .001f);
 }
 
+static void test_yaw_bias_during_fire() {
+    // 同样的 B 模式输入下，触发、停射延时和普通状态使用相同的 Yaw 校偏。
+    Rig normal(-100.f), firing(-100.f);
+    for (G *g : {&normal.g, &firing.g}) {
+        g->mode = 'B';
+        g->neck_state = Neck::Hold;
+        feedback(g->head_motor, normal.head);
+        feedback(g->neck_motor, normal.neck);
+        feedback(g->yaw_motor, 0.f);
+        g->sample.gyro[1] = .001f;
+        g->sample.gyro[2] = .002f;
+        for (int i = 0; i < 10; ++i) g->infantry_tunnel_collect_bias();
+        g->infantry_tunnel_finish_bias();
+        g->sample.gyro[0] = .003f;
+        g->sample.gyro[1] = .005f;
+        g->sample.gyro[2] = .008f;
+    }
+    auto &g = firing.g;
+    const float initial_y = g.pitch_bias_y, initial_z = g.pitch_bias_z;
+    assert(initial_y == g.gyro_bias[1] && initial_z == g.gyro_bias[2]);
+    for (int i = 0; i < 403; ++i) { // 5 拍触发，随后覆盖停射后的 1.99 s。
+        g.robot_set->infantry_tunnel_shoot.trigger = i < 5;
+        normal.g.infantry_tunnel_update_pitch_rate(dt);
+        g.infantry_tunnel_update_pitch_rate(dt);
+        assert(g.fire_filter_active && !normal.g.fire_filter_active);
+        for (int axis = 0; axis < 3; ++axis)
+            assert(g.gyro_bias[axis] == normal.g.gyro_bias[axis]);
+        assert(g.pitch_bias_y == initial_y && g.pitch_bias_z == initial_z);
+    }
+    assert(g.gyro_bias[2] > initial_z);
+    const float before_motion = g.gyro_bias[2];
+    g.yaw_motor.data_.velocity = .1f;
+    g.infantry_tunnel_update_pitch_rate(dt);
+    assert(g.gyro_bias[2] == before_motion);
+    g.yaw_motor.data_.velocity = 0.f;
+    for (int i = 0; i < 2; ++i) g.infantry_tunnel_update_pitch_rate(dt);
+    assert(!g.fire_filter_active && g.pitch_bias_y > initial_y && g.pitch_bias_z > initial_z);
+}
+
 int main(int argc, char** argv) {
     using namespace Config::InfantryTunnel;
     if (argc == 2 && std::string_view(argv[1]) == "--positions") {
@@ -147,6 +186,8 @@ int main(int argc, char** argv) {
         assert(rig.g.last_position == G::HeadPosition::Down);
         return 0;
     }
+    test_yaw_bias_during_fire();
+    if (argc == 2 && std::string_view(argv[1]) == "--yaw-bias") return 0;
     test_parking();
     for (float direction : {-1.f, 1.f}) {
         Rig rig(-67.3f);

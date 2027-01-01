@@ -73,11 +73,12 @@ namespace Gimbal
         bool gyro_bias_ready = false;
         int gyro_bias_n = 0;
         float gyro_bias_sum[3] = {0.f, 0.f, 0.f};
-        float gyro_bias[3] = {0.f, 0.f, 0.f};
+        float gyro_bias[3] = {0.f, 0.f, 0.f}; // Yaw 世界轴投影使用三轴零偏
+        float pitch_bias_y = 0.f, pitch_bias_z = 0.f; // Pitch 在发射窗口内保留原零偏
         InfantryTunnelYaw::WorldRate yaw_rate_sensor;
         std::optional<float> previous_pitch_rad;  // 仅检查相邻读数跳变
         float pitch_rate_deg_s = 0.f;
-        float fire_quiet_s = 0.f; // 发射期间和结束后 2s 保留降速与角速度滤波
+        float fire_quiet_s = 0.f; // 仅 Pitch 在发射期间和结束后 2s 使用
         std::array<float, 9> pitch_rate_hist{}; // 发射窗口用 45ms 滑动平均滤掉 ~22Hz 振动
         bool pitch_rate_hist_ready = false;
         std::size_t pitch_rate_hist_i = 0;

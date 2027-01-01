@@ -383,6 +383,8 @@ namespace Gimbal
             for (int i = 0; i < 3; ++i) {
                 gyro_bias[i] = gyro_bias_sum[i] / static_cast<float>(gyro_bias_n);
             }
+            pitch_bias_y = gyro_bias[1];
+            pitch_bias_z = gyro_bias[2];
         } else {
             // 样本不足（一直在动）：保留上次零偏，避免把运动角速度写成零偏
             LOG_ERR("Gimbal error[Gyro]: insufficient samples (%d)\n", gyro_bias_n);
@@ -439,8 +441,8 @@ namespace Gimbal
             wheels_still = false;
         }
         // 发射期间及结束后 2 s 对角速度做 9 拍滑动平均。
-        const float gy = sample.gyro[1] - (gyro_bias_ready ? gyro_bias[1] : 0.0f);
-        const float gz = sample.gyro[2] - (gyro_bias_ready ? gyro_bias[2] : 0.0f);
+        const float gy = sample.gyro[1] - (gyro_bias_ready ? pitch_bias_y : 0.0f);
+        const float gz = sample.gyro[2] - (gyro_bias_ready ? pitch_bias_z : 0.0f);
         const float roll = sample.roll;
         const float pitch_rate = gy * std::cos(roll) - gz * std::sin(roll);
         const float raw_rate_deg = pitch_rate * kInfantryTunnelRad2Deg;
@@ -467,7 +469,7 @@ namespace Gimbal
             if (!fire_filter_active) {
                 fire_enc_pos_rad = pos_rad;
                 fire_enc_rate_deg_s = 0.f;
-                // 静态零偏已经在 gyro_bias 中扣过，这里只学振动带来的附加慢零偏。
+                // 已扣除 Pitch 静态零偏，这里只学振动带来的附加慢零偏。
                 fire_gyro_bias_deg_s = 0.f;
                 fire_still_s = 0.f;
                 fire_filter_active = true;
@@ -489,11 +491,13 @@ namespace Gimbal
                 }
             }
             pitch_rate_deg_s = filtered_rate_deg - fire_gyro_bias_deg_s;
-            return;
+        } else {
+            fire_filter_active = false;
+            fire_gyro_bias_deg_s = 0.0f;
+            fire_still_s = 0.0f;
+            pitch_rate_deg_s = raw_rate_deg;
         }
-        fire_filter_active = false;
-        fire_gyro_bias_deg_s = 0.0f;
-        fire_still_s = 0.0f;
+        // Yaw 始终按相同的静止条件校偏，不受 Pitch 发射窗口影响。
         const float gyro_lp_norm2 = gyro_lp[0] * gyro_lp[0] + gyro_lp[1] * gyro_lp[1] +
                                     gyro_lp[2] * gyro_lp[2];
         const bool still = wheels_still && std::isfinite(head_vel) &&
@@ -504,15 +508,17 @@ namespace Gimbal
                            gyro_lp_norm2 < 0.020f * 0.020f;
         if (still) {
             const float alpha_bias = dt / (0.08f + dt);
-            for (int i = 0; i < 3; ++i) {
+            const auto correct_bias = [alpha_bias](float raw, float &bias) {
                 // 运动开始的瞬间原始陀螺会突变，先排除掉，防止把真实转动学成零偏
-                if (std::abs(sample.gyro[i] - gyro_bias[i]) < 0.12f) {
-                    gyro_bias[i] += alpha_bias * (sample.gyro[i] - gyro_bias[i]);
-                }
+                if (std::abs(raw - bias) < 0.12f) bias += alpha_bias * (raw - bias);
+            };
+            for (int i = 0; i < 3; ++i) correct_bias(sample.gyro[i], gyro_bias[i]);
+            if (!fire_filter_active) {
+                correct_bias(sample.gyro[1], pitch_bias_y);
+                correct_bias(sample.gyro[2], pitch_bias_z);
             }
             gyro_bias_ready = true;
         }
-        pitch_rate_deg_s = raw_rate_deg;
     }
 
     void GimbalT::infantry_tunnel_lock(const char *reason, [[maybe_unused]] float trip_yaw_deg_s,
