@@ -21,6 +21,16 @@ def scale(lo, hi, ticks):
     return math.floor(lo/step), math.ceil(hi/step), step
 
 
+def angle_spans(values, segments):
+    """Do not draw a line across the -180°/+180° boundary."""
+    for start, end in segments:
+        for i in range(start + 1, end):
+            if abs(values[i] - values[i - 1]) > 180:
+                yield start, i
+                start = i
+        yield start, end
+
+
 def speed_scale(lo, hi, pixels, division=None, center=None):
     """Return integer grid limits and °/s per major division."""
     half = max(1, int(pixels / 48))
@@ -71,7 +81,7 @@ class Plot(tk.Canvas):
                    f"chassis_{k}{wheel}", k == "tgt") for k in traces]
         self.draw_series(rows, series, seconds)
 
-    def draw_series(self, rows, series, seconds, *, speed_view=None):
+    def draw_series(self, rows, series, seconds, *, speed_view=None, groups=None):
         """按 series=(key, label, unit, color, channel, dashed) 绘制多单位曲线。"""
         self.delete("all")
         self.speed_axes.clear()
@@ -92,7 +102,7 @@ class Plot(tk.Canvas):
         lanes = {}
         for s in available:
             lane = "误差" if speed_view is not None and s[0] == "rate_err" else s[2]
-            lanes.setdefault(lane, []).append(s)
+            lanes.setdefault(groups[s[0]] if groups else lane, []).append(s)
         end = rows[-1]["t"]
         start = max(0, end-seconds)
         rows = rows[bisect_left(rows, start, key=lambda r: r["t"]):]
@@ -117,13 +127,15 @@ class Plot(tk.Canvas):
         self.create_text(12, bottom+15, anchor="w", text="t / s", fill=TICK, font=MONO)
         for lane, (axis, items) in enumerate(lanes.items()):
             unit = items[0][2]
-            top, base = lane*lane_height+20, (lane+1)*lane_height-3
+            top, base = lane*lane_height+(25 if groups else 20), (lane+1)*lane_height-3
             if base <= top:
                 continue
             data = {s[0]: [r[s[4]] for r in rows] for s in items}
             extent = [0.0] if unit in ("m/s", "raw", "rpm") else []
             valid_diff = [bool(r.get("yc_id7_diff_valid")) for r in rows] if "id7_diff" in data else []
             for key, values in data.items():
+                if groups:
+                    values = [v for v in values if v is not None]
                 if key == "id7_diff":
                     values = [v for v, valid in zip(values, valid_diff) if valid]
                 if values:
@@ -137,7 +149,7 @@ class Plot(tk.Canvas):
             minimum = {"m/s": 0.05, "raw": 100, "rpm": 100, "°": 1.0,
                        "N·m": 0.2, "rad/s": 0.5}.get(unit)
             motor_angle = unit == "°" and all(s[4].startswith(("neck_", "head_")) for s in items)
-            if motor_angle:
+            if motor_angle or (groups and axis in ("Yaw", "Pitch")):
                 # 编码器带机械零偏。静止时围绕当前位置显示，保留小幅跟踪误差。
                 mid = (max(extent) + min(extent)) / 2
                 extent.extend([mid - 0.5, mid + 0.5])
@@ -160,8 +172,9 @@ class Plot(tk.Canvas):
                                      font=("Microsoft YaHei UI", -11), fill="#ffbc62")
             else:
                 low, high, step = scale(lo-pad, hi+pad, max(2, int((base-top)/42)))
-                self.create_text(14, top-7, text=unit, anchor="w",
-                                 font=("Consolas", -13, "bold"), fill="#c6d7ef")
+                self.create_text(14, top-(14 if groups else 7), text=f"{axis}  {unit}" if groups else unit, anchor="w",
+                                 font=("Microsoft YaHei UI" if groups else "Consolas", -13, "bold"),
+                                 fill="#c6d7ef")
             def y(v):
                 return base - ((v/step)-low)*(base-top)/(high-low)
             for j in range(low, high+1):
@@ -173,13 +186,16 @@ class Plot(tk.Canvas):
             for s in items:
                 key, label, _, color, _, dashed = s
                 spans = segments
-                if key == "id7_diff":
+                if key == "id7_diff" or (groups and None in data[key]):
+                    validity = valid_diff if key == "id7_diff" else [v is not None for v in data[key]]
                     spans = []
                     for start_i, end_i in segments:
-                        for valid, group in groupby(range(start_i, end_i), key=valid_diff.__getitem__):
+                        for valid, group in groupby(range(start_i, end_i), key=validity.__getitem__):
                             if valid:
                                 indices = list(group)
                                 spans.append((indices[0], indices[-1]+1))
+                if groups and axis == "Yaw":
+                    spans = angle_spans(data[key], spans)
                 for a, b in spans:
                     if b-a < 2:
                         continue
@@ -196,6 +212,8 @@ class Plot(tk.Canvas):
                     paths = clipped_paths(points, top, base) if speed_lane and division else (points,)
                     for path in paths:
                         self.create_line(path, fill=color, width=2, dash=(7, 4) if dashed else ())
+                if data[key][-1] is None:
+                    continue
                 px, py = xs[-1], y(data[key][-1])
                 if top <= py <= base and (key != "id7_diff" or valid_diff[-1]):
                     self.create_oval(px-3, py-3, px+3, py+3, outline="", fill=color)
@@ -223,7 +241,8 @@ class Plot(tk.Canvas):
                 v = rows[j][channel]
                 self.create_text(tx+12, 48+line*22, text=label, fill=color,
                                  anchor="w", font=("Microsoft YaHei UI", -13))
-                value = f"{v:+.3f}" if unit == "°/s" else f"{v:.4g}"
-                if key == "id7_diff" and not rows[j].get("yc_id7_diff_valid"):
+                if v is None or (key == "id7_diff" and not rows[j].get("yc_id7_diff_valid")):
                     value = "—"
+                else:
+                    value = f"{v:+.3f}" if unit == "°/s" else f"{v:.4g}"
                 self.create_text(tx+230, 48+line*22, text=f"{value} {unit}", font=MONO, anchor="e", fill=color)

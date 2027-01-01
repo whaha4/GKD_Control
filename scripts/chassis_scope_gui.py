@@ -8,10 +8,12 @@ import socket
 import threading
 import time
 import tkinter as tk
+from bisect import bisect_left, bisect_right
 from collections import deque
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+import aim_stream
 from chassis_scope import (DEFAULTS, DM_MODULES, PARAMS, TRACES, WHEELS, WHEEL_FF, Demo, Protocol,
                            Response, number, yaw_cap, yaw_osc_demand)
 from chassis_plot import DARK, Plot
@@ -107,6 +109,7 @@ class Scope:
         self.first_sweep_lock = ""
         self.s2_wait_start = None
         self.release_monitor = ReleaseMonitor()
+        self.aim_monitor = None
         self.build_header(host, port)
         self.status = label(root, "", 13, MUTED, anchor="w")
         self.status.pack(side="bottom", fill="x", padx=20, pady=(6, 9))
@@ -146,6 +149,14 @@ class Scope:
         label(top, "TCP", 13, "#b1c5dc", True).pack(side="right", padx=9)
         self.demo_btn = button(top, "离线仿真", self.demo, "#263c57", WHITE)
         self.demo_btn.pack(side="right", padx=10)
+        self.aim_btn = button(top, "自瞄监控", self.open_aim, "#264b59", "#70f0df")
+        self.aim_btn.pack(side="right")
+
+    def open_aim(self):
+        if self.aim_monitor is None or not self.aim_monitor.window.winfo_exists():
+            self.aim_monitor = AimMonitor(self.root, self.host.get().strip())
+        self.aim_monitor.window.deiconify()
+        self.aim_monitor.window.lift()
 
     def build_controls(self, parent):
         bar = box(parent)
@@ -2006,8 +2017,253 @@ class Scope:
 
     def close(self):
         self.root.after_cancel(self.timer)
+        if self.aim_monitor and self.aim_monitor.window.winfo_exists():
+            self.aim_monitor.close()
         self.disconnect("", reason="CLOSE")
         self.root.destroy()
+
+
+class AimMonitor:
+    WINDOWS = (5, 10, 30, 60)
+    # Lane, caption, unit, colour, channel, dashed
+    CURVES = (
+        ("Yaw", "Yaw 目标", "°", "#ffbd68", "plot_yaw_world_target_deg", True),
+        ("Yaw", "Yaw IMU", "°", "#43e4cc", "yaw_world_deg", False),
+        ("Pitch", "Pitch 目标", "°", "#ffbd68", "pitch_target_deg", True),
+        ("Pitch", "Pitch IMU", "°", "#43e4cc", "imu_pitch_deg", False),
+        ("误差", "Yaw 误差", "°", "#ff8b99", "plot_yaw_error_deg", False),
+        ("误差", "Pitch 误差", "°", "#a69cff", "pitch_error_deg", False),
+        ("角速度", "Yaw 目标速度", "°/s", "#ffbd68", "plot_yaw_target_rate_deg_s", True),
+        ("角速度", "Yaw IMU 速度", "°/s", "#43e4cc", "yaw_world_rate_deg_s", False),
+        ("力矩", "Yaw 下发", "N·m", "#ffbd68", "yaw_tff_nm", True),
+        ("力矩", "Yaw 反馈", "N·m", "#43e4cc", "yaw_torque", False),
+    )
+
+    def __init__(self, parent, host):
+        self.window = win = tk.Toplevel(parent, bg=BG)
+        win.title("GKD  |  自瞄实时监控")
+        win.geometry(f"{min(1320,win.winfo_screenwidth()-40)}x{min(850,win.winfo_screenheight()-95)}")
+        win.minsize(1040, 640)
+        win.protocol("WM_DELETE_WINDOW", self.close)
+        self.reader = self.frozen = None
+        self.rows = deque(maxlen=12000)
+        self.path = self.frozen_path = ""
+        self.last_rx = 0
+        self.message = "未连接"
+        self.dirty = True
+        self.seconds = tk.IntVar(win, 10)
+        self.position = tk.DoubleVar(win)
+
+        bar = box(win, DARK)
+        bar.pack(fill="x")
+        label(bar, "自瞄实时监控", 19, WHITE, True).pack(side="left", padx=18, pady=14)
+        label(bar, "只读 SSH", 13, "#97b5d2").pack(side="left", padx=8)
+        self.address = field(bar, "fish@" + host, 23, True)
+        self.address.pack(side="left", ipady=4)
+        self.connect_btn = button(bar, "连接 NUC", self.connect, "#35d5bf")
+        self.connect_btn.pack(side="left", padx=10)
+        button(bar, "导出当前窗口", self.save, "#2b425f", WHITE).pack(side="right", padx=(8, 16))
+        button(bar, "打开本地 CSV", self.open_csv, "#2b425f", WHITE).pack(side="right")
+
+        body = box(win, BG)
+        body.pack(fill="both", expand=True, padx=14, pady=8)
+        info = box(body, BG)
+        info.pack(fill="x", pady=(0, 8))
+        self.status = label(info, "", 14, TEAL, True, anchor="w")
+        self.status.pack(side="left", padx=(0, 14))
+        self.filename = label(info, "", 13, MUTED, anchor="e")
+        self.filename.pack(side="right", fill="x", expand=True)
+        cards = box(body, BG)
+        cards.pack(fill="x")
+        self.metrics = {}
+        for i, (_, title, _, _, key, _) in enumerate(self.CURVES[:6]):
+            cards.columnconfigure(i, weight=1, uniform="metrics")
+            card = box(cards)
+            card.grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else 3, 0))
+            label(card, title, 13, MUTED).pack(pady=(6, 0))
+            color = "#ae4758" if i >= 4 else (INK, TEAL)[i % 2]
+            metric = label(card, "—", 21, color, True)
+            metric.pack(pady=(1, 7))
+            self.metrics[key] = metric
+
+        tools = box(body, BG)
+        tools.pack(fill="x", pady=8)
+        self.pause_btn = button(tools, "暂停回看", self.pause, TEAL, WHITE)
+        self.pause_btn.pack(side="left")
+        label(tools, "时间窗", 13, MUTED).pack(side="left", padx=(16, 5))
+        for seconds in self.WINDOWS:
+            tk.Radiobutton(tools, text=f"{seconds} s", variable=self.seconds, value=seconds,
+                           command=self.redraw, indicatoron=False, relief="flat", bd=0, padx=10,
+                           pady=5, bg=WHITE, fg=INK, selectcolor="#b5ebe4", font=font(14),
+                           cursor="hand2").pack(side="left", padx=1)
+        self.sample = label(tools, "", 14, INK, True)
+        self.sample.pack(side="right")
+
+        legend = box(body, DARK)
+        legend.pack(fill="x")
+        self.enabled = {}
+        for lane, title, _, color, key, _ in self.CURVES:
+            var = self.enabled[key] = tk.BooleanVar(win, lane != "力矩")
+            tk.Checkbutton(legend, variable=var, text=title, command=self.redraw, font=font(13),
+                           fg=color, activeforeground=WHITE, bg=DARK, activebackground=DARK,
+                           selectcolor="#263e59", bd=0, cursor="hand2").pack(
+                               side="left", expand=True, pady=5)
+        self.plot = Plot(body)
+        self.plot.pack(fill="both", expand=True)
+        for event in ("<Configure>", "<Motion>", "<Leave>"):
+            self.plot.bind(event, self.redraw, add="+")
+        self.plot.bind("<MouseWheel>", self.zoom)
+        scrub = box(body, BG)
+        scrub.pack(fill="x", pady=(7, 3))
+        label(scrub, "回看", 13, MUTED).pack(side="left")
+        self.slider = ttk.Scale(scrub, variable=self.position, command=self.seek)
+        self.slider.pack(side="left", fill="x", expand=True, padx=12)
+        self.clock = label(scrub, "—", 14, INK, True)
+        self.clock.pack(side="right")
+        label(body, "滚轮缩放 · 拖动时间轴暂停回看 · 悬停读数     |     虚线为目标或下发值。"
+              "Yaw 目标与误差仅在世界角控制时显示。日志不含视觉接管状态。", 13, MUTED).pack(anchor="w")
+        self.tick()
+
+    def redraw(self, event=None):
+        self.dirty = True
+
+    def zoom(self, event):
+        index = self.WINDOWS.index(self.seconds.get()) + (-1 if event.delta > 0 else 1)
+        if 0 <= index < len(self.WINDOWS):
+            self.seconds.set(self.WINDOWS[index])
+            self.redraw()
+
+    def pause(self):
+        if self.frozen is None:
+            if not self.rows:
+                return
+            self.frozen = list(self.rows)
+            self.frozen_path = self.path
+            self.pause_btn.configure(text="返回最新")
+        else:
+            self.frozen = None
+            self.pause_btn.configure(text="暂停回看")
+        self.redraw()
+
+    def seek(self, value):
+        if self.frozen is None:
+            self.pause()
+        self.redraw()
+
+    def visible(self):
+        rows = self.frozen if self.frozen is not None else list(self.rows)
+        if not rows:
+            return []
+        end = len(rows)
+        if self.frozen is not None:
+            end = max(1, bisect_right(rows, self.position.get(), key=lambda row: row["t"]))
+        start = bisect_left(rows, rows[end-1]["t"] - self.seconds.get(), hi=end,
+                            key=lambda row: row["t"])
+        return rows[start:end]
+
+    def reset(self, path):
+        self.path = path
+        self.rows.clear()
+        self.last_rx = 0
+        self.message = "等待日志写入" if path else "等待 NUC 生成日志"
+        self.redraw()
+
+    def disconnect(self, message="已断开"):
+        if self.reader:
+            self.reader.stop()
+            self.reader = None
+        self.last_rx = 0
+        self.message = message
+        self.connect_btn.configure(text="连接 NUC")
+        self.address.configure(state="normal")
+
+    def start(self, **source):
+        self.disconnect()
+        if self.frozen is not None:
+            self.pause()
+        self.reader = aim_stream.Reader(**source)
+        self.reset("")
+        self.address.configure(state="disabled")
+        self.connect_btn.configure(text="断开" if "address" in source else "取消读取")
+        self.message = "正在连接，如需密码请切到启动 GUI 的命令行窗口输入" if "address" in source else "读取中"
+
+    def connect(self):
+        if self.reader:
+            self.disconnect()
+            return
+        try:
+            self.start(address=self.address.get().strip())
+        except ValueError as exc:
+            self.message = str(exc)
+
+    def open_csv(self):
+        path = filedialog.askopenfilename(parent=self.window, filetypes=[("CSV", "*.csv")])
+        if path:
+            self.start(path=path)
+
+    def save(self):
+        rows = self.visible()
+        if not rows:
+            messagebox.showinfo("导出", "当前窗口没有可导出的数据", parent=self.window)
+            return
+        path = filedialog.asksaveasfilename(parent=self.window, defaultextension=".csv",
+                                            initialfile=f"aim_{rows[0]['t']:.2f}_{rows[-1]['t']:.2f}.csv",
+                                            filetypes=[("CSV", "*.csv")])
+        if path:
+            try:
+                aim_stream.export(path, rows)
+            except OSError as exc:
+                messagebox.showerror("导出失败", str(exc), parent=self.window)
+
+    def draw(self):
+        self.dirty = False
+        data = self.frozen if self.frozen is not None else self.rows
+        self.filename.configure(text=self.frozen_path if self.frozen is not None else self.path)
+        self.slider.configure(from_=data[0]["t"] if data else 0, to=data[-1]["t"] if data else 1)
+        if self.frozen is None:
+            self.position.set(data[-1]["t"] if data else 0)
+        rows = self.visible()
+        series = [(key, title, unit, color, key, dash)
+                  for _, title, unit, color, key, dash in self.CURVES if self.enabled[key].get()]
+        groups = {item[4]: item[0] for item in self.CURVES}
+        self.plot.draw_series(rows, series, self.seconds.get(), groups=groups)
+        row = rows[-1] if rows else {}
+        for key, widget in self.metrics.items():
+            widget.configure(text=f"{row[key]:.3f}°" if row.get(key) is not None else "—")
+        self.clock.configure(text=f"{row['t']:.2f} / {data[-1]['t']:.2f} s" if row else "—")
+        self.sample.configure(text=(f"{row['mode']}  ·  {row['state']}     S1  {row['s1']:g}     "
+                                    f"S2  {row['s2']:g}      {len(rows)} 点") if row else "")
+
+    def tick(self):
+        now = time.monotonic()
+        while self.reader and time.monotonic() - now < .008:
+            try:
+                event, payload = self.reader.events.get_nowait()
+            except queue.Empty:
+                break
+            if event == "file":
+                self.reset(payload)
+            elif event == "row":
+                row, self.last_rx = payload
+                self.rows.append(row)
+                self.message = "已有记录 · 等待新数据"
+                if self.frozen is None:
+                    self.redraw()
+            elif event == "end":
+                self.disconnect(payload)
+        live = self.last_rx and now - self.last_rx < 1
+        status = "●  实时接收" if live else ("日志停止更新" if self.last_rx else self.message)
+        if self.frozen is not None:
+            status = "画面已暂停   |   " + status
+        self.status.configure(text=status, fg=TEAL if live and self.frozen is None else MUTED)
+        if self.dirty:
+            self.draw()
+        self.timer = self.window.after(max(1, 33 - int((time.monotonic()-now)*1000)), self.tick)
+
+    def close(self):
+        self.window.after_cancel(self.timer)
+        self.disconnect()
+        self.window.destroy()
 
 
 if __name__ == "__main__":
