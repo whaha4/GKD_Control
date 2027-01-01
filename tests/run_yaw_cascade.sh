@@ -62,7 +62,7 @@ assert float(step['yaw_release_brake']) == 0 and float(step['follow_w_mps']) == 
 assert float(step['yc_output_limit_nm'])==10 and float(step['yc_torque_scale'])==1
 assert float(step['yc_follow_scale'])==1 and float(step['yc_reverse_brake'])==0
 assert float(step['head_pos_ki']) == 10 and float(step['pitch_i_deg_s']) == 0
-for prefix, expected in [('yaw_angle', [6.5,.2,.2]), ('yaw_rate', [2.5,.6,.008]), ('follow', [2,0,10])]:
+for prefix, expected in [('yaw_angle', [4.5,.2,.2]), ('yaw_rate', [1.5,.6,.008]), ('follow', [2,0,10])]:
     assert [float(step[prefix+'_k'+term]) for term in 'pid'] == expected
 print('Cascade CSV header, units and values passed')
 PY

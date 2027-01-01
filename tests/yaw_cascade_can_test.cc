@@ -199,8 +199,8 @@ static void mode_a_gain_test() {
     assert(c.mode_a_mit && !c.active && c.rate == 0 && c.torque == 0);
     assert(std::abs(c.error - (g.yaw_cmd_deg - 1.f)) < 1e-5f);
     assert(t.yaw_mode_a_mit_kp == 6.f && t.yaw_mode_a_mit_kd == 1.5f);
-    assert(t.yaw_angle_kp == 6.5f && t.yaw_angle_ki == .2f && t.yaw_angle_kd == .2f);
-    assert(t.yaw_rate_kp == 2.5f && t.yaw_rate_ki == .6f && t.yaw_rate_kd == .008f);
+    assert(t.yaw_angle_kp == 4.5f && t.yaw_angle_ki == .2f && t.yaw_angle_kd == .2f);
+    assert(t.yaw_rate_kp == 1.5f && t.yaw_rate_ki == .6f && t.yaw_rate_kd == .008f);
     assert(t.yaw_rel_limit_nm == 1.2f && t.yaw_tau_limit == 10.f);
     g.homing = true;
     g.homing_step = Gimbal::GimbalT::HomingStep::Raise;

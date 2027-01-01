@@ -111,10 +111,10 @@ namespace Config
         inline constexpr float yaw_bench_accel_deg_s2 = 350.f; // 旧整定和单轮台架使用原斜坡
         inline constexpr float yaw_pos_kp = 20.0f;
         // B 模式世界角 PID → 世界角速度 PID → ID7 MIT 纯力矩。原世界角参数仅供旧整定模式。
-        inline constexpr float yaw_angle_kp = 6.5f; // (deg/s) / deg
+        inline constexpr float yaw_angle_kp = 4.5f; // (deg/s) / deg
         inline constexpr float yaw_angle_ki = .2f; // (deg/s) / (deg·s)
         inline constexpr float yaw_angle_kd = .2f; // (deg/s) / (deg/s)
-        inline constexpr float yaw_rate_kp = 2.5f;  // Nm / (rad/s)
+        inline constexpr float yaw_rate_kp = 1.5f;  // Nm / (rad/s)
         inline constexpr float yaw_rate_ki = .6f;   // Nm / rad
         inline constexpr float yaw_rate_kd = .008f; // Nm / (rad/s²)
         inline constexpr float yaw_rate_limit = 420.f; // B 模式世界角速度指令上限，deg/s
