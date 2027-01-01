@@ -141,6 +141,7 @@ struct Cascade : CascadePid {
         bool up = false, middle = false, neutral = false, still = false;
         bool auto_aim = false;
         float auto_target = 0.f;
+        float auto_yaw_ff_deg_s = 0.f;
     };
     void reset() { *this = {}; }
 #ifndef GKD_MATCH
@@ -290,8 +291,10 @@ struct Cascade : CascadePid {
         if (phase == turning && std::abs(delta) > 175 && delta * direction < 0)
             delta += std::copysign(360.f, direction);
 #endif
+        // 自瞄速度前馈只加到位置环输出，不进入位置 D 项，沿用原速度斜坡和限幅。
+        const float feedforward = x.auto_aim ? x.auto_yaw_ff_deg_s : osc_ff;
         control(p, delta, x.gyro_rad_s, x.dt, vmax, std::min(p.yaw_tau_limit, p.yaw_max_torque_nm),
-                reference_rate, osc_ff, p.yaw_accel_deg_s2 * x.dt, /*clear_reverse_i=*/true);
+                reference_rate, feedforward, p.yaw_accel_deg_s2 * x.dt, /*clear_reverse_i=*/true);
 
 #ifndef GKD_MATCH
         const bool still = x.neutral && x.still && x.stick == 0 && std::abs(x.gyro_rad_s) < 4 * rad;

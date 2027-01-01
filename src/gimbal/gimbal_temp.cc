@@ -161,6 +161,7 @@ namespace Gimbal
                 !robot_set->auto_aim_status || robot_set->infantry_tunnel_fault ||
                 !robot_set->infantry_tunnel_rc.fresh(RefereeRuntime::now_ms(), Config::InfantryTunnel::rc_timeout_ms)) return;
             robot_set->vision_rx = now;
+            robot_set->vision_yaw_rate.observe(now, vc.yaw_set * kInfantryTunnelRad2Deg);
             robot_set->is_aiming = true;
 #else
             receive_auto_aim = std::chrono::steady_clock::now();
@@ -575,6 +576,7 @@ namespace Gimbal
         static_lp_valid = false;
         yaw_world_valid = false;
         auto_aim_active = false;
+        auto_aim_yaw_ff_deg_s = 0.f;
         pitch_request_deg = 0.f;
         if (robot_set) {
             std::lock_guard lock(robot_set->infantry_tunnel_mtx);
@@ -790,15 +792,19 @@ namespace Gimbal
         {
             std::lock_guard lock(robot_set->infantry_tunnel_mtx);
             vision_ready = armed && !homing && is_mode_b_ready && robot_set->infantry_tunnel_normal_controls();
+            const auto now = std::chrono::steady_clock::now();
             if (!vision_ready || InfantryTunnelSafety::stop_requested.load() || robot_set->infantry_tunnel_fault ||
                 !robot_set->auto_aim_status || !robot_set->infantry_tunnel_rc.fresh(RefereeRuntime::now_ms(), rc_timeout_ms))
                 robot_set->clear_vision();
             else
-                robot_set->expire_vision(std::chrono::steady_clock::now());
+                robot_set->expire_vision(now);
             active = robot_set->is_aiming;
+            auto_aim_yaw_ff_deg_s = 0.f;
             if (active) {
                 // 两轴共用同一帧，接收线程在本拍计算期间可以继续收包。
                 auto_aim_yaw_deg = *yaw_set * kInfantryTunnelRad2Deg;
+                auto_aim_yaw_ff_deg_s = robot_set->vision_yaw_rate.feedforward(
+                    now, auto_aim_yaw_ff_gain, auto_aim_yaw_ff_limit_deg_s);
                 pitch_deg = std::clamp(*pitch_set * kInfantryTunnelRad2Deg, imu_pitch_min_deg, imu_pitch_max_deg);
             }
             robot_set->infantry_tunnel_auto_aim_active = active;
@@ -974,7 +980,8 @@ namespace Gimbal
                 InfantryTunnelYaw::Cascade::Input input{
                     .angle = yaw_world_deg, .gyro_rad_s = yaw_rate_sensor.filtered,
                     .stick = auto_aim_active ? 0.f : tune.yaw_ch0_sign * infantry_tunnel_axis(rc.ch0),
-                    .dt = dt, .auto_aim = auto_aim_active, .auto_target = auto_aim_yaw_deg};
+                    .dt = dt, .auto_aim = auto_aim_active, .auto_target = auto_aim_yaw_deg,
+                    .auto_yaw_ff_deg_s = auto_aim_yaw_ff_deg_s};
 #ifndef GKD_MATCH
                 input.up = robot_set->cascade_test && rc.s2 == S2_UP;
                 input.middle = rc.s2 == S2_MIDDLE;

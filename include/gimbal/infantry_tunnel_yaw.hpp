@@ -1,6 +1,8 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 
 namespace Gimbal::InfantryTunnelYaw {
@@ -9,6 +11,54 @@ namespace Gimbal::InfantryTunnelYaw {
     inline float wrap(float deg) {
         return std::remainder(deg, 360.0f);
     }
+
+    // 只在接受新视觉包时更新，以接收时间计算约 50 ms 内的平均角速度。
+    class VisionYawRate {
+        using Time = std::chrono::steady_clock::time_point;
+        static constexpr auto window = std::chrono::milliseconds(50);
+        static constexpr float jump_deg = 3.f;
+        struct Sample { Time time; float deg; };
+        std::array<Sample, 64> history{};
+        std::size_t next = 0, count = 0;
+        float rate_deg_s = 0.f;
+
+        const Sample &previous(std::size_t back) const {
+            return history[(next + history.size() - back) % history.size()];
+        }
+
+    public:
+        void reset() {
+            count = 0;
+            rate_deg_s = 0.f;
+        }
+
+        void observe(Time now, float deg) {
+            if (!std::isfinite(deg)) { reset(); return; }
+            deg = wrap(deg);
+            if (count) {
+                const auto &last = previous(1);
+                // 换板、断包或时钟异常时只重建速度历史，目标角仍直接接管。
+                if (now <= last.time || now - last.time >= window ||
+                    std::abs(wrap(deg - last.deg)) > jump_deg) reset();
+            }
+            rate_deg_s = 0.f;
+            for (std::size_t i = 1; i <= count; ++i) {
+                const auto &start = previous(i);
+                const auto dt = now - start.time;
+                if (dt < window) continue;
+                rate_deg_s = wrap(deg - start.deg) / std::chrono::duration<float>(dt).count();
+                break;
+            }
+            history[next] = {now, deg};
+            next = (next + 1) % history.size();
+            count = std::min(count + 1, history.size());
+        }
+
+        float feedforward(Time now, float gain, float limit_deg_s) const {
+            if (!count || now < previous(1).time || now - previous(1).time >= window) return 0.f;
+            return std::clamp(gain * rate_deg_s, -limit_deg_s, limit_deg_s);
+        }
+    };
 
     // IMU 世界角速度一阶低通。
     struct WorldRate {

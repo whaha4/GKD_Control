@@ -13,7 +13,54 @@ struct Tune {
     float follow_max_out = 6, follow_max_iout = .2f, chassis_max_wheel_mps = .85f;
 };
 
+static void vision_feedforward_test() {
+    const C::Time t{1s};
+    for (float sign : {-1.f, 1.f}) {
+        VisionYawRate v;
+        const auto ff = [&](auto dt) { return v.feedforward(t + dt, .5f, 15.f); };
+        // 跨 ±180°、非等间隔收包。1 ms 控制拍重复读同一帧不能改变速度。
+        for (int ms : {0, 13, 36, 49, 55}) {
+            v.observe(t + std::chrono::milliseconds(ms), wrap(sign * (179.5f + .02f * ms)));
+            if (ms < 50) assert(ff(std::chrono::milliseconds(ms)) == 0);
+        }
+        assert(std::abs(ff(55ms) - sign * 10) < .001f);
+        assert(ff(56ms) == ff(55ms) && ff(105ms) == 0);
+        assert(v.feedforward(t + 55ms, 0, 15.f) == 0);
+        v.observe(t + 105ms, sign * -179.f);
+        assert(ff(105ms) == 0);
+        v.observe(t + 130ms, sign * -178.f);
+        v.observe(t + 155ms, sign * -177.f);
+        assert(ff(155ms) == sign * 15);
+        v.observe(t + 170ms, sign * -171.f);
+        assert(ff(170ms) == 0);
+        v.observe(t + 185ms, sign * -170.8f);
+        assert(ff(185ms) == 0);
+        v.reset();
+        for (int ms = 0; ms <= 200; ++ms)
+            v.observe(t + std::chrono::milliseconds(ms), sign * .01f * ms);
+        assert(std::abs(ff(200ms) - sign * 5) < .001f);
+        v.observe(t + 200ms, sign * 2.1f);
+        assert(ff(200ms) == 0);
+    }
+
+    C c;
+    Tune p;
+    p.yaw_angle_kd = .2f;
+    p.yaw_accel_deg_s2 = 5000.f;
+    C::Input x{.dt = .001f, .auto_aim = true, .auto_yaw_ff_deg_s = 8.f};
+    c.step(p, t, x);
+    assert(c.rate == 5 && c.goal == 0);
+    c.step(p, t + 1ms, x);
+    assert(c.rate == 8 && c.angle_d == 0 && c.osc_ff == 0);
+    x.auto_aim = false;
+    c.step(p, t + 2ms, x);
+    assert(c.rate == 3);
+    c.step(p, t + 3ms, x);
+    assert(c.rate == 0);
+}
+
 int main() {
+    vision_feedforward_test();
     for (float kp : {0.f, -5.f, 10000.f}) {
         float goal = 0.f;
         const float delta = advance_heading(goal, 0.f, 10.f, .001f, 420.f, kp);

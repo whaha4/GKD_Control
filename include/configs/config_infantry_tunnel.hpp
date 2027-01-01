@@ -114,6 +114,9 @@ namespace Config
         inline constexpr float yaw_angle_kp = 8.0f; // (deg/s) / deg
         inline constexpr float yaw_angle_ki = .2f; // (deg/s) / (deg·s)
         inline constexpr float yaw_angle_kd = .2f; // (deg/s) / (deg/s)
+        // 仅 B 模式自瞄：位置环输出端的速度前馈。增益设为 0 可关闭。
+        inline constexpr float auto_aim_yaw_ff_gain = .5f;
+        inline constexpr float auto_aim_yaw_ff_limit_deg_s = 15.f;
         inline constexpr float yaw_rate_kp = 2.0f;  // Nm / (rad/s)
         inline constexpr float yaw_rate_ki = .6f;   // Nm / rad
         inline constexpr float yaw_rate_kd = .008f; // Nm / (rad/s²)

@@ -147,16 +147,35 @@ int main() {
     assert(g.auto_aim_active && r.infantry_tunnel_auto_aim_active && !g.pitch_slow);
     const float expect_yaw = Gimbal::InfantryTunnelYaw::wrap(cmd.yaw_set * kInfantryTunnelRad2Deg);
     check(cmd.yaw_set, cmd.pitch_set);
+    assert(g.auto_aim_yaw_ff_deg_s == 0.f);
+
+    // 用已知历史和实际回调验证前馈与角度同帧读取，不依赖线程精确睡眠。
+    const auto history_start = std::chrono::steady_clock::now() - 55ms;
+    {
+        std::lock_guard lock(r.infantry_tunnel_mtx);
+        r.vision_yaw_rate.reset();
+        r.vision_yaw_rate.observe(history_start, expect_yaw - 1.f);
+        r.vision_yaw_rate.observe(history_start + 30ms, expect_yaw - .5f);
+    }
+    receive(cmd);
+    tick();
+    const float ff = g.auto_aim_yaw_ff_deg_s;
+    const float expected = std::min(Config::InfantryTunnel::auto_aim_yaw_ff_limit_deg_s,
+        Config::InfantryTunnel::auto_aim_yaw_ff_gain /
+            std::chrono::duration<float>(r.vision_rx - history_start).count());
+    assert(std::abs(ff - expected) < .001f);
 
     // 读完目标后、新一帧在本拍计算前到达，两轴仍使用原来的同一帧。
     g.infantry_tunnel_apply_controls(0, 0, S1_DOWN, S2_UP, .001f, r.infantry_tunnel_tune);
     receive({0x6a, -.2f, .1f, false});
+    assert(g.auto_aim_yaw_ff_deg_s == ff);
     refresh_feedback();
     g.infantry_tunnel_yaw_tick(.001f, g.infantry_tunnel_read_rc());
     g.infantry_tunnel_pitch_tick(.001f, r.infantry_tunnel_tune);
     check(cmd.yaw_set, cmd.pitch_set);
     tick();
     check(-.2f, .1f);
+    assert(g.auto_aim_yaw_ff_deg_s == 0.f);
     for (float yaw : {.1f, -.15f, .2f}) {
         receive({0x6a, yaw, -yaw, false});
         tick();
@@ -225,6 +244,7 @@ int main() {
     tick();
     assert(!g.auto_aim_active && !r.infantry_tunnel_auto_aim_active);
     assert(!r.cv_fire && !r.is_aiming);
+    assert(g.auto_aim_yaw_ff_deg_s == 0.f);
     rc.unpack(input);
     assert(r.auto_aim_status && !r.infantry_tunnel_shoot.trigger);
 

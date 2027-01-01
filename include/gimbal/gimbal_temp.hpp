@@ -147,6 +147,7 @@ namespace Gimbal
         bool vision_ready = false; // 接收线程只在持有 infantry_tunnel_mtx 时读取
         bool auto_aim_active = false;
         float auto_aim_yaw_deg = 0.f;
+        float auto_aim_yaw_ff_deg_s = 0.f;
         float pitch_request_deg = 0.f;
         InfantryTunnelPitch::Target pitch_target;
         float pitch_target_delta_pending = 0.f; // 来自 yaw 联动命令的头部 pitch 相对变化（°）

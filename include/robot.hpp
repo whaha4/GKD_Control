@@ -89,12 +89,14 @@ namespace Robot
         bool infantry_tunnel_auto_aim_active = false; // 自瞄正在接管云台目标
         InfantryTunnelSafety::ShootSwitches infantry_tunnel_shoot{};
         std::chrono::steady_clock::time_point vision_rx{};
+        Gimbal::InfantryTunnelYaw::VisionYawRate vision_yaw_rate;
 
         void clear_vision() {
             is_aiming = false;
             cv_fire = false;
             infantry_tunnel_auto_aim_active = false;
             vision_rx = {};
+            vision_yaw_rate.reset();
         }
 
         void expire_vision(std::chrono::steady_clock::time_point now) {
