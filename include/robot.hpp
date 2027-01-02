@@ -178,7 +178,7 @@ namespace Robot
             float yaw_ki = 0.0f;
             float yaw_max_torque_nm = 10.f;
             float yaw_speed_deg_s = 200.0f;
-            float yaw_accel_deg_s2 = 5000.0f;
+            float yaw_accel_deg_s2 = 0.f; // 仅独立台架使用，普通串级遥测为 0
             float yaw_rel_kp = 12.0f;
             float yaw_rel_damp = 0.0f;
             float yaw_rel_limit_nm = 1.2f;

@@ -51,9 +51,10 @@ step = dict(zip(fields, rows[2]))
 assert float(step['yc_goal_deg']) == -179 and float(step['yaw_error_deg']) == 2
 assert float(step['yc_active']) == 1 and float(step['yaw_tff_nm']) > 0
 assert float(step['yaw_tau_limit']) == 10 and float(step['yaw_max_torque_nm']) == 10
-assert abs(float(step['yc_rate_error_deg_s']) - 5) < .001
-assert abs(float(step['yaw_target_rate_deg_s']) - 5) < .001
-assert float(step['yc_simple']) == 1 and float(step['yaw_accel_deg_s2']) == 5000
+expected_rate = 2 * (8 + .2 * .001)
+assert abs(float(step['yc_rate_error_deg_s']) - expected_rate) < .001
+assert abs(float(step['yaw_target_rate_deg_s']) - expected_rate) < .001
+assert float(step['yc_simple']) == 1 and float(step['yaw_accel_deg_s2']) == 0
 assert float(step['yaw_rel_trip_deg_s']) == float(step['yaw_rel_base_deg_s']) == 0
 assert float(step['yaw_over_ms']) == 0
 assert all(float(step[k]) == 0 for k in ('yc_osc_center_deg','yc_osc_ff_deg_s','yc_rel_limited','yc_osc_amp','yc_osc_period'))

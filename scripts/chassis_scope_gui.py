@@ -460,7 +460,7 @@ class Scope:
         elif key == "yaw_rate_kp":
             note = "已有速度 Kp 为 4 时的超速记录，请小步调节"
         elif key == "yaw_accel_deg_s2":
-            note = "世界角速度斜坡，转向和反打共用，当前值以车端读回为准"
+            note = "仅旧整定和单轮台架使用，普通 B 模式无速度斜坡"
         elif key in ("yaw_rate_limit", "yaw_speed_deg_s"):
             note = "世界角速度指令范围与 ID7 相对转速不同"
         elif key.startswith("follow_") and self.drive_pd():

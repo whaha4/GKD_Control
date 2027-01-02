@@ -98,8 +98,7 @@ namespace Robot
         t.yaw_max_torque_nm = bench_mode
             ? InfantryTunnelCfg::yaw_bench_torque_nm : InfantryTunnelCfg::yaw_max_torque_nm;
         t.yaw_speed_deg_s = InfantryTunnelCfg::yaw_speed_deg_s;
-        t.yaw_accel_deg_s2 = bench_mode
-            ? InfantryTunnelCfg::yaw_bench_accel_deg_s2 : InfantryTunnelCfg::yaw_accel_deg_s2;
+        t.yaw_accel_deg_s2 = bench_mode ? InfantryTunnelCfg::yaw_bench_accel_deg_s2 : 0.f;
         t.yaw_rel_kp = InfantryTunnelCfg::yaw_rel_kp;
         t.yaw_rel_damp = InfantryTunnelCfg::yaw_rel_damp;
         t.yaw_rel_limit_nm = InfantryTunnelCfg::yaw_rel_limit_nm;

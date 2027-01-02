@@ -8,7 +8,7 @@ using C = Cascade;
 struct Tune {
     float yaw_angle_kp = 5, yaw_angle_ki = 0, yaw_angle_kd = 0;
     float yaw_rate_kp = 1.5f, yaw_rate_ki = .6f, yaw_rate_kd = 0;
-    float yaw_rate_limit = 90, yaw_accel_deg_s2 = 350, yaw_tau_limit = 2, yaw_max_torque_nm = 5;
+    float yaw_rate_limit = 90, yaw_tau_limit = 2, yaw_max_torque_nm = 5;
     float follow_kp = 1.6f, follow_ki = 0, follow_kd = 10, follow_rate_ff = 1.0f;
     float follow_max_out = 6, follow_max_iout = .2f, chassis_max_wheel_mps = .85f;
 };
@@ -46,16 +46,14 @@ static void vision_feedforward_test() {
     C c;
     Tune p;
     p.yaw_angle_kd = .2f;
-    p.yaw_accel_deg_s2 = 5000.f;
     C::Input x{.dt = .001f, .auto_aim = true, .auto_yaw_ff_deg_s = 8.f};
     c.step(p, t, x);
-    assert(c.rate == 5 && c.goal == 0);
+    assert(c.rate == 8 && c.goal == 0);
+    x.auto_yaw_ff_deg_s = -8.f;
     c.step(p, t + 1ms, x);
-    assert(c.rate == 8 && c.angle_d == 0 && c.osc_ff == 0);
+    assert(c.rate == -8 && c.angle_d == 0 && c.osc_ff == 0);
     x.auto_aim = false;
     c.step(p, t + 2ms, x);
-    assert(c.rate == 3);
-    c.step(p, t + 3ms, x);
     assert(c.rate == 0);
 }
 
@@ -100,7 +98,7 @@ int main() {
     assert(c.command("YGO ABS -179 1",t,1)=="OK YGO\n");
     assert(c.phase==C::turning && c.goal==-179 && !c.ready);
     step();
-    assert(c.error==2 && c.rate==1.75f && c.torque>0);
+    assert(c.error==2 && c.rate==10 && c.torque>0);
     x.gyro_rad_s = 20*rad;
     step();
     assert(c.rate_error < 0 && c.torque < 0);
@@ -142,7 +140,7 @@ int main() {
         x.stick=sign;
         for (int i=1;i<=5;++i) {
             step();
-            assert(c.error==sign*10*i && c.rate==sign*1.75f*i);
+            assert(c.error==sign*10*i && c.rate==sign*50*i);
         }
         for (int i=0;i<150;++i) {
             x.angle=wrap(x.angle+c.rate*x.dt);
@@ -208,9 +206,7 @@ int main() {
     p.yaw_angle_ki = 2;
     assert(c.request(C::Kind::relative, 10));
     step();
-    assert(c.rate==1.75f && !c.angle_integral);
-    for (int i = 1; i < 28; ++i) step();
-    assert(c.rate==49 && !c.angle_integral);
+    assert(std::abs(c.rate-50.1f)<.001f && std::abs(c.angle_integral-.1f)<.0001f);
     const float first_rate = c.rate;
     for (int i = 0; i < 21; ++i) step();
     assert(c.error == 10 && c.angle_integral > 2 && c.rate > first_rate);

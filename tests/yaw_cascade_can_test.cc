@@ -418,13 +418,13 @@ static void follow_position() {
     std::string reply;
     IO::handle_command("YGO ABS -179 0",rs,reply,steady_clock::now());
     assert(reply == "OK YGO\n" && m.phase == Trial::turning);
-    tick(S2_MIDDLE, yaw_zero_deg, 5.f);
-    assert(m.angle_integral == 0);
+    tick(S2_MIDDLE, yaw_zero_deg, 2.f * (yaw_angle_kp + yaw_angle_ki * .001f));
+    assert(std::abs(m.angle_integral - 2.f * yaw_angle_ki * .001f) < 1e-6f);
     assert(m.torque>0);
     assert(rs.yaw_error_deg == 2 && rs.infantry_tunnel_yaw_world_target_deg == -179);
     // Chassis motion changes the encoder while the IMU still reports 0.5° error.
     g.yaw_world_deg = -179.5f;
-    tick(S2_MIDDLE, yaw_zero_deg - .3f, .5f * yaw_angle_kp + .5f * yaw_angle_ki * .001f);
+    tick(S2_MIDDLE, yaw_zero_deg - .3f, .5f * yaw_angle_kp + 2.5f * yaw_angle_ki * .001f);
     tick(S2_UP, yaw_zero_deg - .3f, 0);
     assert(m.phase == Trial::cancelled && rs.yaw_error_deg == 0);
     // Five independent 1 ms updates, each with a new torque command.
@@ -435,7 +435,7 @@ static void follow_position() {
     for (int i=1;i<=5;++i) {
         g.infantry_tunnel_yaw_tick(.001f, rc);
         assert(m.phase == Trial::manual && std::abs(m.error + .42f*i) < .001f);
-        assert(std::abs(m.rate + 5.f*i) < .001f);
+        assert(std::abs(m.rate - (yaw_angle_kp*m.error + m.angle_integral - yaw_angle_kd*yaw_rate_limit)) < .001f);
         const auto count = frames.size();
         g.yaw_motor.send_frame(mock,steady_clock::now());
         assert(frames.size() > count);
@@ -449,7 +449,7 @@ static void follow_position() {
     g.infantry_tunnel_yaw_tick(.001f,rc);
     g.infantry_tunnel_pitch_tick(.005f, rs.infantry_tunnel_tune);
     assert(g.armed && !rs.rearm_blocked && m.phase==Trial::holding);
-    assert(std::abs(m.rate + 20.f) < .001f);
+    assert(std::abs(m.rate - (yaw_angle_kp*m.error + m.angle_integral)) < .001f);
     assert(std::abs(Gimbal::InfantryTunnelYaw::wrap(m.goal-start)+2.1f)<.001f);
     g.infantry_tunnel_write_csv();
     g.mode='A';
@@ -632,9 +632,8 @@ int main() {
     static_assert(Config::InfantryTunnel::yaw_period == std::chrono::milliseconds(1));
     static_assert(Config::InfantryTunnel::pitch_period == std::chrono::milliseconds(1));
     static_assert(Config::InfantryTunnel::state_period == std::chrono::milliseconds(5));
-    static_assert(Config::InfantryTunnel::yaw_accel_deg_s2 == 5000);
     static_assert(Config::InfantryTunnel::yaw_bench_accel_deg_s2 == 350);
-    assert(rs.infantry_tunnel_tune.yaw_accel_deg_s2 == Config::InfantryTunnel::yaw_accel_deg_s2);
+    assert(rs.infantry_tunnel_tune.yaw_accel_deg_s2 == 0);
     const auto &gains=rs.infantry_tunnel_tune;
     using namespace Config::InfantryTunnel;
     assert(gains.neck_max_torque_nm == 10.f);
@@ -695,11 +694,16 @@ int main() {
     assert(reply.starts_with("OK SET") && gains.yaw_tau_limit==.1f);
     IO::handle_command("SET yaw_tau_limit 10",rs,reply,now);
     IO::handle_command("SET yaw_rel_limit_nm 1.2",rs,reply,now);
+    IO::handle_command("SET yaw_accel_deg_s2 350",rs,reply,now);
+    assert(reply.starts_with("ERR") && gains.yaw_accel_deg_s2 == 0);
+    rs.wheel_bench.enabled = true;
     IO::handle_command("SET yaw_accel_deg_s2 5000",rs,reply,now);
     assert(reply.starts_with("OK SET") && gains.yaw_accel_deg_s2==5000);
     IO::handle_command("SET yaw_accel_deg_s2 5000.01",rs,reply,now);
     assert(reply.starts_with("ERR") && gains.yaw_accel_deg_s2==5000);
     IO::handle_command("SET yaw_accel_deg_s2 350",rs,reply,now);
+    assert(reply.starts_with("OK SET") && gains.yaw_accel_deg_s2 == 350);
+    rs.wheel_bench.enabled = false;
     for (const std::string key : {"yaw_angle_kp", "yaw_angle_ki", "yaw_angle_kd",
                                   "yaw_rate_kp", "yaw_rate_ki", "yaw_rate_kd",
                                   "yaw_pos_kp", "yaw_ki", "yaw_rel_kp"}) {
