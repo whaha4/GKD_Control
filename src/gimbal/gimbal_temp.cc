@@ -1392,26 +1392,34 @@ namespace Gimbal
         }
         const float error = pitch_sign * (pitch_target.deg - pitch_now);
         auto &i = pitch_target.integral_deg_s;
-        const bool init_leveling = initializing && !stale && std::abs(neck_vel_deg) <= 5.f;
-        const bool hold = pitch_target.rate == 0.f && step == 0.f && head_kd > 0.f &&
-                          head_kd == head_command_kd &&
-                          tune.head_pos_kp > 0.f && tune.head_pos_ki > 0.f &&
-                          (init_leveling || std::abs(error) <= 4.f);
-        const bool leveling = position_control && !auto_aim_active && pitch_target.deg == 0.f;
-        if (!hold || (!leveling && i * error < 0.f)) i = 0.f;
-        const float feedback = tune.head_pos_kp * error + i;
-        const float desired = manual ? pitch_sign * pitch_target.rate + feedback
-            : tune.neck_head_ff * neck_vel_deg + std::clamp(feedback, -50.f, 50.f);
         const float speed = manual && tune.head_jog_speed_deg_s > 0.f ?
             tune.head_jog_speed_deg_s : head_jog_speed_deg_s;
         const float max_speed = pitch_slow ? std::min(speed, head_filtered_speed_deg_s) : speed;
-        head_plan_deg_s = head_kd > 0.f ? std::clamp(desired, -max_speed, max_speed) : 0.f;
-        const float measured = head_fb.data.velocity * kInfantryTunnelRad2Deg;
-        const bool still = manual ? std::abs(measured) <= 5.f :
-            std::abs(pitch_rate_deg_s) <= 5.f && std::abs(neck_vel_deg) <= 5.f &&
-            std::abs(neck_vel_deg - measured) <= 5.f;
-        if (hold && (leveling || still) && std::abs(desired) < max_speed && (manual || std::abs(feedback) < 50.f))
+        const auto integrate = [&] {
             i = std::clamp(i + tune.head_pos_ki * error * dt, -head_pos_i_max_deg_s, head_pos_i_max_deg_s);
+        };
+        float desired;
+        if (manual) {
+            // B 模式手动和自瞄共用 PI，每拍先积分再计算速度指令。
+            if (tune.head_pos_ki > 0.f) integrate();
+            else i = 0.f;
+            desired = pitch_sign * pitch_target.rate + tune.head_pos_kp * error + i;
+        } else {
+            // A 模式和归位沿用原有条件积分，本拍输出使用更新前的积分。
+            const bool init_leveling = initializing && !stale && std::abs(neck_vel_deg) <= 5.f;
+            const bool hold = pitch_target.rate == 0.f && step == 0.f && head_kd > 0.f &&
+                              head_kd == head_command_kd &&
+                              tune.head_pos_kp > 0.f && tune.head_pos_ki > 0.f &&
+                              (init_leveling || std::abs(error) <= 4.f);
+            if (!hold || i * error < 0.f) i = 0.f;
+            const float feedback = tune.head_pos_kp * error + i;
+            desired = tune.neck_head_ff * neck_vel_deg + std::clamp(feedback, -50.f, 50.f);
+            const float measured = head_fb.data.velocity * kInfantryTunnelRad2Deg;
+            const bool still = std::abs(pitch_rate_deg_s) <= 5.f && std::abs(neck_vel_deg) <= 5.f &&
+                               std::abs(neck_vel_deg - measured) <= 5.f;
+            if (hold && still && std::abs(desired) < max_speed && std::abs(feedback) < 50.f) integrate();
+        }
+        head_plan_deg_s = head_kd > 0.f ? std::clamp(desired, -max_speed, max_speed) : 0.f;
 
         head_model_nm = tune.head_gravity_scale * InfantryTunnelPitch::head_gravity(neck_fb.data.position);
         // 到界只允许向内修正，保持重力补偿和驱动器阻尼连续。

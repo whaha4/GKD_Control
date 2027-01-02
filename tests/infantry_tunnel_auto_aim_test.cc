@@ -148,6 +148,9 @@ int main() {
     const float expect_yaw = Gimbal::InfantryTunnelYaw::wrap(cmd.yaw_set * kInfantryTunnelRad2Deg);
     check(cmd.yaw_set, cmd.pitch_set);
     assert(g.auto_aim_yaw_ff_deg_s == 0.f);
+    const float pitch_delta = -g.pitch_target.deg * r.infantry_tunnel_tune.head_pos_ki * .001f;
+    assert(std::abs(g.pitch_target.integral_deg_s - pitch_delta) < .0001f);
+    assert(std::abs(g.head_plan_deg_s - (pitch_delta - r.infantry_tunnel_tune.head_pos_kp * g.pitch_target.deg)) < .001f);
 
     // 用已知历史和实际回调验证前馈与角度同帧读取，不依赖线程精确睡眠。
     const auto history_start = std::chrono::steady_clock::now() - 55ms;
@@ -208,9 +211,11 @@ int main() {
     assert(g.pitch_target.deg == Config::InfantryTunnel::imu_pitch_max_deg);
 
     // 台架模式不接管。
+    assert(std::abs(g.pitch_target.integral_deg_s) > .001f);
     r.cascade_test = true;
     g.infantry_tunnel_apply_controls(0, 0, S1_DOWN, S2_UP, 0.001f, r.infantry_tunnel_tune);
     assert(!g.auto_aim_active && !r.infantry_tunnel_auto_aim_active);
+    assert(g.pitch_target.integral_deg_s == 0.f);
     r.cascade_test = false;
 
     const float held_yaw = g.yaw_world_target_deg;

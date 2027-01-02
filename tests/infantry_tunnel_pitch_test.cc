@@ -102,6 +102,37 @@ static void test_parking() {
     assert(!stalled.g.armed);
 }
 
+static void test_b_pitch_integral() {
+    using namespace Config::InfantryTunnel;
+    for (float dir : {-1.f, 1.f}) {
+        Rig r(-67.3f);
+        r.contact();
+        auto &g = r.g;
+        auto &tune = g.robot_set->infantry_tunnel_tune;
+        auto &i = g.pitch_target.integral_deg_s;
+        // 大误差、高转速和速度指令限幅时仍逐拍积分。
+        r.head_speed = 30.f * dir;
+        tune.head_jog_speed_deg_s = 50.f;
+        r.step(S2_MIDDLE, dir * 8.f);
+        const float delta = dir * 8.f * tune.head_pos_ki * dt;
+        assert(std::abs(i - delta) < .0001f && g.head_plan_deg_s == dir * 50.f);
+        for (int k = 0; k < 100; ++k) r.step(S2_MIDDLE, dir * 8.f);
+        assert(i == dir * head_pos_i_max_deg_s);
+        tune.head_jog_speed_deg_s = head_jog_speed_deg_s;
+        r.step(S2_MIDDLE, -dir * 8.f);
+        assert(std::abs(i - (dir * head_pos_i_max_deg_s - delta)) < .0001f);
+        assert(std::abs(g.head_plan_deg_s - (i - dir * 8.f * head_pos_kp)) < .001f);
+        tune.head_pos_ki = 0.f;
+        r.step(S2_MIDDLE, dir * 2.f);
+        assert(i == 0.f && std::abs(g.head_plan_deg_s - dir * 2.f * head_pos_kp) < .001f);
+        tune.head_pos_ki = head_pos_ki;
+        r.step(S2_MIDDLE, dir * 8.f);
+        assert(dir * i > 0.f);
+        r.step(S2_DOWN, dir * 8.f);
+        assert(g.mode == 'A' && i == 0.f);
+    }
+}
+
 static void test_head_kd() {
     using namespace Config::InfantryTunnel;
     Rig r(-67.3f);
@@ -111,23 +142,24 @@ static void test_head_kd() {
     r.head += 2.f;
     for (float gain : {2.5f, 5.f, 0.f, .0001f, 1.05f}) {
         kd = gain;
+        const float before = g.pitch_target.integral_deg_s;
         r.step(S2_MIDDLE, -2);
+        assert(std::abs(g.pitch_target.integral_deg_s - (before - 2.f * head_pos_ki * dt)) < .0001f);
         assert(std::abs(g.head_command_kd - gain) < .00062f);
         assert(std::abs(g.head_tau_est_nm - (g.head_tff_log +
                         g.head_command_kd*g.head_mit_vel_rad_s)) < .001f);
         if (gain < .0002f) {
-            const float target = g.pitch_target.deg;
             r.step(S2_MIDDLE, -2, 660);
-            assert(g.head_command_kd == 0 && g.pitch_target.deg == target);
-            assert(!g.head_mit_vel_rad_s && !g.pitch_target.integral_deg_s);
+            assert(g.head_command_kd == 0 && !g.head_mit_vel_rad_s);
+            assert(g.pitch_target.deg == imu_pitch_max_deg);
         } else {
-            assert(std::abs(g.head_plan_deg_s + 2.f*head_pos_kp) < .01f);
+            assert(std::abs(g.head_plan_deg_s + 2.f*head_pos_kp - g.pitch_target.integral_deg_s) < .01f);
         }
     }
     kd = head_motor_kd;
     r.step(S2_MIDDLE,0,660);
     assert(g.pitch_target.deg == imu_pitch_max_deg && !g.pitch_target.rate);
-    assert(g.head_plan_deg_s == -imu_pitch_max_deg * head_pos_kp);
+    assert(g.head_plan_deg_s == -imu_pitch_max_deg * head_pos_kp + g.pitch_target.integral_deg_s);
     assert(std::abs(g.head_tau_est_nm - (g.head_tff_log + g.head_command_kd*g.head_mit_vel_rad_s)) < .001f);
 }
 
@@ -188,6 +220,9 @@ int main(int argc, char** argv) {
     }
     test_yaw_bias_during_fire();
     if (argc == 2 && std::string_view(argv[1]) == "--yaw-bias") return 0;
+    test_b_pitch_integral();
+    test_head_kd();
+    if (argc == 2 && std::string_view(argv[1]) == "--pitch-pi") return 0;
     test_parking();
     for (float direction : {-1.f, 1.f}) {
         Rig rig(-67.3f);
@@ -206,7 +241,6 @@ int main(int argc, char** argv) {
         rig.step(S2_UP, limit, direction * 3.f);
         assert(rig.g.pitch_target.deg == 0.f);
     }
-    test_head_kd();
     if (argc == 2 && std::string_view(argv[1]) == "--head-kd") return 0;
     {
         static_assert(head_motor_kd == 1.05f && head_pos_kp == 12.f && head_jog_speed_deg_s == 230.f);
@@ -337,16 +371,18 @@ int main(int argc, char** argv) {
         r.step(S2_MIDDLE,0);
         assert(std::abs(g.head_plan_deg_s)<.01f);
         r.step(S2_MIDDLE,dir*2.f);
-        assert(std::abs(g.head_plan_deg_s-dir*2.f*head_pos_kp)<.01f);
+        assert(std::abs(g.head_plan_deg_s-dir*2.f*(head_pos_kp + head_pos_ki*dt))<.01f);
         for (int j=0;j<200;++j) r.step(S2_MIDDLE,0,dir*660.f);
         assert(g.armed && target.deg == dir*15.f && !target.rate);
         r.step(S2_MIDDLE,dir*15.f);
-        assert(target.deg == dir*15.f && !target.rate && std::abs(g.head_plan_deg_s)<.01f);
+        assert(target.deg == dir*15.f && !target.rate && target.integral_deg_s == -dir*head_pos_i_max_deg_s);
+        assert(std::abs(g.head_plan_deg_s - target.integral_deg_s)<.01f);
         r.step(S2_MIDDLE,dir*13.f);
-        assert(std::abs(g.head_plan_deg_s + dir*2.f*head_pos_kp) < .01f);
+        assert(std::abs(g.head_plan_deg_s + dir*2.f*head_pos_kp - target.integral_deg_s) < .01f);
         assert(dir*target.integral_deg_s < 0.f);
         r.step(S2_MIDDLE,dir*13.f,-dir*660);
-        assert(!target.integral_deg_s && std::abs(target.deg-dir*(13.f-230.f*dt))<.001f);
+        assert(std::abs(target.deg-dir*(13.f-230.f*dt))<.001f);
+        assert(std::abs(target.integral_deg_s + dir*(head_pos_i_max_deg_s - 230.f*dt*head_pos_ki*dt))<.001f);
         const float held = target.deg;
         g.pitch_target_delta_pending = dir*3.f;
         r.step(S2_MIDDLE,1.f);
