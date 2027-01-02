@@ -134,8 +134,12 @@ namespace Robot
 
         // GUI/实机在线调参参数（默认值在 Robot_ctrl 中按 config_infantry_tunnel 初始化）
         struct InfantryTunnel_tune {
+            // Last all-wheel settings for legacy Scope clients.
             float chassis_kp = Chassis::infantry_wheel_pid.kp;
             float chassis_ki = Chassis::infantry_wheel_pid.ki;
+            // Active gains in the same order as chassis_ff.
+            float wheel_kp[4] = {chassis_kp, chassis_kp, chassis_kp, chassis_kp};
+            float wheel_ki[4] = {chassis_ki, chassis_ki, chassis_ki, chassis_ki};
             float chassis_kd = Chassis::infantry_wheel_pid.kd;
             // Friction feedforward in raw current units, motor order FL4, FR1, RR2, RL3.
             float chassis_ff[4] = {730.f, 360.f, 640.f, 420.f};

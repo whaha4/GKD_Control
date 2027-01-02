@@ -44,6 +44,14 @@ namespace IO
             {"chassis_kp", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_kp), -kGainMax, kGainMax},
             {"chassis_ki", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_ki), -kGainMax, kGainMax},
             {"chassis_kd", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_kd), -kGainMax, kGainMax},
+            {"chassis_kp_id4", offsetof(Robot::Robot_set::InfantryTunnel_tune, wheel_kp[0]), -kGainMax, kGainMax},
+            {"chassis_ki_id4", offsetof(Robot::Robot_set::InfantryTunnel_tune, wheel_ki[0]), -kGainMax, kGainMax},
+            {"chassis_kp_id1", offsetof(Robot::Robot_set::InfantryTunnel_tune, wheel_kp[1]), -kGainMax, kGainMax},
+            {"chassis_ki_id1", offsetof(Robot::Robot_set::InfantryTunnel_tune, wheel_ki[1]), -kGainMax, kGainMax},
+            {"chassis_kp_id2", offsetof(Robot::Robot_set::InfantryTunnel_tune, wheel_kp[2]), -kGainMax, kGainMax},
+            {"chassis_ki_id2", offsetof(Robot::Robot_set::InfantryTunnel_tune, wheel_ki[2]), -kGainMax, kGainMax},
+            {"chassis_kp_id3", offsetof(Robot::Robot_set::InfantryTunnel_tune, wheel_kp[3]), -kGainMax, kGainMax},
+            {"chassis_ki_id3", offsetof(Robot::Robot_set::InfantryTunnel_tune, wheel_ki[3]), -kGainMax, kGainMax},
             {"chassis_ff_id4", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_ff[0]), -kGainMax, kGainMax},
             {"chassis_ff_id1", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_ff[1]), -kGainMax, kGainMax},
             {"chassis_ff_id2", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_ff[2]), -kGainMax, kGainMax},
@@ -529,6 +537,11 @@ namespace IO
                         char *base = reinterpret_cast<char *>(&rs.infantry_tunnel_tune);
                         const float fv = static_cast<float>(value);
                         std::memcpy(base + f.offset, &fv, sizeof(float));
+                        if (std::strcmp(name, "chassis_kp") == 0) {
+                            for (auto &kp : rs.infantry_tunnel_tune.wheel_kp) kp = fv;
+                        } else if (std::strcmp(name, "chassis_ki") == 0) {
+                            for (auto &ki : rs.infantry_tunnel_tune.wheel_ki) ki = fv;
+                        }
                     }
                     char b[128];
                     std::snprintf(b, sizeof(b), "OK SET %s %.6g\n", name, value);

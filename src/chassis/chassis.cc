@@ -352,8 +352,8 @@ namespace Chassis
             }
             for (int i = 0; i < 4; ++i) {
                 auto &loop = wheel[i];
-                loop.kp = tune.chassis_kp;
-                loop.ki = tune.chassis_ki;
+                loop.kp = tune.wheel_kp[i];
+                loop.ki = tune.wheel_ki[i];
                 loop.kd = tune.chassis_kd;
                 loop.max_out = tune.chassis_max_out;
                 loop.max_iout = tune.chassis_max_iout;

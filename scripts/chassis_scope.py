@@ -6,8 +6,11 @@ from statistics import fmean
 
 FLOAT32_MAX = float.fromhex("0x1.fffffep+127")
 WHEELS = ("左前  ID 4", "右前  ID 1", "右后  ID 2", "左后  ID 3")
-WHEEL_FF = ("ff_id4", "ff_id1", "ff_id2", "ff_id3")
-OPTIONAL_CHASSIS_PARAMS = ("kd", *WHEEL_FF)
+WHEEL_IDS = (4, 1, 2, 3)
+WHEEL_FF = tuple(f"ff_id{i}" for i in WHEEL_IDS)
+WHEEL_PI = tuple((f"kp_id{i}", f"ki_id{i}") for i in WHEEL_IDS)
+WHEEL_PI_KEYS = tuple(key for pair in WHEEL_PI for key in pair)
+OPTIONAL_CHASSIS_PARAMS = ("kd", *WHEEL_FF, *WHEEL_PI_KEYS)
 # label, axis unit, trace colour
 TRACES = {
     "tgt": ("目标速度", "m/s", "#ffbc62"),
@@ -31,6 +34,9 @@ PARAMS = {
     **{key: (name, value, -FLOAT32_MAX, None)
        for key, name, value in zip(WHEEL_FF, WHEELS, (730, 360, 640, 420))},
 }
+for wheel, (kp, ki) in zip(WHEELS, WHEEL_PI):
+    PARAMS[kp] = (f"{wheel} Kp", *PARAMS["kp"][1:])
+    PARAMS[ki] = (f"{wheel} Ki", *PARAMS["ki"][1:])
 DEFAULTS = {k: v[1] for k, v in PARAMS.items()}
 REQUIRED = {f"chassis_{name}{i}" for name in ("tgt", "meas", "cur") for i in range(4)}
 
@@ -462,11 +468,12 @@ class Demo:
                 target = self.target if i == self.wheel else 0.
                 v = self.velocity[i] + 0.002 * sin(t*87+i) + 0.001 * sin(t*33)
                 err = target - v
-                prop = p["kp"] * err
+                kp, ki = WHEEL_PI[i]
+                prop = p[kp] * err
                 deriv = p["kd"] * (err - self.last_error[i])
                 self.last_error[i] = err
                 self.integral[i] = max(-p["max_iout"], min(p["max_iout"],
-                                                          self.integral[i] + p["ki"] * err))
+                                                          self.integral[i] + p[ki] * err))
                 if abs(target) < 0.01:
                     prop = deriv = self.integral[i] = self.last_error[i] = 0
                 ff = p[WHEEL_FF[i]] * tanh(target / .10)

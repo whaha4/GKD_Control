@@ -14,8 +14,9 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 import aim_stream
-from chassis_scope import (DEFAULTS, DM_MODULES, OPTIONAL_CHASSIS_PARAMS, PARAMS, TRACES, WHEELS, Demo, Protocol,
-                           Response, number, yaw_cap, yaw_osc_demand)
+from chassis_scope import (DEFAULTS, DM_MODULES, OPTIONAL_CHASSIS_PARAMS, PARAMS, TRACES, WHEELS,
+                           WHEEL_FF, WHEEL_PI, WHEEL_PI_KEYS, Demo, Protocol, Response, number,
+                           yaw_cap, yaw_osc_demand)
 from chassis_plot import DARK, Plot
 from yaw_response import ReleaseMonitor
 from yaw_link import YawLink, STOP_TEXT, read_batch
@@ -185,7 +186,7 @@ class Scope:
             card.grid(row=i//2, column=(0, 1, 1, 0)[i], sticky="ew", padx=3, pady=3)
             self.cards.append(card)
         self.availability = label(panel, "", 13, TEAL, True)
-        self.availability.pack(anchor="w", pady=(7, 4))
+        self.availability.pack(anchor="w", pady=(4, 2))
         run = box(panel)
         run.pack(fill="x")
         run.columnconfigure((0, 1), weight=1, uniform="input")
@@ -200,12 +201,20 @@ class Scope:
         self.hint = label(panel, "", 12, MUTED)
         self.hint.pack(anchor="w", pady=(3, 10))
         box(panel, "#e2e9f0", height=1).pack(fill="x")
-        title = box(panel)
-        title.pack(fill="x", pady=(4, 2))
-        label(title, "速度环 PID", 17, bold=True).pack(side="left")
-        label(title, "四轮共用", 13, MUTED).pack(side="right")
         self.entries = {}
         self.param_rows = []
+        table = box(panel)
+        table.pack(fill="x", pady=(4, 2))
+        table.columnconfigure((1, 2, 3), weight=1, uniform="wheel_params")
+        for col, name in enumerate(("速度环", "Kp", "Ki", "前馈 raw")):
+            label(table, name, 13, MUTED, True).grid(row=0, column=col, pady=(0, 2))
+        for row, (name, pair, ff) in enumerate(zip(WHEELS, WHEEL_PI, WHEEL_FF), 1):
+            label(table, name, 12).grid(row=row, column=0, sticky="w", padx=(0, 3))
+            for col, key in enumerate((*pair, ff), 1):
+                entry = field(table, DEFAULTS[key], 5)
+                entry.grid(row=row, column=col, sticky="ew", padx=2, pady=1, ipady=3)
+                self.entries[key] = entry
+
         def param_row(*keys):
             row = box(panel)
             self.param_rows.append(row)
@@ -221,14 +230,10 @@ class Scope:
                 self.entries[k].pack(side="right", fill="x", expand=True, ipady=3)
 
         param_row("kp", "ki", "kd")
+        self.shared_label = label(self.param_rows[0], "四轮共用参数", 13, MUTED, True)
+        self.shared_label.grid(row=0, column=0, columnspan=2, sticky="w")
         param_row("max_out", "max_iout")
         param_row("accel_mps2", "max_wheel_mps")
-        title = box(panel)
-        title.pack(fill="x", pady=(4, 2))
-        label(title, "摩擦前馈", 16, bold=True).pack(side="left")
-        label(title, "电流 raw", 13, MUTED).pack(side="right")
-        param_row("ff_id4", "ff_id1")
-        param_row("ff_id3", "ff_id2")
         actions = box(panel)
         actions.pack(fill="x", pady=(7, 0))
         button(actions, "读取参数", self.read_params).pack(side="left", expand=True, fill="x", padx=(0, 5))
@@ -243,9 +248,15 @@ class Scope:
             for row in self.param_rows:
                 row.pack_configure(pady=1 if compact else 3)
             for entry in self.entries.values():
-                entry.pack_configure(ipady=0 if compact else 3)
+                if entry.master is table:
+                    entry.grid_configure(ipady=0 if compact else 3)
+                else:
+                    entry.pack_configure(ipady=0 if compact else 3)
             for card in self.cards:
                 card.configure(pady=1 if compact else 5)
+                card.grid_configure(pady=1 if compact else 3)
+            grid.pack_configure(pady=(3 if compact else 8, 0))
+            actions.pack_configure(pady=(3 if compact else 7, 0))
             self.hint.pack_configure(pady=(0, 2) if compact else (3, 10))
         parent.bind("<Configure>", resize)
         self.dm_panel = box(parent)
@@ -1094,9 +1105,24 @@ class Scope:
         self.log(f"NUC 已读回并核对 {len(expected)} 项  ·  {info}  ·  重启后复原")
 
     def fill_params(self):
+        independent = all(k in self.params for k in WHEEL_PI_KEYS)
+        for k in ("kp", "ki"):
+            cell = self.entries[k].master
+            if independent:
+                cell.grid_remove()
+            else:
+                cell.grid()
+        if independent:
+            self.shared_label.grid()
+        else:
+            self.shared_label.grid_remove()
         for k, entry in self.entries.items():
             if k in OPTIONAL_CHASSIS_PARAMS:
                 entry.configure(state="normal")
+                if k in WHEEL_PI_KEYS and not independent:
+                    set_text(entry, "共用")
+                    entry.configure(state="disabled")
+                    continue
                 if k not in self.params:
                     set_text(entry, "未支持")
                     entry.configure(state="disabled")
@@ -1189,8 +1215,12 @@ class Scope:
         if not self.params:
             return
         try:
+            # Never send a legacy all-wheel SET alongside individual gains.
+            independent = all(k in self.params for k in WHEEL_PI_KEYS)
+            skip = ("kp", "ki") if independent else WHEEL_PI_KEYS
             values = {k: number(self.entries[k].get(), low, high, label)
-                      for k, (label, _, low, high) in PARAMS.items() if k in self.params}
+                      for k, (label, _, low, high) in PARAMS.items()
+                      if k in self.params and k not in skip}
         except ValueError as e:
             self.log(str(e), True)
             return
@@ -1205,7 +1235,7 @@ class Scope:
                 if v != self.params[k]:
                     encoded = str(v).removesuffix(".0") if PARAMS[k][3] is None else f"{v:.9g}"
                     changes.append(f"SET chassis_{k} {encoded}")
-            if changes and not messagebox.askokcancel("确认写入实车", "以下更改立即影响四个车轮，重启后复原。\n\n" +
+            if changes and not messagebox.askokcancel("确认写入实车", "以下参数写入后立即生效，重启车端后复原。\n\n" +
                                                       "\n".join(changes)):
                 return
             if self.send("\n".join(changes + ["GET"])):

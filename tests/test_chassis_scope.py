@@ -18,7 +18,8 @@ from chassis_plot import speed_scale, clipped_paths
 class AnalysisTest(unittest.TestCase):
     def test_chassis_gain_ranges(self):
         follow = DM_MODULES["yaw"]["params"]
-        for key in ("kp", "ki", "kd", "follow_kp", "follow_ki", "follow_kd"):
+        wheel_gains = [f"{term}_id{i}" for i in (4, 1, 2, 3) for term in ("kp", "ki")]
+        for key in ("kp", "ki", "kd", *wheel_gains, "follow_kp", "follow_ki", "follow_kd"):
             title, _, low, high = (PARAMS if key in PARAMS else follow)[key]
             for value in (0, 100000, 1e20):
                 self.assertEqual(number(value, low, high, title), value)
@@ -34,7 +35,7 @@ class AnalysisTest(unittest.TestCase):
     def test_wheel_demo_derivative(self):
         demo = Demo()
         self.assertEqual(demo.params["kd"], 0)
-        demo.params.update(kp=0, ki=0, kd=-10000, ff_id4=0)
+        demo.params.update(kp_id4=0, ki_id4=0, kd=-10000, ff_id4=0)
         demo.run(0, .2, 1)
         sample = demo.sample(0)
         self.assertAlmostEqual(sample["chassis_cur0"], -50, delta=1)
@@ -802,6 +803,25 @@ class GuiTest(unittest.TestCase):
             self.assertEqual(peer.recv(1024), b"SET chassis_accel_mps2 6\nSET chassis_max_wheel_mps 1.2\nGET\n")
             params.update(chassis_max_wheel_mps=1.2, chassis_accel_mps2=6)
             readback()
+            for motor in (4, 1, 2, 3):
+                kp, ki = f"kp_id{motor}", f"ki_id{motor}"
+                set_text(a.entries[kp], 15000 + motor)
+                set_text(a.entries[ki], -motor)
+                a.apply()
+                expected = f"SET chassis_{kp} {15000 + motor}\nSET chassis_{ki} {-motor}\nGET\n"
+                self.assertEqual(peer.recv(1024), expected.encode())
+                params[f"chassis_{kp}"] = 15000 + motor
+                params[f"chassis_{ki}"] = -motor
+                readback()
+                self.assertEqual(a.entries[kp].get(), str(15000 + motor))
+                self.assertEqual(a.entries[ki].get(), str(-motor))
+            # Older servers only expose the two broadcast settings.
+            for motor in (4, 1, 2, 3):
+                del params[f"chassis_kp_id{motor}"], params[f"chassis_ki_id{motor}"]
+            readback()
+            self.assertEqual(str(a.entries["ki_id4"]["state"]), "disabled")
+            self.root.update_idletasks()
+            self.assertTrue(a.entries["kp"].winfo_ismapped())
             set_text(a.entries["kp"], 100000)
             set_text(a.entries["ki"], 10000)
             a.apply()
@@ -887,10 +907,13 @@ class GuiTest(unittest.TestCase):
         self.root.geometry("1070x712")
         self.root.update()
         self.assertTrue(a.apply_btn.winfo_ismapped())
-        for key in ("kp", "ki", "kd"):
-            self.assertTrue(a.entries[key].winfo_ismapped())
+        self.assertEqual(a.apply_btn.winfo_height(), a.apply_btn.winfo_reqheight())
+        self.assertTrue(a.entries["kd"].winfo_ismapped())
+        for key in ("kp", "ki"):
+            self.assertFalse(a.entries[key].winfo_ismapped())
         for motor in (4, 1, 2, 3):
-            self.assertTrue(a.entries[f"ff_id{motor}"].winfo_ismapped())
+            for key in ("kp", "ki", "ff"):
+                self.assertTrue(a.entries[f"{key}_id{motor}"].winfo_ismapped())
         a.select(3)
         for k in TRACES:
             a.toggles[k].set(True)
@@ -958,12 +981,12 @@ class GuiTest(unittest.TestCase):
                     self.assertEqual(reader.readline(), b"WKEEP 0.0100\n")
                     a.select(2)
                     self.assertEqual(reader.readline(), b"WSTOP\n")
-                    set_text(a.entries["ki"], "25")
+                    set_text(a.entries["ki_id2"], "25")
                     a.apply()
-                    self.assertEqual(reader.readline(), b"SET chassis_ki 25\n")
+                    self.assertEqual(reader.readline(), b"SET chassis_ki_id2 25\n")
                     self.assertEqual(reader.readline(), b"GET\n")
-                    client.sendall(params.replace("ki=10", "ki=25").encode())
-                    pump(lambda: a.params["ki"] == 25)
+                    client.sendall(params.replace("ki_id2=10", "ki_id2=25").encode())
+                    pump(lambda: a.params["ki_id2"] == 25)
                     a.estop()
                     self.assertEqual(reader.readline(), b"ESTOP\n")
             pump(lambda: not a.sock)

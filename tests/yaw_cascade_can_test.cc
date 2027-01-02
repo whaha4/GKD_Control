@@ -139,8 +139,26 @@ static void chassis_gain_test() {
         IO::handle_command(cmd, rs, reply, std::chrono::steady_clock::now());
         return reply.starts_with("OK SET");
     };
+    for (int i = 0; i < 4; ++i) {
+        assert(t.wheel_kp[i] == Chassis::infantry_wheel_pid.kp);
+        assert(t.wheel_ki[i] == Chassis::infantry_wheel_pid.ki);
+    }
     assert(set("SET chassis_kp 100000") && t.chassis_kp == 100000.f);
     assert(set("SET chassis_ki 10000") && t.chassis_ki == 10000.f);
+    const int ids[] = {4, 1, 2, 3};
+    for (int i = 0; i < 4; ++i) {
+        assert(t.wheel_kp[i] == 100000.f && t.wheel_ki[i] == 10000.f);
+        const auto id = std::to_string(ids[i]);
+        assert(set(("SET chassis_kp_id" + id + " " + std::to_string(20 + i)).c_str()));
+        assert(set(("SET chassis_ki_id" + id + " " + std::to_string(-i)).c_str()));
+    }
+    IO::handle_command("GET", rs, reply, std::chrono::steady_clock::now());
+    for (int i = 0; i < 4; ++i) {
+        assert(t.wheel_kp[i] == 20 + i && t.wheel_ki[i] == -i);
+        const auto id = std::to_string(ids[i]);
+        assert(reply.find("chassis_kp_id" + id + "=" + std::to_string(20 + i)) != std::string::npos);
+        assert(reply.find("chassis_ki_id" + id + "=" + std::to_string(-i)) != std::string::npos);
+    }
     assert(t.chassis_kd == 0.f);
     assert(set("SET chassis_kd 1e20") && t.chassis_kd == 1e20f);
     assert(set("SET chassis_kd -12.5") && t.chassis_kd == -12.5f);
@@ -171,6 +189,7 @@ static void chassis_gain_test() {
     assert(set("SET follow_ki 10000") && t.follow_ki == 10000.f);
     assert(set("SET follow_kd 10000") && t.follow_kd == 10000.f);
     assert(set("SET chassis_kp -1") && set("SET chassis_ki -2"));
+    for (int i = 0; i < 4; ++i) assert(t.wheel_kp[i] == -1 && t.wheel_ki[i] == -2);
     assert(!set("SET follow_ki -1"));
     assert(!set("SET chassis_ki 1e39") && !set("SET follow_kd inf"));
     assert(!set("SET chassis_max_out 16385") && !set("SET chassis_max_iout 16385"));
