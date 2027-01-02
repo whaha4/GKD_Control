@@ -14,7 +14,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 import aim_stream
-from chassis_scope import (DEFAULTS, DM_MODULES, PARAMS, TRACES, WHEELS, WHEEL_FF, Demo, Protocol,
+from chassis_scope import (DEFAULTS, DM_MODULES, OPTIONAL_CHASSIS_PARAMS, PARAMS, TRACES, WHEELS, Demo, Protocol,
                            Response, number, yaw_cap, yaw_osc_demand)
 from chassis_plot import DARK, Plot
 from yaw_response import ReleaseMonitor
@@ -202,24 +202,25 @@ class Scope:
         box(panel, "#e2e9f0", height=1).pack(fill="x")
         title = box(panel)
         title.pack(fill="x", pady=(4, 2))
-        label(title, "速度环 PI", 17, bold=True).pack(side="left")
+        label(title, "速度环 PID", 17, bold=True).pack(side="left")
         label(title, "四轮共用", 13, MUTED).pack(side="right")
         self.entries = {}
         self.param_rows = []
-        def param_row(left, right):
+        def param_row(*keys):
             row = box(panel)
             self.param_rows.append(row)
             row.pack(fill="x", pady=3, expand=True)
-            row.columnconfigure((0, 1), weight=1, uniform="params")
-            for col, k in enumerate((left, right)):
+            row.columnconfigure(tuple(range(len(keys))), weight=1, uniform="params")
+            for col, k in enumerate(keys):
                 name, val, *_ = PARAMS[k]
                 cell = box(row)
-                cell.grid(row=0, column=col, sticky="ew", padx=(0, 6) if not col else (6, 0))
+                cell.grid(row=0, column=col, sticky="ew",
+                          padx=(4 if col else 0, 4 if col < len(keys) - 1 else 0))
                 label(cell, name, 12, MUTED).pack(side="left", padx=(0, 4))
                 self.entries[k] = field(cell, val, 6)
                 self.entries[k].pack(side="right", fill="x", expand=True, ipady=3)
 
-        param_row("kp", "ki")
+        param_row("kp", "ki", "kd")
         param_row("max_out", "max_iout")
         param_row("accel_mps2", "max_wheel_mps")
         title = box(panel)
@@ -1094,7 +1095,7 @@ class Scope:
 
     def fill_params(self):
         for k, entry in self.entries.items():
-            if k in WHEEL_FF:
+            if k in OPTIONAL_CHASSIS_PARAMS:
                 entry.configure(state="normal")
                 if k not in self.params:
                     set_text(entry, "未支持")

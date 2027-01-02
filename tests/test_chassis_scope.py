@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from chassis_scope import (DEFAULTS, DM_MODULES, PARAMS, REQUIRED, TRACES, Protocol, Response,
+from chassis_scope import (DEFAULTS, DM_MODULES, PARAMS, REQUIRED, TRACES, Demo, Protocol, Response,
                            number, yaw_cap, yaw_osc_demand)
 from chassis_scope_gui import Scope, set_text, tk
 from chassis_plot import speed_scale, clipped_paths
@@ -18,13 +18,28 @@ from chassis_plot import speed_scale, clipped_paths
 class AnalysisTest(unittest.TestCase):
     def test_chassis_gain_ranges(self):
         follow = DM_MODULES["yaw"]["params"]
-        for key in ("kp", "ki", "follow_kp", "follow_ki", "follow_kd"):
+        for key in ("kp", "ki", "kd", "follow_kp", "follow_ki", "follow_kd"):
             title, _, low, high = (PARAMS if key in PARAMS else follow)[key]
             for value in (0, 100000, 1e20):
                 self.assertEqual(number(value, low, high, title), value)
-            for invalid in (-1, "nan", "inf", "1e39"):
+            if key in PARAMS:
+                self.assertEqual(number(-1e20, low, high, title), -1e20)
+            else:
+                with self.assertRaises(ValueError):
+                    number(-1, low, high, title)
+            for invalid in ("nan", "inf", "1e39", "-1e39"):
                 with self.assertRaises(ValueError):
                     number(invalid, low, high, title)
+
+    def test_wheel_demo_derivative(self):
+        demo = Demo()
+        self.assertEqual(demo.params["kd"], 0)
+        demo.params.update(kp=0, ki=0, kd=-10000, ff_id4=0)
+        demo.run(0, .2, 1)
+        sample = demo.sample(0)
+        self.assertAlmostEqual(sample["chassis_cur0"], -50, delta=1)
+        demo.stop()
+        self.assertEqual(demo.sample(0)["chassis_cur0"], 0)
 
     def test_s2_preheat_is_not_calibration_hold(self):
         live = dict(yc_continuous=1, yc_active=1, s1=3, s2=1, yc_phase=0)
@@ -795,6 +810,16 @@ class GuiTest(unittest.TestCase):
             readback()
             self.assertEqual(a.params["kp"], 100000)
             self.assertEqual(a.params["ki"], 10000)
+            set_text(a.entries["kd"], -12.5)
+            a.apply()
+            self.assertEqual(peer.recv(1024), b"SET chassis_kd -12.5\nGET\n")
+            params["chassis_kd"] = -12.5
+            readback()
+            self.assertEqual(a.entries["kd"].get(), "-12.5")
+            del params["chassis_kd"]
+            readback()
+            self.assertEqual(str(a.entries["kd"]["state"]), "disabled")
+            self.assertEqual(a.entries["kd"].get(), "未支持")
             for key, value in (("ff_id4", -25000), ("ff_id1", 0), ("ff_id2", 123.25), ("ff_id3", 50000)):
                 set_text(a.entries[key], value)
                 params["chassis_" + key] = value
@@ -862,6 +887,8 @@ class GuiTest(unittest.TestCase):
         self.root.geometry("1070x712")
         self.root.update()
         self.assertTrue(a.apply_btn.winfo_ismapped())
+        for key in ("kp", "ki", "kd"):
+            self.assertTrue(a.entries[key].winfo_ismapped())
         for motor in (4, 1, 2, 3):
             self.assertTrue(a.entries[f"ff_id{motor}"].winfo_ismapped())
         a.select(3)

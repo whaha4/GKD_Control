@@ -141,12 +141,17 @@ static void chassis_gain_test() {
     };
     assert(set("SET chassis_kp 100000") && t.chassis_kp == 100000.f);
     assert(set("SET chassis_ki 10000") && t.chassis_ki == 10000.f);
+    assert(t.chassis_kd == 0.f);
+    assert(set("SET chassis_kd 1e20") && t.chassis_kd == 1e20f);
+    assert(set("SET chassis_kd -12.5") && t.chassis_kd == -12.5f);
+    assert(!set("SET chassis_kd -1e39") && !set("SET chassis_kd nan"));
     assert(set("SET chassis_ff_id4 -25000") && set("SET chassis_ff_id1 0"));
     assert(set("SET chassis_ff_id2 123.25") && set("SET chassis_ff_id3 50000"));
     assert(t.chassis_ff[0] == -25000.f && t.chassis_ff[1] == 0.f &&
            t.chassis_ff[2] == 123.25f && t.chassis_ff[3] == 50000.f);
     IO::handle_command("GET", rs, reply, std::chrono::steady_clock::now());
     assert(reply.find("chassis_ff_id2=123.25") != std::string::npos);
+    assert(reply.find("chassis_kd=-12.5") != std::string::npos);
     float measured = 0.f;
     Pid::PidPosition wheel({1000.f, 0.f, 0.f, 1000.f, 500.f}, measured);
     auto drive = [&](float target, float friction, bool enabled = true) {
@@ -159,10 +164,14 @@ static void chassis_gain_test() {
     assert(drive(.2f, 0.f) == 200.f && drive(0.f, 730.f) == 0.f);
     assert(drive(1.5f, -750.f) == 750.f && drive(.2f, 50000.f) == 1000.f);
     assert(drive(.2f, 640.f, false) == 0.f && wheel.Iout == 0.f);
+    wheel.kd = t.chassis_kd;
+    assert(drive(.5f, 0.f) == 493.75f && wheel.Dout == -6.25f);
+    assert(drive(.5f, 0.f) == 500.f && wheel.Dout == 0.f);
     assert(set("SET follow_kp 10000") && t.follow_kp == 10000.f);
     assert(set("SET follow_ki 10000") && t.follow_ki == 10000.f);
     assert(set("SET follow_kd 10000") && t.follow_kd == 10000.f);
-    assert(!set("SET chassis_kp -1") && !set("SET follow_ki -1"));
+    assert(set("SET chassis_kp -1") && set("SET chassis_ki -2"));
+    assert(!set("SET follow_ki -1"));
     assert(!set("SET chassis_ki 1e39") && !set("SET follow_kd inf"));
     assert(!set("SET chassis_max_out 16385") && !set("SET chassis_max_iout 16385"));
 }

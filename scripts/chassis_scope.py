@@ -7,6 +7,7 @@ from statistics import fmean
 FLOAT32_MAX = float.fromhex("0x1.fffffep+127")
 WHEELS = ("左前  ID 4", "右前  ID 1", "右后  ID 2", "左后  ID 3")
 WHEEL_FF = ("ff_id4", "ff_id1", "ff_id2", "ff_id3")
+OPTIONAL_CHASSIS_PARAMS = ("kd", *WHEEL_FF)
 # label, axis unit, trace colour
 TRACES = {
     "tgt": ("目标速度", "m/s", "#ffbc62"),
@@ -20,8 +21,9 @@ TRACES = {
     "temp": ("电机温度", "°C", "#ffda71"),
 }
 PARAMS = {
-    "kp": ("比例 Kp", 15000, 0, None),
-    "ki": ("积分 Ki", 10, 0, None),
+    "kp": ("Kp", 15000, -FLOAT32_MAX, None),
+    "ki": ("Ki", 10, -FLOAT32_MAX, None),
+    "kd": ("Kd", 0, -FLOAT32_MAX, None),
     "max_out": ("输出限幅", 14000, 0, 16384),
     "max_iout": ("积分限幅", 2000, 0, 16384),
     "accel_mps2": ("加速度 m/s²", 2.5, 0, 50),
@@ -308,7 +310,7 @@ class Protocol:
             self.all_params = raw
             self.params = {k: number(raw.get("chassis_" + k), low, high, label)
                            for k, (label, _, low, high) in PARAMS.items()
-                           if k not in WHEEL_FF or "chassis_" + k in raw}
+                           if k not in OPTIONAL_CHASSIS_PARAMS or "chassis_" + k in raw}
         elif key == "LOCK":
             seq, _, reason = text.partition(" ")
             self.last_lock = (int(seq), reason)
@@ -424,6 +426,7 @@ class Demo:
         self.target = self.goal = self.end = 0
         self.velocity = [0.] * 4
         self.integral = [0.] * 4
+        self.last_error = [0.] * 4
         self.delay = [deque([0.] * 11) for _ in WHEELS]
         self.preview = True
 
@@ -438,6 +441,7 @@ class Demo:
         self.wheel = -1
         self.goal = self.target = 0
         self.integral = [0.] * 4
+        self.last_error = [0.] * 4
 
     def sample(self, selected):
         self.tick += 1
@@ -459,12 +463,14 @@ class Demo:
                 v = self.velocity[i] + 0.002 * sin(t*87+i) + 0.001 * sin(t*33)
                 err = target - v
                 prop = p["kp"] * err
+                deriv = p["kd"] * (err - self.last_error[i])
+                self.last_error[i] = err
                 self.integral[i] = max(-p["max_iout"], min(p["max_iout"],
                                                           self.integral[i] + p["ki"] * err))
                 if abs(target) < 0.01:
-                    prop = self.integral[i] = 0
+                    prop = deriv = self.integral[i] = self.last_error[i] = 0
                 ff = p[WHEEL_FF[i]] * tanh(target / .10)
-                cmd = int(max(-p["max_out"], min(p["max_out"], prop+self.integral[i]+ff)))
+                cmd = int(max(-p["max_out"], min(p["max_out"], prop+self.integral[i]+deriv+ff)))
                 self.delay[i].append(cmd)
                 fb = self.delay[i].popleft()
                 self.velocity[i] += (fb * 0.00032 - self.velocity[i]) * 0.002 / (0.09 + i*0.005)

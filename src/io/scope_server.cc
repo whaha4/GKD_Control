@@ -41,8 +41,9 @@ namespace IO
         // Gain ranges are software input bounds, not stable operating points.
         // Physical current, torque feedback, wheel and speed trips are separate.
         constexpr TuneField kTuneFields[] = {
-            {"chassis_kp", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_kp), 0.0f, kGainMax},
-            {"chassis_ki", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_ki), 0.0f, kGainMax},
+            {"chassis_kp", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_kp), -kGainMax, kGainMax},
+            {"chassis_ki", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_ki), -kGainMax, kGainMax},
+            {"chassis_kd", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_kd), -kGainMax, kGainMax},
             {"chassis_ff_id4", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_ff[0]), -kGainMax, kGainMax},
             {"chassis_ff_id1", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_ff[1]), -kGainMax, kGainMax},
             {"chassis_ff_id2", offsetof(Robot::Robot_set::InfantryTunnel_tune, chassis_ff[2]), -kGainMax, kGainMax},

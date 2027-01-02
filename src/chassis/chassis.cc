@@ -354,6 +354,7 @@ namespace Chassis
                 auto &loop = wheel[i];
                 loop.kp = tune.chassis_kp;
                 loop.ki = tune.chassis_ki;
+                loop.kd = tune.chassis_kd;
                 loop.max_out = tune.chassis_max_out;
                 loop.max_iout = tune.chassis_max_iout;
                 const bool enabled = active && (!bench.enabled || bench.wheel == i) &&
