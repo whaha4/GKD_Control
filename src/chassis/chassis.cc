@@ -367,8 +367,9 @@ namespace Chassis
                 } else
 #endif
                 {
-                    const fp32 turn = following ? w_follow :
-                        spin && !yaw_world_follow ? 0.f : wz_set / yaw_rate_per_mps;
+                    // Spin already supplies wheel speed (m/s). Only manual yaw uses rad/s.
+                    const fp32 turn = spin ? (yaw_world_follow ? wz_set : 0.f) :
+                        following ? w_follow : wz_set / yaw_rate_per_mps;
                     request = infantry_tunnel_mix(follow_gimbal ? rel_rad : 0.f, vx_set, vy_set, turn);
                 }
                 infantry_tunnel_wheel_targets(request, tune.chassis_max_wheel_mps,

@@ -84,6 +84,14 @@ namespace Gimbal
         constexpr auto kAutoAimTimeout = std::chrono::milliseconds(300);
 #else
         constexpr float kInfantryTunnelRad2Deg = 57.29577951308232f;
+
+        // Select the nearest whole turn whose absolute MIT position is representable.
+        float nearest_yaw_zero_deg(float relative_deg) {
+            const float zero = std::round(relative_deg / 360.f) * 360.f;
+            const float position = Config::InfantryTunnel::yaw_zero_deg + zero;
+            constexpr float pmax_deg = Hardware::DMProtocol::kDM4310.pmax * kInfantryTunnelRad2Deg;
+            return std::abs(position) > pmax_deg ? zero - std::copysign(360.f, position) : zero;
+        }
 #endif
     }  // namespace
 
@@ -709,7 +717,8 @@ namespace Gimbal
         }
         const float relative = infantry_tunnel_yaw_rel_deg(yaw_motor.feedback().data.position);
         const bool raised = neck_state == NeckState::Hold && mode == 'B';
-        if (!raised && !(std::abs(relative) < yaw_home_tolerance_deg)) {
+        const float zero = nearest_yaw_zero_deg(relative);
+        if (!raised && !(std::abs(relative - zero) < yaw_home_tolerance_deg)) {
             infantry_tunnel_lock("Parking aborted: yaw off center at low height");
             return;
         }
@@ -717,7 +726,7 @@ namespace Gimbal
         park_deadline_s = now_s + InfantryTunnelSafety::park_timeout_s;
         homing = true;
         homing_step = raised ? HomingStep::YawZero : HomingStep::Lower;
-        yaw_target_deg = yaw_cmd_deg = raised ? relative : 0.f;
+        yaw_target_deg = yaw_cmd_deg = raised ? relative : zero;
         yaw_settled_s = -1.;
         pitch_target = {};
         pitch_target_delta_pending = 0.f;
@@ -760,28 +769,29 @@ namespace Gimbal
             }
         } else if (homing_step == HomingStep::YawZero) {
             neck_key_dir = 0;
+            const float zero = nearest_yaw_zero_deg(yaw_target_deg);
 #ifndef GKD_MATCH
             if (robot_set->yaw_sweep.enabled || robot_set->wheel_bench.enabled)
-                yaw_target_deg = UserLib::Ramp::advance(yaw_target_deg, 0.f, yaw_home_speed_deg_s * dt);
+                yaw_target_deg = UserLib::Ramp::advance(yaw_target_deg, zero, yaw_home_speed_deg_s * dt);
 #endif
             const auto feedback = yaw_motor.feedback();
             const float rel = infantry_tunnel_yaw_rel_deg(feedback.data.position);
             const float velocity = feedback.data.velocity * kInfantryTunnelRad2Deg;
-            const bool angle_ok = std::abs(rel) < yaw_home_tolerance_deg;
-            const bool target_ok = std::abs(yaw_target_deg) < 0.2f;
+            const bool angle_ok = std::abs(rel - zero) < yaw_home_tolerance_deg;
+            const bool target_ok = std::abs(yaw_target_deg - zero) < 0.2f;
             const bool speed_ok = std::abs(velocity) <= 5.0f;
             if (!angle_ok || !target_ok || !speed_ok) {
                 yaw_settled_s = -1;
             } else if (yaw_settled_s < 0) {
                 yaw_settled_s = now_s;
             } else if (park_deadline_s >= 0. && now_s - yaw_settled_s >= 0.10) {
-                yaw_target_deg = yaw_cmd_deg = 0.f;
+                yaw_target_deg = yaw_cmd_deg = zero;
                 homing_step = HomingStep::Lower;
                 mode = 'A';
             }
         } else if (homing_step == HomingStep::Lower) {
             const auto yaw = yaw_motor.feedback();
-            if (!(std::abs(infantry_tunnel_yaw_rel_deg(yaw.data.position)) < yaw_home_tolerance_deg)) {
+            if (!(std::abs(infantry_tunnel_yaw_rel_deg(yaw.data.position) - yaw_target_deg) < yaw_home_tolerance_deg)) {
                 infantry_tunnel_lock("Parking: yaw moved off center");
                 return;
             }
@@ -847,7 +857,6 @@ namespace Gimbal
             if (lower && mode == 'B') {
                 pitch_target = {};
                 pitch_target_delta_pending = 0.f;
-                yaw_target_deg = 0.f;
             }
             mode = lower ? 'A' : 'B';
         }
@@ -945,7 +954,7 @@ namespace Gimbal
                     yaw_cmd_deg = rel;
                     yaw_loop.reset();
                 }
-                if (!homing) yaw_target_deg = 0;
+                if (!homing) yaw_target_deg = nearest_yaw_zero_deg(yaw_cmd_deg);
                 const float speed = zeroing ? yaw_home_speed_deg_s : yaw_rel_speed_deg_s;
                 yaw_cmd_deg = UserLib::Ramp::advance(yaw_cmd_deg, yaw_target_deg, speed * std::min(dt, 0.010f));
                 if (zeroing) tune.yaw_rel_limit_nm = std::min(yaw_home_limit_nm, tune.yaw_tau_limit);
@@ -1010,9 +1019,9 @@ namespace Gimbal
             } else {
                 const float speed = zeroing ? yaw_home_speed_deg_s : yaw_rel_speed_deg_s;
                 const float step = speed * dt;
-                if (!homing) yaw_target_deg = 0;
+                if (!homing) yaw_target_deg = nearest_yaw_zero_deg(yaw_cmd_deg);
                 else if (zeroing)
-                    yaw_target_deg = UserLib::Ramp::advance(yaw_target_deg, 0.f, step);
+                    yaw_target_deg = UserLib::Ramp::advance(yaw_target_deg, nearest_yaw_zero_deg(yaw_target_deg), step);
                 yaw_cmd_deg = UserLib::Ramp::advance(yaw_cmd_deg, yaw_target_deg, step);
                 if (mode_a_mit) {
                     c.clear_pid();
@@ -1157,7 +1166,7 @@ namespace Gimbal
             } else if (yaw_settled_s >= 0. && now_s - yaw_settled_s >= .10) {
                 homing_step = HomingStep::Idle;
                 homing = false;
-                yaw_target_deg = 0.f;
+                yaw_target_deg = nearest_yaw_zero_deg(yaw_target_deg);
                 yaw_world_target_deg = yaw_world_deg;
                 yaw_world_control = false;
                 yaw_loop.reset();
@@ -1398,7 +1407,7 @@ namespace Gimbal
                           tune.head_pos_kp > 0.f && tune.head_pos_ki > 0.f &&
                           (init_leveling || std::abs(error) <= 4.f);
         const bool leveling = position_control && !auto_aim_active && pitch_target.deg == 0.f;
-        if (!hold || (!leveling && i * error < 0.f)) i = 0.f;
+        if (!hold || (!position_control && i * error < 0.f)) i = 0.f;
         const float feedback = tune.head_pos_kp * error + i;
         const float desired = manual ? pitch_sign * pitch_target.rate + feedback
             : tune.neck_head_ff * neck_vel_deg + std::clamp(feedback, -50.f, 50.f);
