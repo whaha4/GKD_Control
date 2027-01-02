@@ -84,7 +84,7 @@ namespace IO
             {"yaw_max_torque_nm", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_max_torque_nm), 0.0f, kYawMaxNm},
             {"yaw_speed_deg_s", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_speed_deg_s), 0.0f, YawCascade::max_world_rate},
             {"yaw_damp_nm_s_per_rad", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_damp_nm_s_per_rad), 0.0f, 10.f},
-            {"yaw_accel_deg_s2", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_accel_deg_s2), 10.0f, 5000.f},
+            {"yaw_accel_deg_s2", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_accel_deg_s2), 10.0f, YawCascade::max_accel},
             {"yaw_rel_kp", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_rel_kp), -kGainMax, kGainMax},
             {"yaw_rel_damp", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_rel_damp), 0.0f, 5.f},
             {"yaw_rel_limit_nm", offsetof(Robot::Robot_set::InfantryTunnel_tune, yaw_rel_limit_nm), 0.0f, kYawMaxNm},
@@ -512,10 +512,6 @@ namespace IO
                 for (const auto &f : kTuneFields) {
                     if (std::strcmp(f.name, name) != 0) {
                         continue;
-                    }
-                    if (!rs.wheel_bench.enabled && std::strcmp(name, "yaw_accel_deg_s2") == 0) {
-                        reply = "ERR yaw_accel_deg_s2 is bench only\n";
-                        return true;
                     }
                     // Compare the lower endpoint at storage precision (0.1 != 0.1f).
                     // Check the upper endpoint before rounding, especially for torque.

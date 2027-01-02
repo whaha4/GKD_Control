@@ -107,6 +107,7 @@ namespace Config
         inline constexpr float yaw_zero_deg = -20.19f;
         // CAN_CHASSIS ID7 DM4310. B 模式世界角跟踪；松杆后立即停止推进世界目标。
         inline constexpr float yaw_speed_deg_s = 200.0f;
+        inline constexpr float yaw_accel_deg_s2 = 5000.0f;
         inline constexpr float yaw_bench_accel_deg_s2 = 350.f; // 旧整定和单轮台架使用原斜坡
         inline constexpr float yaw_pos_kp = 20.0f;
         // B 模式世界角 PID → 世界角速度 PID → ID7 MIT 纯力矩。原世界角参数仅供旧整定模式。

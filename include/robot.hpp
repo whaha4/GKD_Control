@@ -143,7 +143,7 @@ namespace Robot
             float chassis_kp = Chassis::infantry_wheel_pid.kp;
             float chassis_ki = Chassis::infantry_wheel_pid.ki;
             // Friction feedforward in raw current units, motor order FL4, FR1, RR2, RL3.
-            float chassis_ff[4] = {730.f, 360.f, 640.f, 420.f};
+            float chassis_ff[4] = {0.f, 0.f, 0.f, 0.f};
             float chassis_max_out = Chassis::infantry_wheel_pid.max_out;
             float chassis_max_iout = Chassis::infantry_wheel_pid.max_iout;
             float chassis_accel_mps2 = 0.f;
@@ -178,7 +178,7 @@ namespace Robot
             float yaw_ki = 0.0f;
             float yaw_max_torque_nm = 10.f;
             float yaw_speed_deg_s = 200.0f;
-            float yaw_accel_deg_s2 = 0.f; // 仅独立台架使用，普通串级遥测为 0
+            float yaw_accel_deg_s2 = 5000.0f;
             float yaw_rel_kp = 12.0f;
             float yaw_rel_damp = 0.0f;
             float yaw_rel_limit_nm = 1.2f;

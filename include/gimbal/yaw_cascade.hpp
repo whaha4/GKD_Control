@@ -1,8 +1,10 @@
 #pragma once
 
 #include "infantry_tunnel_yaw.hpp"
+#include "control/ramp.hpp"
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <sstream>
 #include <string>
@@ -62,18 +64,24 @@ struct CascadePid {
     template<class Tune>
     void control(const Tune &p, float angle_error, float gyro_rad_s, float dt,
                  float vmax, float torque_limit, float reference_rate = 0, float feedforward = 0,
+                 float rate_step = std::numeric_limits<float>::infinity(),
                  bool clear_reverse_i = false) {
         error = angle_error;
         output_limit = torque_limit;
         angle_d = rate_deriv_valid ? p.yaw_angle_kd * (reference_rate - gyro_rad_s / rad) : 0.f;
         const float outer = feedforward + p.yaw_angle_kp * error + angle_d;
+        // B mode limits changes in the speed setpoint, not the moving angle reference.
         // B 模式两环分别判断，反向当拍清零，下一拍再积分。
         if (!p.yaw_angle_ki || !output_limit || (clear_reverse_i && angle_integral * error < 0.f)) {
             angle_integral = 0;
-        } else if (!saturated || torque * error <= 0) {
-            angle_integral = integrate(angle_integral, p.yaw_angle_ki * error * dt, outer, vmax, 3.f);
+        } else {
+            const float change = outer + angle_integral - rate;
+            const bool ramp_limited = std::abs(change) > rate_step && change * error > 0;
+            if (!ramp_limited && (!saturated || torque * error <= 0))
+                angle_integral = integrate(angle_integral, p.yaw_angle_ki * error * dt, outer, vmax, 3.f);
         }
-        rate = std::clamp(outer + angle_integral, -vmax, vmax);
+        const float limited = UserLib::Ramp::advance(rate, outer + angle_integral, rate_step);
+        rate = std::clamp(limited, -vmax, vmax);
 
         rate_error = rate - gyro_rad_s / rad;
         gyro_accel = rate_deriv_valid ?
@@ -96,6 +104,7 @@ struct CascadePid {
 struct Cascade : CascadePid {
     bool mode_a_mit = false; // 记录当前指令类型，供示波器和 CSV 区分。
     static constexpr float max_world_rate = 2000.f; // °/s
+    static constexpr float max_accel = 5000.f;      // °/s²
     using Clock = std::chrono::steady_clock;
     using Time = Clock::time_point;
 #ifndef GKD_MATCH
@@ -282,10 +291,10 @@ struct Cascade : CascadePid {
         if (phase == turning && std::abs(delta) > 175 && delta * direction < 0)
             delta += std::copysign(360.f, direction);
 #endif
-        // 自瞄速度前馈只加到位置环输出，不进入位置 D 项。
+        // 自瞄速度前馈只加到位置环输出，不进入位置 D 项，沿用原速度斜坡和限幅。
         const float feedforward = x.auto_aim ? x.auto_yaw_ff_deg_s : osc_ff;
         control(p, delta, x.gyro_rad_s, x.dt, vmax, std::min(p.yaw_tau_limit, p.yaw_max_torque_nm),
-                reference_rate, feedforward, /*clear_reverse_i=*/true);
+                reference_rate, feedforward, p.yaw_accel_deg_s2 * x.dt, /*clear_reverse_i=*/true);
 
 #ifndef GKD_MATCH
         const bool still = x.neutral && x.still && x.stick == 0 && std::abs(x.gyro_rad_s) < 4 * rad;
