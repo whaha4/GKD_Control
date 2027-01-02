@@ -144,8 +144,6 @@ namespace Config
         static_assert(yaw_tau_limit > 0 && yaw_tau_limit <= yaw_max_torque_nm &&
                       yaw_max_torque_nm == Hardware::DMProtocol::kDM4310.tmax);
         static_assert(head_motor_kd > 0 && head_motor_kd <= Hardware::DMProtocol::kDM4310.kd_max);
-        // 拨弹电机使用。
-        inline constexpr int temp_limit_c = 80;
         inline constexpr float imu_timeout_s = 0.20f;
         inline constexpr float enable_timeout_s = 0.50f;
         inline constexpr auto yaw_period = std::chrono::milliseconds(1);

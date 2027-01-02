@@ -447,9 +447,6 @@ namespace Shoot
                                   static_cast<unsigned>(fb.raw.status));
                     set_infantry_tunnel_fault(reason);
                     trigger_faulted = true;
-                } else if (std::max<int>(fb.raw.tmos, fb.raw.trot) > temp_limit_c) {
-                    set_infantry_tunnel_fault("Trigger 4310 overtemperature");
-                    trigger_faulted = true;
                 } else if (std::abs(fb.data.torque) > trigger_guard_torque) {
                     set_infantry_tunnel_fault("Trigger 4310 torque limit");
                     trigger_faulted = true;
